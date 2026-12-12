@@ -22,7 +22,7 @@ let profile ?(runner=Kernel) ?(link_args=["-Wl,-e,_start";"-Wl,--build-id=none"]
 
 let target_profile = function
   | Opal_target.X86_qemu_multiboot -> Some (profile ~runner:Debug_exit ~script:(Some x86_linker_script)
-      ~clang_args:["--target=i686-unknown-none-elf";"-m32";"-march=i686";"-nostdlib";"-fuse-ld=lld"] ~startup:x86_startup ~qemu:"qemu-system-i386"
+      ~clang_args:["--target=i686-unknown-none-elf";"-m32";"-march=i686";"-nostdlib";"-fno-pic";"-fno-pie";"-no-pie";"-fuse-ld=lld"] ~startup:x86_startup ~qemu:"qemu-system-i386"
       ~qemu_args:["-machine";"pc";"-m";"128M";"-nographic";"-no-reboot";"-monitor";"none";"-serial";"none"] ())
   | Opal_target.X86_64_qemu_uefi -> Some (profile ~runner:Uefi ~script:None
       ~clang_args:["--target=x86_64-pc-windows-msvc";"-nostdlib";"-fuse-ld=lld-link"]
@@ -89,8 +89,8 @@ let run_profile ?qemu profile executable =
         let args=profile.qemu_args@["-debugcon";"file:"^debug;"-global";"isa-debugcon.iobase=0xe9";"-device";"isa-debug-exit,iobase=0xf4,iosize=0x04";"-kernel";executable] in
         let qemu_status=run(Array.of_list(emulator::args)) in exit_byte debug (if qemu_status=1 then 127 else qemu_status))
   | Uefi ->
-      let code= find_file "OPAL_OVMF_CODE" ["/usr/share/edk2/ovmf/OVMF_CODE.fd";"/usr/share/OVMF/OVMF_CODE.fd";"/usr/share/qemu/OVMF_CODE.fd"] in
-      let vars= find_file "OPAL_OVMF_VARS" ["/usr/share/edk2/ovmf/OVMF_VARS.fd";"/usr/share/OVMF/OVMF_VARS.fd";"/usr/share/qemu/OVMF_VARS.fd"] in
+      let code= find_file "OPAL_OVMF_CODE" ["/usr/share/edk2/ovmf/OVMF_CODE.fd";"/usr/share/OVMF/OVMF_CODE.fd";"/usr/share/OVMF/OVMF_CODE_4M.fd";"/usr/share/qemu/OVMF_CODE.fd"] in
+      let vars= find_file "OPAL_OVMF_VARS" ["/usr/share/edk2/ovmf/OVMF_VARS.fd";"/usr/share/OVMF/OVMF_VARS.fd";"/usr/share/OVMF/OVMF_VARS_4M.fd";"/usr/share/qemu/OVMF_VARS.fd"] in
       (match code,vars with
        | Some code,Some vars ->
            let root=make_temp_dir "opal-uefi-" in
