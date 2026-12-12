@@ -2,6 +2,7 @@ let check condition message=if not condition then failwith message
 let diagnostics source=(Opal_compiler.compile_source ~file:"semantic.op" source).diagnostics
 let has_code code ds=List.exists(fun d->d.Opal_diagnostic.code=Some code)ds
 let errors ds=Opal_diagnostic.has_errors ds
+let contains haystack needle=let h=String.length haystack and n=String.length needle in let rec loop i=i+n<=h&&(String.sub haystack i n=needle||loop(i+1)) in loop 0
 let lit ?(negative=false) digits : Opal_ast.integer_literal={negative;digits;span=Opal_span.point "range.op" {offset=0;line=1;column=1}}
 
 let ()=
@@ -67,8 +68,56 @@ let ()=
     "duplicate parameter names were accepted";
   check (has_code "S0022" (diagnostics "fn! main(): u8 {}"))
     "function without a return value was accepted";
+  check (has_code "S0023" (diagnostics "fn! main(): u8 { return 0 return 42 }"))
+    "statement after return was silently accepted";
+  check (has_code "S0023" (diagnostics "fn! main(): u8 { { return 0 } return 42 }"))
+    "statement after return from a nested block was silently accepted";
+  check (has_code "S0023" (diagnostics "fn! main(): u8 { return 0 { return 42 } }"))
+    "nested block after return was silently accepted";
   check (not(errors(diagnostics "fn! main() { return 0 }")))
     "main without an annotation was not inferred as u8";
+  let primitive source=Opal_compiler.compile_source ~file:"primitive.op" source in
+  let check_primitive source=let result=primitive source in check(result.diagnostics=[]) ("primitive program rejected: "^source);result in
+  let bases=check_primitive "fn hex(): u16 { return 0x1A_2B } fn binary(): u8 { return 0b1010_0101 } fn octal(): u16 { return 0o755 } fn! main() { return 0 }" in
+  check (List.length bases.typed_ast=4) "based integer literals did not pass through semantic analysis";
+  (match bases.typed_ast with
+   |{typed_body=[Typed_return(Some(Typed_integer({digits="6699";_},Unsigned 16)),_)];_}::
+    {typed_body=[Typed_return(Some(Typed_integer({digits="165";_},Unsigned 8)),_)];_}::
+    {typed_body=[Typed_return(Some(Typed_integer({digits="493";_},Unsigned 16)),_)];_}::_ -> ()
+   |_->failwith "integer literal bases were not normalized to their exact values");
+  List.iter(fun source->check(errors(primitive ("fn! main() { return "^source^" }" )).diagnostics) ("invalid integer literal was accepted: "^source))
+    ["0755";"010";"0x_FF";"1__000";"100_";"0b102";"0o8";"255u8"];
+  ignore(check_primitive "fn decimal(): f64 { return 3.14 } fn exponent(): f64 { return 1e6 } fn hex_float(): f64 { return 0x1.fp3 } fn! main() { return 0 }");
+  List.iter(fun source->check(errors(primitive ("fn! main() { return "^source^" }" )).diagnostics) ("malformed float literal was accepted: "^source))
+    [".5";"5.";"3_.14";"3._14";"1e+";"0x.1p3";"0x1.p3";"1.0f32"];
+  let float_context=check_primitive "fn narrowed(): f32 { return 3.14 } fn! main() { return 0 }" in
+  (match float_context.typed_ast with {typed_name="narrowed";typed_return_type=F32;typed_body=[Typed_return(Some(Typed_float(_,F32)),_)];_}::_->()|_->failwith "float literal did not adapt to the f32 return context");
+  check (has_code "F0001" (primitive "fn too_large(): f32 { return 1e100 } fn! main() { return 0 }" ).diagnostics)
+    "floating literal overflow for f32 was not rejected";
+  check (has_code "T0003" (primitive "fn wrong_type(): u8 { return 3.14 } fn! main() { return 0 }" ).diagnostics)
+    "floating literal was accepted with an integer type";
+  check (has_code "T0004" (primitive "fn negate(value: i32): i32 { return -value } fn! main() { return 0 }" ).diagnostics)
+    "runtime integer negation was accepted before its overflow behavior was specified";
+  ignore(check_primitive "fn identity(value: bool): bool { return value } fn rocket(): char { return '\\u{1F680}' } fn! main() { return 0 }");
+  List.iter(fun source->check(errors(primitive ("fn! main() { return "^source^" }" )).diagnostics) ("invalid character literal was accepted: "^source))
+    ["''";"'ab'";"'\\q'";"'\\x41'";"'\\u{D800}'";"'\\u{110000}'";"'\\077'"];
+  check (has_code "T0003" (primitive "fn accept(value: bool): bool { return value } fn! main() { return accept(1) }" ).diagnostics)
+    "integer was implicitly accepted as bool";
+  ignore(check_primitive "fn! empty(): void { return } fn! main() { empty() return 0 }");
+  check (has_code "S0026" (primitive "fn! empty(): void { return } fn! main(): void { return empty() }" ).diagnostics)
+    "void call was accepted as a return expression";
+  let x86=Option.get(Result.to_option(Opal_target.of_string "x86-qemu-multiboot")) in
+  let size_program=Opal_compiler.compile_source ~target:x86 ~file:"size.op" "fn id(value: isize): isize { return value } fn! main() { return 0 }" in
+  check(size_program.diagnostics=[]) "isize failed to typecheck for 32-bit target";
+  let size_llvm=match Opal_compiler.emit_with (Opal_llvm_backend.backend_for x86) size_program with Ok(Opal_backend.Llvm_ir text)->text|_->failwith "isize backend failed" in
+  check (contains size_llvm "define i32 @opal.fn.id(i32") "isize did not follow 32-bit target pointer width";
+  check (has_code "I0001" (Opal_compiler.compile_source ~target:x86 ~file:"size.op" "fn value(): isize { return 2147483648 } fn! main() { return 0 }" ).diagnostics)
+    "32-bit isize accepted a value outside its signed range";
+  let x64=Option.get(Result.to_option(Opal_target.of_string "riscv64-qemu-virt")) in
+  let size64=Opal_compiler.compile_source ~target:x64 ~file:"size.op" "fn id(value: isize): isize { return value } fn value(): isize { return 2147483648 } fn! main() { return 0 }" in
+  check(size64.diagnostics=[]) "64-bit isize rejected a valid 64-bit value";
+  let size64_llvm=match Opal_compiler.emit_with (Opal_llvm_backend.backend_for x64) size64 with Ok(Opal_backend.Llvm_ir text)->text|_->failwith "64-bit isize backend failed" in
+  check (contains size64_llvm "define i64 @opal.fn.id(i64") "isize did not follow 64-bit target pointer width";
   check (has_code "S0001" (diagnostics "fn! main(): i32 { return 0 }"))
     "main with a non-u8 result type was accepted";
   check (has_code "S0001" (diagnostics "fn main(): u8 { return 0 }"))

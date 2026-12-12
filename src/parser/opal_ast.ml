@@ -1,15 +1,21 @@
 type effect_permission = Pure | General_effects
-type integer_type = Signed of int | Unsigned of int
-type parameter = { name : string; typ : integer_type option; span : Opal_span.t }
+type primitive_type = Signed of int | Unsigned of int | Isize | Usize | F32 | F64 | Bool | Char | Void
+type integer_type = primitive_type
+type parameter = { name : string; typ : primitive_type option; span : Opal_span.t }
 type integer_literal = { negative : bool; digits : string; span : Opal_span.t }
-type expression = Integer of integer_literal | Name of string * Opal_span.t | Call of string * expression list * Opal_span.t
-type statement = Block of statement list * Opal_span.t | Return of expression * Opal_span.t
+type float_literal = { spelling : string; hexadecimal : bool; span : Opal_span.t }
+type expression = Integer of integer_literal | Float of float_literal | Boolean of bool * Opal_span.t
+  | Character of int * Opal_span.t | Unary_negate of expression * Opal_span.t
+  | Name of string * Opal_span.t | Call of string * expression list * Opal_span.t
+  | Float_constant of primitive_type * string * Opal_span.t
+type statement = Block of statement list * Opal_span.t | Return of expression option * Opal_span.t
+  | Expression of expression * Opal_span.t
 type function_decl = {
   name : string;
   name_span : Opal_span.t;
   permission : effect_permission;
   parameters : parameter list;
-  return_type : integer_type option;
+  return_type : primitive_type option;
   body : statement list;
   documentation : string list;
   span : Opal_span.t;
@@ -18,16 +24,22 @@ type program = function_decl list
 
 type typed_expression =
   | Typed_integer of integer_literal * integer_type
-  | Typed_parameter of string * integer_type * Opal_span.t
-  | Typed_call of string * typed_expression list * integer_type * Opal_span.t
-type typed_statement = Typed_block of typed_statement list * Opal_span.t | Typed_return of typed_expression * Opal_span.t
-type typed_parameter = { typed_name : string; typed_type : integer_type; typed_span : Opal_span.t }
+  | Typed_float of float_literal * primitive_type
+  | Typed_boolean of bool * Opal_span.t | Typed_character of int * Opal_span.t
+  | Typed_unary_negate of typed_expression * primitive_type * Opal_span.t
+  | Typed_parameter of string * primitive_type * Opal_span.t
+  | Typed_call of string * typed_expression list * primitive_type * Opal_span.t
+  | Typed_float_constant of primitive_type * string * Opal_span.t
+type typed_statement = Typed_block of typed_statement list * Opal_span.t
+  | Typed_return of typed_expression option * Opal_span.t
+  | Typed_expression of typed_expression * Opal_span.t
+type typed_parameter = { typed_name : string; typed_type : primitive_type; typed_span : Opal_span.t }
 type typed_function_decl = {
   typed_name : string;
   typed_name_span : Opal_span.t;
   typed_permission : effect_permission;
   typed_parameters : typed_parameter list;
-  typed_return_type : integer_type;
+  typed_return_type : primitive_type;
   typed_body : typed_statement list;
   typed_documentation : string list;
   typed_span : Opal_span.t;

@@ -4,7 +4,7 @@ Este documento descreve o recorte de funções implementado no frontend. A etapa
 
 ## Declarações
 
-Uma função pode ser pura (`fn`) ou permitir efeitos (`fn!`). Parâmetros podem ter tipo inteiro explícito após `:` ou ficar sem anotação para a inferência global. O retorno também pode ser anotado depois de `)` com `:`; se omitido, será inferido.
+Uma função pode ser pura (`fn`) ou permitir efeitos (`fn!`). Parâmetros podem ter tipo primitivo explícito após `:` ou ficar sem anotação para a inferência global. O retorno também pode ser anotado depois de `)` com `:`; se omitido, será inferido. Funções `: void` usam `return` sem expressão.
 
 ```opal
 fn identidade(valor: u8): u8 {
@@ -20,18 +20,23 @@ fn! main() {
 
 ## Corpo e escopos
 
-O corpo usa `{ ... }`. Blocos podem ser aninhados e são preservados como escopos no AST. Nesta etapa, as instruções aceitas são `return` e blocos aninhados; declarações locais e outras expressões ficam para implementação posterior.
+O corpo usa `{ ... }`. Blocos podem ser aninhados e são preservados como escopos no AST. As instruções aceitas são `return` com ou sem expressão (o retorno vazio exige `void`), chamadas a funções `void` e blocos aninhados; declarações locais e outras expressões ficam para implementação posterior.
+
+Como esta etapa não tem desvios condicionais, `return` encerra incondicionalmente o fluxo da função. Qualquer instrução posterior, inclusive um bloco aninhado, é código inalcançável e gera erro de compilação; o backend não pode descartá-la silenciosamente.
 
 ## Valores de retorno aceitos pelo parser inicial
 
 O recorte atual aceita:
 
-- literal inteiro decimal, inclusive negativo;
+- literais inteiros decimais, hexadecimais, binários e octais;
+- literais decimais e hexadecimais de ponto flutuante;
+- literais `true` e `false`;
+- literais de caractere Unicode entre aspas simples, incluindo escapes válidos;
 - referência a um parâmetro;
 - chamada de função com argumentos separados por vírgulas.
 
-Aritmética não faz parte desta etapa.
+Aritmética geral não faz parte desta etapa; a negação unária é aceita para literais numéricos e floats.
 
 ## Tipos nos parâmetros e retornos
 
-O parser reconhece `i8`, `i16`, `i32`, `i64`, `i128`, `u8`, `u16`, `u32`, `u64` e `u128`. A análise semântica verifica compatibilidade exata, inferência global e limites para valores inteiros conhecidos durante a compilação. Literais sem restrição usam `i32` como tipo padrão quando couber; a regra completa está em [integer-types.md](integer-types.md).
+O parser reconhece `i8`, `i16`, `i32`, `i64`, `i128`, `u8`, `u16`, `u32`, `u64`, `u128`, `isize`, `usize`, `f32`, `f64`, `bool`, `char` e `void`. A análise semântica verifica compatibilidade exata, inferência, largura do alvo, limites inteiros e escalares Unicode. Regras completas: [integer-types.md](integer-types.md), [floating-point.md](floating-point.md), [boolean.md](boolean.md), [characters.md](characters.md) e [unit-type.md](unit-type.md).

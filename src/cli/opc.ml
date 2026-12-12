@@ -33,7 +33,7 @@ let () =
     (match !input with None->die "missing input file"|Some file->
       if not (Filename.check_suffix file ".op") then die "source files must use the .op extension";
       let source=read_file file in
-      let c=Opal_compiler.compile_source ~file source in
+      let c=Opal_compiler.compile_source ~target ~file source in
       let diagnostics=if !strict then Opal_diagnostic.promote_warnings c.diagnostics else c.diagnostics in
       let color=match !color_mode with "always"->true|"never"->false|_->Unix.isatty Unix.stderr in
       if diagnostics<>[] then report ~source ~color diagnostics;

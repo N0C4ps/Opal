@@ -30,6 +30,7 @@ let power_of_two n = match Hashtbl.find_opt power_two_cache n with
 let bounds = function
   | Opal_ast.Unsigned bits -> "0",subtract_one(power_of_two bits)
   | Opal_ast.Signed bits -> let limit=power_of_two(bits-1) in "-"^limit,subtract_one limit
+  | _ -> invalid_arg "bounds: expected a fixed-width integer type"
 
 let range_string typ =
   let low,high=bounds typ in
@@ -46,6 +47,7 @@ let literal_fits typ literal =
       let max_abs=power_of_two(bits-1) in
       if literal.negative && value<>"0" then compare value max_abs<=0
       else compare value (subtract_one max_abs)<=0
+  | _ -> false
 
 let default_type literals =
   let fits_all typ=List.for_all(literal_fits typ)literals in
@@ -59,3 +61,6 @@ let to_string literal=(if literal.Opal_ast.negative && literal_value literal<>"0
 let type_to_string = function
   | Opal_ast.Signed bits->"i"^string_of_int bits
   | Opal_ast.Unsigned bits->"u"^string_of_int bits
+  | Opal_ast.Isize->"isize" | Opal_ast.Usize->"usize"
+  | Opal_ast.F32->"f32" | Opal_ast.F64->"f64"
+  | Opal_ast.Bool->"bool" | Opal_ast.Char->"char" | Opal_ast.Void->"void"

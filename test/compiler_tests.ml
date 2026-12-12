@@ -40,7 +40,7 @@ let () =
   let main_parse=Opal_parser.parse main_tokens.tokens in
   check (main_parse.diagnostics=[]) "parser rejected the documented main syntax";
   (match main_parse.program with
-   | [{name="main";permission=Opal_ast.General_effects;parameters=[];return_type=Some(Unsigned 8);body=[Return(Integer{negative=false;digits="0";_},_)];documentation=[" program entry"];_}]->()
+   | [{name="main";permission=Opal_ast.General_effects;parameters=[];return_type=Some(Unsigned 8);body=[Return(Some(Integer{negative=false;digits="0";_}),_)];documentation=[" program entry"];_}]->()
    | _->failwith "parser built the wrong AST for main");
   let inferred="fn! main() { return 0 }" in
   let inferred_parse=Opal_parser.parse (Opal_lexer.lex ~file:"inferred.op" inferred).tokens in
@@ -52,7 +52,7 @@ let () =
   let typed_parameter="fn calculate(value: i16): i32 { return -2 }" in
   let parameter_parse=Opal_parser.parse (Opal_lexer.lex ~file:"parameter.op" typed_parameter).tokens in
   (match parameter_parse.program with
-   | [{name="calculate";parameters=[{name="value";typ=Some(Signed 16);_}];return_type=Some(Signed 32);body=[Return(Integer{negative=true;digits="2";_},_)];_}]->check (parameter_parse.diagnostics=[]) "parser diagnosed valid typed function"
+   | [{name="calculate";parameters=[{name="value";typ=Some(Signed 16);_}];return_type=Some(Signed 32);body=[Return(Some(Unary_negate(Integer{negative=false;digits="2";_},_)),_)];_}]->check (parameter_parse.diagnostics=[]) "parser diagnosed valid typed function"
    | _->failwith "parser failed to retain parameter and signed integer types");
   let inferred_parameter="fn identity(value): u8 { return value }" in
   let inferred_parameter_parse=Opal_parser.parse (Opal_lexer.lex ~file:"inferred-parameter.op" inferred_parameter).tokens in
@@ -64,7 +64,7 @@ let () =
   let calls="fn identity(value: u8): u8 { return value } fn! main(): u8 { return identity(0) }" in
   let calls_parse=Opal_parser.parse (Opal_lexer.lex ~file:"calls.op" calls).tokens in
   (match calls_parse.program with
-   | [{name="identity";body=[Return(Name("value",_),_)];_};{name="main";body=[Return(Call("identity",[Integer _],_),_)];_}]->check (calls_parse.diagnostics=[]) "parser diagnosed valid parameter reference and function call"
+   | [{name="identity";body=[Return(Some(Name("value",_)),_)];_};{name="main";body=[Return(Some(Call("identity",[Integer _],_)),_)];_}]->check (calls_parse.diagnostics=[]) "parser diagnosed valid parameter reference and function call"
    | _->failwith "parser failed to parse function calls and parameter references");
   let semicolon="fn! main(): u8 { return 0; }" in
   check ((Opal_parser.parse (Opal_lexer.lex ~file:"semicolon.op" semicolon).tokens).diagnostics<>[]) "parser accepted a semicolon";
@@ -93,7 +93,7 @@ let () =
   let called_llvm=match Opal_llvm_backend.emit called.ir with Ok text->text|Error e->failwith e in
   check (contains called_llvm "@opal.fn.identity" && contains called_llvm "call i8 @opal.fn.identity") "function call lowering failed";
   let malformed_ir = [{Opal_ir.name="main";permission=Opal_ir.General_effects;parameters=[];result=Opal_ir.Unsigned 8;
-    body=[Opal_ir.Return(Opal_ir.Parameter{name="missing";typ=Opal_ir.Unsigned 8;span=warning_span},warning_span)];span=warning_span}] in
+    body=[Opal_ir.Return(Some(Opal_ir.Parameter{name="missing";typ=Opal_ir.Unsigned 8;span=warning_span}),warning_span)];span=warning_span}] in
   (match Opal_ir.verify malformed_ir with Error messages when List.exists (fun message -> contains message "unknown parameter 'missing'") messages -> ()
    | _ -> failwith "backend-independent IR verifier accepted an undeclared parameter");
   let verify_fails needle module_ = match Opal_ir.verify module_ with
@@ -101,19 +101,60 @@ let () =
     | _ -> failwith ("backend-independent IR verifier missed: "^needle) in
   let constant typ value = Opal_ir.Integer_constant {negative=false;digits=string_of_int value;typ;span=warning_span} in
   let main_with body = {Opal_ir.name="main";permission=Opal_ir.General_effects;parameters=[];result=Opal_ir.Unsigned 8;body;span=warning_span} in
+  verify_fails "unreachable statement" [main_with [Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span);
+    Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 42),warning_span)]];
+  verify_fails "unreachable statement" [main_with [Opal_ir.Block([
+    Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span)],warning_span);
+    Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 42),warning_span)]];
   let pure_bad={Opal_ir.name="pure_bad";permission=Opal_ir.Pure;parameters=[];result=Opal_ir.Unsigned 8;
-    body=[Opal_ir.Return(Opal_ir.Call{callee="effectful";arguments=[];typ=Opal_ir.Unsigned 8;span=warning_span},warning_span)];span=warning_span} in
+    body=[Opal_ir.Return(Some(Opal_ir.Call{callee="effectful";arguments=[];typ=Opal_ir.Unsigned 8;span=warning_span}),warning_span)];span=warning_span} in
   let effectful={Opal_ir.name="effectful";permission=Opal_ir.General_effects;parameters=[];result=Opal_ir.Unsigned 8;
-    body=[Opal_ir.Return(constant (Opal_ir.Unsigned 8) 0,warning_span)];span=warning_span} in
-  verify_fails "pure IR function calls an effectful function" [pure_bad;effectful;main_with [Opal_ir.Return(constant (Opal_ir.Unsigned 8) 0,warning_span)]];
-  verify_fails "unknown function 'absent'" [main_with [Opal_ir.Return(Opal_ir.Call{callee="absent";arguments=[];typ=Opal_ir.Unsigned 8;span=warning_span},warning_span)]];
+    body=[Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span)];span=warning_span} in
+  verify_fails "pure IR function calls an effectful function" [pure_bad;effectful;main_with [Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span)]];
+  verify_fails "unknown function 'absent'" [main_with [Opal_ir.Return(Some(Opal_ir.Call{callee="absent";arguments=[];typ=Opal_ir.Unsigned 8;span=warning_span}),warning_span)]];
   let helper={Opal_ir.name="helper";permission=Opal_ir.Pure;parameters=[{Opal_ir.name="value";typ=Opal_ir.Unsigned 16;span=warning_span}];result=Opal_ir.Unsigned 16;
-    body=[Opal_ir.Return(Opal_ir.Parameter{name="value";typ=Opal_ir.Unsigned 16;span=warning_span},warning_span)];span=warning_span} in
-  verify_fails "argument type mismatch" [helper;main_with [Opal_ir.Return(Opal_ir.Call{callee="helper";arguments=[constant (Opal_ir.Unsigned 8) 1];typ=Opal_ir.Unsigned 8;span=warning_span},warning_span)]];
+    body=[Opal_ir.Return(Some(Opal_ir.Parameter{name="value";typ=Opal_ir.Unsigned 16;span=warning_span}),warning_span)];span=warning_span} in
+  verify_fails "argument type mismatch" [helper;main_with [Opal_ir.Return(Some(Opal_ir.Call{callee="helper";arguments=[constant (Opal_ir.Unsigned 8) 1];typ=Opal_ir.Unsigned 8;span=warning_span}),warning_span)]];
   let native_call=Filename.temp_file "opal-call-test-" "" in
   Fun.protect ~finally:(fun()->try Sys.remove native_call with _->()) (fun()->
     check (Opal_linker.link_llvm ~clang:"clang" ~optimization:0 ~output:native_call called_llvm=0) "native function-call program failed to link";
     let pid=Unix.create_process native_call [|native_call|] Unix.stdin Unix.stdout Unix.stderr in
     let _,status=Unix.waitpid [] pid in
     check (status=Unix.WEXITED 42) "native function-call program returned an unexpected status");
+  let orthogonality_source = "/// Passes a value through a pure function with globally inferred types.\nfn identity(value) { /* outer /* nested */ comment */ { return value } }\nfn pass_through(value: u8) { return identity(value) }\nfn! effectful_bridge(value) { { return pass_through(value) } }\nfn! main() { return effectful_bridge(42) }\n" in
+  let orthogonal = Opal_compiler.compile_source ~file:"orthogonality.op" orthogonality_source in
+  check (orthogonal.diagnostics=[]) "combined functions, effects, inference, scopes, comments, and main did not compose";
+  (match orthogonal.typed_ast with
+   | [{typed_name="identity";typed_parameters=[{typed_type=Unsigned 8;_}];typed_return_type=Unsigned 8;typed_documentation=[_];_};
+      {typed_name="pass_through";typed_parameters=[{typed_type=Unsigned 8;_}];typed_return_type=Unsigned 8;_};
+      {typed_name="effectful_bridge";typed_permission=General_effects;typed_parameters=[{typed_type=Unsigned 8;_}];typed_return_type=Unsigned 8;_};
+      {typed_name="main";typed_permission=General_effects;typed_return_type=Unsigned 8;_}] -> ()
+   | _ -> failwith "combined program did not infer and preserve its function types/effects/documentation");
+  let orthogonal_exe=Filename.temp_file "opal-orthogonality-test-" "" in
+  Fun.protect ~finally:(fun()->try Sys.remove orthogonal_exe with _->()) (fun()->
+    let text=match Opal_llvm_backend.emit orthogonal.ir with Ok text->text|Error e->failwith e in
+    check (Opal_linker.link_llvm ~clang:"clang" ~optimization:0 ~output:orthogonal_exe text=0)
+      "combined orthogonality proof did not link to a native executable";
+    let pid=Unix.create_process orthogonal_exe [|orthogonal_exe|] Unix.stdin Unix.stdout Unix.stderr in
+    let _,status=Unix.waitpid [] pid in
+    check (status=Unix.WEXITED 42) "combined orthogonality proof produced the wrong exit code");
+  let primitive_source = "fn hexadecimal(): u16 { return 0x1A_2B }\nfn binary(): u8 { return 0b1010_0101 }\nfn octal(): u16 { return 0o755 }\nfn decimal_float(): f64 { return 3.141_592_653_589_793 }\nfn hexadecimal_float(): f32 { return 0x1.fp3 }\nfn nan_value(): f64 { return f64.NAN }\nfn infinity_value(): f32 { return f32.INFINITY }\nfn enabled(): bool { return true }\nfn rocket(): char { return '\\u{1F680}' }\nfn! no_value(): void { return }\nfn! consume_unit(unit: void): void { return }\nfn! main() { consume_unit(no_value()) return 42 }\n" in
+  let primitive_program=Opal_compiler.compile_source ~file:"primitive-types.op" primitive_source in
+  check(primitive_program.diagnostics=[]) "primitive type integration program failed semantic analysis";
+  let primitive_llvm=match Opal_llvm_backend.emit primitive_program.ir with Ok text->text|Error e->failwith("primitive type IR did not verify: "^e) in
+  check (contains primitive_llvm "define float @opal.fn.hexadecimal_float" && contains primitive_llvm "define i1 @opal.fn.enabled"
+    && contains primitive_llvm "define i32 @opal.fn.rocket" && contains primitive_llvm "ret void")
+    "primitive types were not mapped to their LLVM scalar representations";
+  let rounding=Opal_compiler.compile_source ~file:"rounding.op" "fn tie(): f32 { return 1.000000059604644775390626 } fn! main() { return 0 }" in
+  check(rounding.diagnostics=[]) "valid f32 halfway-neighbor literal failed semantic analysis";
+  let rounding_llvm=match Opal_llvm_backend.emit rounding.ir with Ok text->text|Error e->failwith e in
+  check (contains rounding_llvm "ret float 0x3FF0000020000000")
+    "f32 literal conversion double-rounded a value just above a halfway point";
+  let primitive_exe=Filename.temp_file "opal-primitives-test-" "" in
+  Fun.protect ~finally:(fun()->try Sys.remove primitive_exe with _->()) (fun()->
+    check (Opal_linker.link_llvm ~clang:"clang" ~optimization:0 ~output:primitive_exe primitive_llvm=0)
+      "primitive type module did not assemble and link";
+    let pid=Unix.create_process primitive_exe [|primitive_exe|] Unix.stdin Unix.stdout Unix.stderr in
+    let _,status=Unix.waitpid [] pid in
+    check (status=Unix.WEXITED 42) "primitive type executable returned the wrong exit code");
   print_endline "compiler infrastructure tests passed"

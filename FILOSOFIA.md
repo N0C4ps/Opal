@@ -52,7 +52,7 @@ Estes critérios orientam o desenho e a avaliação da linguagem. Uma solução 
 
 - **Linguagem de implementação inicial:** o compilador da Opal será escrito em OCaml.
 - **Extensão de fonte:** arquivos de código Opal usam `.op`.
-- **Implementação da sintaxe v1 em andamento:** as regras de função, retorno, tipos inteiros e comentários já fornecidas estão sendo implementadas. A análise semântica e o lowering para IR ainda estão em etapas posteriores.
+- **Implementação da linguagem em andamento:** as regras de função, retorno, tipos primitivos definidos e comentários estão sendo implementadas e provadas incrementalmente. Recursos ainda não especificados ou fora do recorte não devem ser tratados como suportados.
 - **Arquitetura modular:** o projeto deve ter módulos com responsabilidades bem separadas, código limpo e organização que continue compreensível ao crescer. Não concentrar milhares de linhas em poucos arquivos monolíticos como `main.ml`, `parser.ml`, `lexer.ml`, `ast.ml`, `codegen.ml` ou `linker.ml`.
 - **IR independente de backend:** a representação intermediária da Opal deve modelar os conceitos e a semântica da própria linguagem, sem envolver toda a IR em abstrações específicas do LLVM.
 - **LLVM como backend inicial:** LLVM é compatível e será usado como backend inicial, por meio de uma camada de tradução entre a IR independente da Opal e LLVM. A arquitetura deve permitir considerar um backend próprio no futuro.

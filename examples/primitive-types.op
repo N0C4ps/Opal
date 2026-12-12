@@ -1,0 +1,48 @@
+fn hexadecimal(): u16 {
+    return 0x1A_2B
+}
+
+fn binary(): u8 {
+    return 0b1010_0101
+}
+
+fn octal(): u16 {
+    return 0o755
+}
+
+fn decimal_float(): f64 {
+    return 3.141_592_653_589_793
+}
+
+fn hexadecimal_float(): f32 {
+    return 0x1.fp3
+}
+
+fn nan_value(): f64 {
+    return f64.NAN
+}
+
+fn infinity_value(): f32 {
+    return f32.INFINITY
+}
+
+fn enabled(): bool {
+    return true
+}
+
+fn rocket(): char {
+    return '\u{1F680}'
+}
+
+fn! no_value(): void {
+    return
+}
+
+fn! consume_unit(unit: void): void {
+    return
+}
+
+fn! main() {
+    consume_unit(no_value())
+    return 42
+}

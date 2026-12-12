@@ -2,16 +2,42 @@
 
 **Status:** regras de overflow em tempo de compilação definidas; semântica das conversões em tempo de execução ainda em discussão.
 
-## Tipos inteiros iniciais
+A sintaxe de bases, separadores e tipagem de literais está especificada em [integer-literals.md](integer-literals.md).
 
-A primeira etapa do sistema de tipos da Opal inclui inteiros assinados e sem sinal de 8, 16, 32, 64 e 128 bits:
+## Tipos inteiros de tamanho fixo
 
-- Assinados: `i8`, `i16`, `i32`, `i64`, `i128`.
-- Sem sinal: `u8`, `u16`, `u32`, `u64`, `u128`.
+Inteiros têm largura fixa em bits para que o domínio de valores não dependa da arquitetura. Os tipos inteiros definidos para a Opal são:
 
-O domínio de um tipo determina quais valores ele pode representar. Por exemplo, `u8` representa de 0 a 255; `i8` representa de -128 a 127.
+- Com sinal: `i8`, `i16`, `i32`, `i64` e `i128`.
+- Sem sinal: `u8`, `u16`, `u32`, `u64` e `u128`.
 
-Quando um literal inteiro não recebe um tipo de contexto nem participa de uma restrição que determine seu tipo, a inferência usa `i32` se o valor couber. Se não couber, escolhe o menor tipo disponível nesta ordem que comporte o valor: `i64`, `i128` e, para valores positivos que ultrapassem `i128`, `u128`. `main` é contextualizado como `u8` e não usa esse padrão quando sua anotação é omitida.
+`u8` também é o tipo usado para representar um byte bruto; não há um apelido separado para byte. O domínio de cada tipo determina quais valores ele pode representar. Por exemplo, `u8` representa de 0 a 255; `i8` representa de -128 a 127.
+
+## Inteiros dependentes da arquitetura
+
+Opal também define `isize` e `usize` (sem aliases `int` ou `uint`). Sua largura acompanha a largura de ponteiro do **alvo de compilação**: 32 bits em alvos de 32 bits e 64 bits em alvos de 64 bits. A escolha depende do alvo selecionado, não da máquina que executa o compilador.
+
+`isize` é o tipo com sinal e `usize` o tipo sem sinal dessa largura. Seus limites e operações devem acompanhar a largura efetiva no alvo, mantendo a verificação de overflow conhecida em compilação definida para os demais inteiros.
+
+### Regra de uso
+
+Quando os recursos correspondentes forem implementados, índices de arrays, resultados de `sizeof` e diferenças entre endereços usam `usize` ou `isize`, conforme o sentido do valor. Para os demais dados e cálculos, a recomendação é escolher uma largura fixa (`i32`, `u64` etc.), evitando que o tipo mude com a arquitetura.
+
+Arrays, `sizeof` e endereços ainda não fazem parte da sintaxe implementada; esta regra registra os tipos que esses recursos deverão usar.
+
+O frontend e o backend atual reconhecem `isize` e `usize`, resolvendo sua largura pelo alvo de compilação. Indexação de arrays, `sizeof` e diferenças entre endereços continuam aguardando as construções correspondentes.
+
+### Inferência de literais
+
+Um literal inteiro sem contexto usa `i32` como tipo padrão quando o valor cabe. Se não couber em `i32`, o compilador infere o menor tipo disponível que comporte o valor: `i64`, depois `i128` e, para valores não negativos que ultrapassem `i128`, `u128`. Um contexto que exija outro tipo prevalece sobre essa escolha, sujeito à verificação de faixa. Os detalhes estão em [integer-literals.md](integer-literals.md).
+
+Um contexto pode vir de uma anotação de tipo, de um parâmetro chamado ou do retorno esperado pela função. Por exemplo, `fn get(): i64 { return 2147483648 }` contextualiza o literal como `i64`; sem esse contexto, o mesmo literal também infere `i64` porque não cabe em `i32`.
+
+`main` continua sendo contextualizada como `u8`; seu retorno inferido não usa o padrão `i32`.
+
+### Larguras de 128 bits
+
+`i128` e `u128` fazem parte do conjunto de tipos da linguagem. Eles dão um domínio fixo útil para valores largos, criptografia e interoperabilidade. Sua disponibilidade semântica não promete instruções nativas nem custo uniforme: a velocidade depende da arquitetura e das operações usadas. O backend pode precisar decompor operações largas em operações menores. O compilador deve preservar a semântica e não alegar desempenho nativo quando o alvo não o oferece.
 
 ## Overflow conhecido durante a compilação
 

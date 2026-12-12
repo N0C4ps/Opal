@@ -30,11 +30,11 @@ let target_profile = function
       ~link_args:["-Wl,/subsystem:efi_application";"-Wl,/entry:efi_main";"-Wl,/nodefaultlib";"-Wl,/machine:x64"]
       ~startup:x86_64_uefi_startup ~qemu:"qemu-system-x86_64" ~qemu_args:[] ())
   | Opal_target.Riscv32_qemu_virt -> Some (profile ~script:(Some riscv_linker_script) ~link_args:["-Wl,-e,_start";"-Wl,--build-id=none";"-Wl,--no-relax"]
-      ~clang_args:["--target=riscv32-unknown-none-elf";"-march=rv32imac";"-mabi=ilp32";"-nostdlib";"-fuse-ld=lld"]
+      ~clang_args:["--target=riscv32-unknown-none-elf";"-march=rv32imac";"-mabi=ilp32";"-mcmodel=medany";"-nostdlib";"-fuse-ld=lld"]
       ~startup:riscv_startup ~qemu:"qemu-system-riscv32"
       ~qemu_args:["-machine";"virt";"-cpu";"rv32";"-m";"128M";"-bios";"none";"-nographic";"-no-reboot";"-monitor";"none";"-serial";"none"] ())
   | Riscv64_qemu_virt -> Some (profile ~script:(Some riscv_linker_script) ~link_args:["-Wl,-e,_start";"-Wl,--build-id=none";"-Wl,--no-relax"]
-      ~clang_args:["--target=riscv64-unknown-none-elf";"-march=rv64imac";"-mabi=lp64";"-nostdlib";"-fuse-ld=lld"]
+      ~clang_args:["--target=riscv64-unknown-none-elf";"-march=rv64imac";"-mabi=lp64";"-mcmodel=medany";"-nostdlib";"-fuse-ld=lld"]
       ~startup:riscv_startup ~qemu:"qemu-system-riscv64"
       ~qemu_args:["-machine";"virt";"-cpu";"rv64";"-m";"128M";"-bios";"none";"-nographic";"-no-reboot";"-monitor";"none";"-serial";"none"] ())
   | Opal_target.Armv7_qemu_virt -> Some (profile ~script:(Some arm_linker_script)

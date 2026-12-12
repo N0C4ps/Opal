@@ -1,8 +1,8 @@
 let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
   let integer_type = function
-    | Opal_ast.Signed width -> Opal_ir.Signed width
-    | Opal_ast.Unsigned width -> Opal_ir.Unsigned width
-  in
+    | Opal_ast.Signed width -> Opal_ir.Signed width | Opal_ast.Unsigned width -> Opal_ir.Unsigned width
+    | Opal_ast.Isize -> Opal_ir.Isize | Opal_ast.Usize -> Opal_ir.Usize | Opal_ast.F32 -> Opal_ir.F32
+    | Opal_ast.F64 -> Opal_ir.F64 | Opal_ast.Bool -> Opal_ir.Bool | Opal_ast.Char -> Opal_ir.Char | Opal_ast.Void -> Opal_ir.Void in
   let permission = function
     | Opal_ast.Pure -> Opal_ir.Pure
     | Opal_ast.General_effects -> Opal_ir.General_effects
@@ -10,12 +10,18 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
   let rec expression = function
     | Opal_ast.Typed_integer (literal, typ) ->
         Opal_ir.Integer_constant { negative=literal.negative; digits=literal.digits; typ=integer_type typ; span=literal.span }
+    | Opal_ast.Typed_float (literal,typ) -> Opal_ir.Float_constant {spelling=literal.spelling;typ=integer_type typ;span=literal.span}
+    | Opal_ast.Typed_boolean (value,span) -> Opal_ir.Boolean_constant {value;span}
+    | Opal_ast.Typed_character (scalar,span) -> Opal_ir.Character_constant {scalar;span}
+    | Opal_ast.Typed_unary_negate (operand,typ,span) -> Opal_ir.Unary_negate {operand=expression operand;typ=integer_type typ;span}
     | Opal_ast.Typed_parameter (name, typ, span) -> Opal_ir.Parameter {name;typ=integer_type typ;span}
     | Opal_ast.Typed_call (callee, arguments, typ, span) ->
         Opal_ir.Call {callee;arguments=List.map expression arguments;typ=integer_type typ;span}
+    | Opal_ast.Typed_float_constant (typ,name,span) -> Opal_ir.Float_constant {spelling=name;typ=integer_type typ;span}
   in
   let rec statement = function
-    | Opal_ast.Typed_return (value, span) -> Opal_ir.Return (expression value, span)
+    | Opal_ast.Typed_return (value, span) -> Opal_ir.Return (Option.map expression value, span)
+    | Opal_ast.Typed_expression (value,span) -> Opal_ir.Expression (expression value,span)
     | Opal_ast.Typed_block (body, span) -> Opal_ir.Block (List.map statement body, span)
   in
   List.map (fun (fn : Opal_ast.typed_function_decl) ->

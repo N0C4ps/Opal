@@ -11,6 +11,26 @@ let lex ~file source =
   let is_word_char=function 'a'..'z'|'A'..'Z'|'0'..'9'|'_'->true|_->false in
   let is_symbol=function '('|')'|'{'|'}'|'['|']'|','|':'|';'|'.'|'+'|'-'|'*'|'/'|'%'|'='|'!'|'<'|'>'|'&'|'|'|'?'|'@'|'#'|'$'|'\\'->true|_->false in
   let starts_with_at text = let len=String.length text in !i+len<=n && String.sub source !i len=text in
+  let is_number_char=function 'a'..'z'|'A'..'Z'|'0'..'9'|'_'|'.'->true|_->false in
+  let scan_number ()=
+    let start=position() and begin_at= !i in
+    let previous=ref '\000' in
+    while !i<n && (is_number_char source.[!i] || ((source.[!i]='+' || source.[!i]='-') && (!previous='e' || !previous='E' || !previous='p' || !previous='P'))) do
+      previous:=source.[!i];ignore(advance())
+    done;
+    emit start (Number(String.sub source begin_at (!i-begin_at)))
+  in
+  let scan_character ()=
+    let start=position() in ignore(advance());let value=Buffer.create 8 in
+    let rec read ()=
+      if !i>=n then diagnostics:=Opal_diagnostic.error ~span:{Opal_span.file;start_pos=start;end_pos=position()} "unterminated character literal"::!diagnostics
+      else match source.[!i] with
+      | '\''->ignore(advance());emit start (Character_literal(Buffer.contents value))
+      | '\n'|'\r'->diagnostics:=Opal_diagnostic.error ~span:{Opal_span.file;start_pos=start;end_pos=position()} "newline in character literal"::!diagnostics;ignore(advance())
+      | '\\'->Buffer.add_char value (advance());if !i<n then Buffer.add_char value (advance());read()
+      | _->Buffer.add_char value (advance());read()
+    in read()
+  in
   let rec loop ()=
     if !i>=n then emit (position()) Eof else
     match source.[!i] with
@@ -31,7 +51,8 @@ let lex ~file source =
       if !depth>0 then diagnostics:=Opal_diagnostic.error ~span:{Opal_span.file;start_pos=start;end_pos=position()} "unterminated block comment"::!diagnostics;
       loop()
     | c when is_word_start c -> let start=position() and begin_at= !i in while !i<n && is_word_char source.[!i] do ignore(advance()) done;emit start (Word(String.sub source begin_at (!i-begin_at)));loop()
-    | '0'..'9' -> let start=position() and begin_at= !i in while !i<n && (match source.[!i] with '0'..'9'->true|_->false) do ignore(advance()) done;emit start (Number(String.sub source begin_at (!i-begin_at)));loop()
+    | '0'..'9' -> scan_number();loop()
+    | '\'' -> scan_character();loop()
     | '"' -> let start=position() in ignore(advance());let value=Buffer.create 16 in
       let rec read_string ()=if !i>=n then diagnostics:=Opal_diagnostic.error ~span:{Opal_span.file;start_pos=start;end_pos=position()} "unterminated quoted token"::!diagnostics else match advance() with
       | '"'->emit start (Quoted(Buffer.contents value))

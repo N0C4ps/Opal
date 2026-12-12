@@ -58,10 +58,10 @@ Nesse caso, a inferência conclui `u8` para o retorno de `main`, de acordo com o
 
 A primeira etapa do sistema de tipos trata inteiros, com larguras de 8, 16, 32, 64 e 128 bits, assinados e sem sinal:
 
-- `i8`, `i16`, `i32`, `i64`, `i128`
-- `u8`, `u16`, `u32`, `u64`, `u128`
+- `i8`, `i16`, `i32`, `i64`, `i128`, `isize`
+- `u8`, `u16`, `u32`, `u64`, `u128`, `usize`
 
-Floats, `bool` e os demais tipos serão discutidos depois.
+O conjunto de tipos primitivos também inclui `f32`, `f64`, `bool`, `char` e `void`; os contratos estão documentados nas specs de tipos primitivas.
 
 As regras gerais de limites e overflow desses tipos estão em [integer-types.md](integer-types.md) e valem para o programa todo, não apenas para `main`.
 

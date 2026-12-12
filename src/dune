@@ -4,7 +4,10 @@
  (name opal_compiler)
  (wrapped false)
  (modules (:standard \ opc))
- (libraries unix))
+ (libraries unix)
+ (foreign_stubs
+  (language c)
+  (names opal_float_stubs)))
 
 (executable
  (name opc)

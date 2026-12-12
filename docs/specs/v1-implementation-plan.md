@@ -6,18 +6,20 @@ Este plano agrupa a primeira versão em cinco etapas. Cada etapa tem objetivos v
 
 - Funções puras (`fn`) e funções com permissão geral para efeitos (`fn!`).
 - Declarações de função, parâmetros, tipo de retorno explícito ou inferido, blocos, escopos e `return`.
-- Tipos inteiros assinados e sem sinal de 8, 16, 32, 64 e 128 bits.
+- Tipos inteiros fixos `i8`–`i128` e `u8`–`u128`, além de `isize`/`usize` por alvo.
+- Tipos primitivos `f32`, `f64`, `bool`, `char` Unicode e `void`.
+- Literais inteiros decimais, hexadecimais, binários e octais; literais float decimais/hexadecimais; escapes básicos e Unicode para `char`.
 - `main` como função de entrada `fn!`, com retorno `u8`, explícito ou inferido.
 - Código de saída no ambiente hospedado e entrega do retorno de `main` ao handler de alvo no bare metal.
 - Comentários `//`, comentários de bloco aninháveis `/* ... */` e comentários de documentação `///`.
 - Nomes ASCII e padrão GEMlang para nomenclatura, warnings de estilo e `opc --strict`.
 - Backend LLVM inicial, IR independente de LLVM e geração/linkagem de executáveis nativos.
 
-Floats, `bool`, módulos, sobrecarga e ferramentas completas de documentação/LSP ficam fora do primeiro recorte, salvo decisão posterior.
+Módulos, sobrecarga, strings (incluindo raw strings), operações aritméticas gerais, arrays, memória dinâmica e ferramentas completas de documentação/LSP ficam fora deste recorte.
 
 ## Etapa 1 — Implementar o frontend já especificado
 
-**Status:** lexer, parser e AST inicial implementados para a sintaxe descrita em [functions.md](functions.md) e [comments.md](comments.md).
+**Status:** lexer, parser e AST implementados para funções, chamadas, tipos primitivos, literais e comentários descritos nas specs correspondentes.
 
 Usar as decisões registradas nas especificações como requisitos de implementação, sem reabrir a etapa para pedir que o autor as repita. Implementar lexer, parser e AST para declarações e chamadas de função, parâmetros, `main`, tipos de retorno, `return` sem ponto e vírgula e as regras de comentários já fornecidas. Preservar spans e comentários `///` no AST.
 
@@ -27,15 +29,15 @@ Se um detalhe puramente mecânico do parser exigir uma escolha não registrada, 
 
 ## Etapa 2 — Escopos, tipos, inferência e efeitos
 
-**Status:** análise semântica implementada para o recorte atual da AST. O AST ainda não inclui declarações locais, então a análise de escopo cobre parâmetros e blocos aninhados disponíveis hoje.
+**Status:** análise semântica implementada para o recorte atual, incluindo inferência, efeitos, limites de inteiros, arredondamento de literais float, validação de escalares `char`, separação de `bool`, retornos `void` e largura `isize`/`usize` por alvo. O AST ainda não inclui declarações locais, então a análise de escopo cobre parâmetros e blocos aninhados.
 
 Adicionar a tabela global de funções, unicidade de nomes e análise dos escopos locais. Resolver tipos conhecidos globalmente, validar argumentos e retornos, aplicar o contrato especial de `main`, rejeitar overflow comprovável em compilação e verificar a fronteira pura/efeituosa (`fn`/`fn!`). Emitir warnings de estilo e promovê-los a erros com `--strict`.
 
-**Testes de saída:** matrizes de tipos e limites para todos os inteiros, inferência local e entre funções, ciclos/ambiguidades, nomes duplicados, escopos, retornos ausentes/incompatíveis, chamadas com efeitos e warnings versus `--strict`.
+**Testes de saída:** matrizes de tipos e limites para inteiros, bases e separadores; literais floats e arredondamento; escapes e limites Unicode; combinações válidas/inválidas de `bool` e `void`; largura de `isize`/`usize` por alvo; inferência global, ciclos, nomes, escopos, retornos, efeitos e `--strict`.
 
 ## Etapa 3 — IR própria, LLVM e contratos de alvo
 
-**Status:** IR independente tipada, lowering da AST tipada e verificação estrutural independente de backend implementados. O backend LLVM usa esse verificador antes da emissão. O workflow GitHub Actions divide a compatibilidade em jobs: Linux ELF e Windows PE/COFF via Wine; macOS Mach-O; macOS Intel e Apple Silicon; e um job por perfil bare metal: `x86-qemu-multiboot`, `x86_64-qemu-uefi`, `riscv32-qemu-virt`, `riscv64-qemu-virt`, `armv7-qemu-virt` e `aarch64-qemu-virt`. Cada perfil verifica os códigos `0`, `42` e `255` e falha se faltar ferramenta ou firmware necessário. WebAssembly permanece fora do escopo.
+**Status:** IR independente tipada, lowering e verificação estrutural independente de backend implementados para os tipos primitivos atuais. A prova local compila e executa os perfis bare metal com funções de todas as famílias primitivas; o workflow GitHub Actions mantém jobs separados para Linux/Windows via Wine, macOS e os seis perfis QEMU. WebAssembly permanece fora do escopo.
 
 Definir uma IR que modele as operações e os efeitos da Opal, sem usar tipos de LLVM na sua representação pública. Implementar AST → IR, verificação da IR e um backend LLVM substituível. Integrar o linker e gerar executáveis.
 

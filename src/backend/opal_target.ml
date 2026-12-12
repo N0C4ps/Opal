@@ -18,3 +18,8 @@ let to_string = function
   | Riscv64_qemu_virt -> "riscv64-qemu-virt"
   | Armv7_qemu_virt -> "armv7-qemu-virt"
   | Aarch64_qemu_virt -> "aarch64-qemu-virt"
+
+let pointer_bits = function
+  | X86_qemu_multiboot | Riscv32_qemu_virt | Armv7_qemu_virt -> 32
+  | X86_64_qemu_uefi | Riscv64_qemu_virt | Aarch64_qemu_virt -> 64
+  | Hosted -> Sys.word_size
