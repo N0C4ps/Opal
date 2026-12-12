@@ -24,10 +24,10 @@ jobs:
           opam install dune --yes
       - name: Build and run unit tests
         run: |
-          dune build @all
-          dune runtest --force
+          opam exec -- dune build @all
+          opam exec -- dune runtest --force
       - name: Test Linux ELF and Windows PE/COFF
-        run: dune exec test/compatibility_tests.exe -- linux _build/default/src/opc.exe
+        run: opam exec -- dune exec test/compatibility_tests.exe -- linux _build/default/src/opc.exe
 
   macos:
     name: macOS native Mach-O
@@ -41,10 +41,10 @@ jobs:
         run: opam install dune --yes
       - name: Build and run unit tests
         run: |
-          dune build @all
-          dune runtest --force
+          opam exec -- dune build @all
+          opam exec -- dune runtest --force
       - name: Test macOS Mach-O
-        run: dune exec test/compatibility_tests.exe -- macos _build/default/src/opc.exe
+        run: opam exec -- dune exec test/compatibility_tests.exe -- macos _build/default/src/opc.exe
 
   macos-architectures:
     name: macOS ${{ matrix.arch }}
@@ -66,10 +66,10 @@ jobs:
         run: opam install dune --yes
       - name: Build and run unit tests
         run: |
-          dune build @all
-          dune runtest --force
+          opam exec -- dune build @all
+          opam exec -- dune runtest --force
       - name: Test native architecture and Mach-O
-        run: dune exec test/compatibility_tests.exe -- macos-arch _build/default/src/opc.exe ${{ matrix.arch }}
+        run: opam exec -- dune exec test/compatibility_tests.exe -- macos-arch _build/default/src/opc.exe ${{ matrix.arch }}
 
   bare-metal:
     name: Bare metal ${{ matrix.target }}
@@ -96,7 +96,7 @@ jobs:
           opam install dune --yes
       - name: Build and run unit tests
         run: |
-          dune build @all
-          dune runtest --force
+          opam exec -- dune build @all
+          opam exec -- dune runtest --force
       - name: Test ${{ matrix.target }}
-        run: dune exec test/compatibility_tests.exe -- baremetal _build/default/src/opc.exe ${{ matrix.target }}
+        run: opam exec -- dune exec test/compatibility_tests.exe -- baremetal _build/default/src/opc.exe ${{ matrix.target }}
