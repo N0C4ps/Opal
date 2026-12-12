@@ -1,0 +1,68 @@
+let contains haystack needle =
+  let h=String.length haystack and n=String.length needle in
+  let rec search i=i+n<=h && (String.sub haystack i n=needle || search(i+1)) in search 0
+
+let read path = let ic=open_in_bin path in Fun.protect ~finally:(fun()->close_in_noerr ic) (fun()->really_input_string ic (in_channel_length ic))
+let write path text = let oc=open_out_bin path in Fun.protect ~finally:(fun()->close_out_noerr oc) (fun()->output_string oc text)
+let require condition message = if not condition then failwith message
+
+let () =
+  if Array.length Sys.argv <> 2 then failwith "expected path to opc executable";
+  let opc=Sys.argv.(1) in
+  let root=Filename.temp_file "opal-cli-test-" "" in
+  Sys.remove root; Unix.mkdir root 0o700;
+  Fun.protect ~finally:(fun()->
+    let rec remove path = if Sys.is_directory path then (Array.iter (fun name->remove(Filename.concat path name)) (Sys.readdir path);Unix.rmdir path) else Sys.remove path in
+    try remove root with _->()) (fun()->
+    let source=Filename.concat root "program.op" in
+    let stdout=Filename.concat root "stdout.txt" and stderr=Filename.concat root "stderr.txt" in
+    let output=Filename.concat root "native-program" in
+    let run args =
+      let out=open_out_bin stdout and err=open_out_bin stderr in close_out out;close_out err;
+      let out_fd=Unix.openfile stdout [Unix.O_WRONLY;Unix.O_TRUNC] 0o600 in
+      let err_fd=Unix.openfile stderr [Unix.O_WRONLY;Unix.O_TRUNC] 0o600 in
+      let argv=Array.of_list (opc::args) in
+      let pid=Unix.create_process opc argv Unix.stdin out_fd err_fd in
+      Unix.close out_fd;Unix.close err_fd;
+      let _,status=Unix.waitpid [] pid in
+      let code=match status with Unix.WEXITED n->n|Unix.WSIGNALED n->128+n|Unix.WSTOPPED n->128+n in
+      code,read stdout,read stderr
+    in
+    write source "fn identity(value: u8): u8 { return value }\nfn! main() { return identity(42) }\n";
+    let code,out,err=run ["check";"--color=never";source] in
+    require (code=0 && contains out "ok" && err="") "opc check did not accept a valid .op program";
+    let code,out,_=run ["--version"] in
+    require (code=0 && contains out "opc 0.1.0") "opc --version returned incorrect output";
+    let code,out,_=run ["--help"] in
+    require (code=0 && contains out "emit-llvm" && contains out "--strict") "opc --help omitted documented commands or options";
+    let code,_,err=run ["check"] in
+    require (code=2 && contains err "missing input file") "opc check without an input did not report usage error";
+    let code,_,err=run ["check";"--color=invalid";source] in
+    require (code=2 && contains err "--color must be") "opc accepted an invalid diagnostic color mode";
+    let code,_,err=run ["check";"--target";"unknown-target";source] in
+    require (code=2 && contains err "unsupported target") "opc accepted an unsupported target";
+    let code,_,err=run ["check";source;source] in
+    require (code=2 && contains err "only one input file") "opc accepted multiple input files";
+    let wrong_extension=Filename.concat root "program.txt" in write wrong_extension "";
+    let code,_,err=run ["check";wrong_extension] in
+    require (code=2 && contains err ".op extension") "opc accepted a source file without the .op extension";
+    let code,out,err=run ["emit-llvm";source] in
+    require (code=0 && contains out "@opal_main" && err="") "opc emit-llvm did not emit LLVM IR";
+    let code,_,err=run ["build";"--clang";"clang";"-O0";"-o";output;source] in
+    require (code=0 && Sys.file_exists output) ("opc build failed: "^err);
+    let pid=Unix.create_process output [|output|] Unix.stdin Unix.stdout Unix.stderr in
+    let _,status=Unix.waitpid [] pid in
+    require (status=Unix.WEXITED 42) "opc build output returned the wrong exit code";
+    let code,_,err=run ["run";source] in
+    require (code=42) ("opc run did not propagate main's u8 exit code: "^err);
+    let code,_,err=run ["check";"--bogus";source] in
+    require (code=2 && contains err "unknown option") "opc did not reject an unknown option";
+    write source "fn! main(): u8 {\n  return 256\n}\n";
+    let code,_,err=run ["check";"--color=never";source] in
+    require (code=1 && contains err "2:") "opc did not report a source line for an integer overflow";
+    write source "fn helperName(): u8 { return 1 }\nfn! main(): u8 { return 0 }\n";
+    let code,_,err=run ["check";source] in
+    require (code=0 && contains err "warning[") "opc did not emit a naming warning";
+    let code,_,err=run ["check";"--strict";source] in
+    require (code=1 && contains err "error[") "opc --strict did not promote a warning to an error";
+  print_endline "CLI integration tests passed")

@@ -1,0 +1,158 @@
+let read path =
+  let ic = open_in_bin path in
+  Fun.protect ~finally:(fun () -> close_in_noerr ic)
+    (fun () -> really_input_string ic (in_channel_length ic))
+
+let write path contents =
+  let oc = open_out_bin path in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc)
+    (fun () -> output_string oc contents)
+
+let require condition message = if not condition then failwith message
+let contains haystack needle =
+  let h = String.length haystack and n = String.length needle in
+  let rec loop i = i + n <= h && (String.sub haystack i n = needle || loop (i + 1)) in
+  loop 0
+let status_code = function
+  | Unix.WEXITED code -> code
+  | Unix.WSIGNALED signal | Unix.WSTOPPED signal -> 128 + signal
+
+let run argv =
+  let output = Filename.temp_file "opal-compatibility-" ".log" in
+  Fun.protect ~finally:(fun () -> try Sys.remove output with _ -> ()) (fun () ->
+    let fd = Unix.openfile output [Unix.O_WRONLY; Unix.O_TRUNC] 0o600 in
+    let pid = Unix.create_process argv.(0) argv Unix.stdin fd fd in
+    Unix.close fd;
+    let _, status = Unix.waitpid [] pid in
+    status_code status, read output)
+
+let command_output argv =
+  let code, output = run argv in
+  require (code = 0) (String.concat " " (Array.to_list argv) ^ " failed: " ^ output);
+  String.trim output
+
+let tool name =
+  let code, _ = run [|"sh"; "-c"; "command -v \"$1\" >/dev/null"; "sh"; name|] in
+  require (code = 0) ("required compatibility tool is missing: " ^ name)
+
+let with_workspace f =
+  let root = Filename.temp_file "opal-compat-" "" in
+  Sys.remove root;
+  Unix.mkdir root 0o700;
+  Fun.protect
+    ~finally:(fun () ->
+      let rec remove path =
+        if Sys.is_directory path then (
+          Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
+          Unix.rmdir path)
+        else Sys.remove path
+      in
+      try remove root with _ -> ())
+    (fun () -> f root)
+
+let source_for path expected =
+  write path (Printf.sprintf "fn! main(): u8 { return %d }\n" expected)
+
+let test_binaries opc root source target inspect =
+  List.iter
+    (fun expected ->
+      source_for source expected;
+      let binary = Filename.concat root (Printf.sprintf "opal-%d" expected) in
+      let args = [opc; "build"; "-O2"; "-o"; binary; source] in
+      let args = if target = "host" then args else [opc; "build"; "--target=" ^ target; "-O2"; "-o"; binary; source] in
+      let code, detail = run (Array.of_list args) in
+      require (code = 0 && Sys.file_exists binary) ("opc build failed: " ^ detail);
+      inspect binary;
+      let actual, detail = run [|binary|] in
+      require (actual = expected)
+        (Printf.sprintf "expected exit code %d, got %d: %s" expected actual detail))
+    [0; 42; 255]
+
+let test_baremetal opc source target =
+  List.iter
+    (fun expected ->
+      source_for source expected;
+      let code, detail = run [|opc; "run"; "--target=" ^ target; source|] in
+      require (code = expected)
+        (Printf.sprintf "%s: expected exit code %d, got %d: %s" target expected code detail))
+    [0; 42; 255]
+
+let test_windows opc root source =
+  tool "clang";
+  tool "wine";
+  tool "x86_64-w64-mingw32-gcc";
+  let gcc = "x86_64-w64-mingw32-gcc" in
+  let sysroot = command_output [|gcc; "-print-sysroot"|] in
+  let mingw_lib = Filename.dirname (command_output [|gcc; "-print-file-name=libmingw32.a"|]) in
+  let gcc_lib = Filename.dirname (command_output [|gcc; "-print-file-name=libgcc.a"|]) in
+  let sysroot =
+    let mingw = Filename.concat sysroot "mingw" in
+    if Sys.file_exists (Filename.concat mingw "lib") then mingw else sysroot
+  in
+  let quote s = "'" ^ String.concat "'\\''" (String.split_on_char '\'' s) ^ "'" in
+  let wrapper = Filename.concat root "clang-windows.sh" in
+  write wrapper
+    ("#!/bin/sh\nexec clang --no-default-config --target=x86_64-w64-windows-gnu --sysroot="
+    ^ quote sysroot ^ " -fuse-ld=lld -L" ^ quote mingw_lib ^ " -L" ^ quote gcc_lib
+    ^ " -Wno-override-module \"$@\"\n");
+  Unix.chmod wrapper 0o700;
+  let wine_prefix = Filename.concat root "wine-prefix" in
+  List.iter
+    (fun expected ->
+      source_for source expected;
+      let binary = Filename.concat root (Printf.sprintf "windows-%d.exe" expected) in
+      let code, detail = run [|opc; "build"; "--clang"; wrapper; "-O2"; "-o"; binary; source|] in
+      require (code = 0 && Sys.file_exists binary) ("Windows link failed: " ^ detail);
+      let file = command_output [|"file"; binary|] in
+      require (contains file "PE32") ("expected a PE/COFF executable, got: " ^ file);
+      let stdout = Filename.concat root "wine.stdout" and stderr = Filename.concat root "wine.stderr" in
+      let out_fd = Unix.openfile stdout [Unix.O_CREAT; Unix.O_TRUNC; Unix.O_WRONLY] 0o600 in
+      let err_fd = Unix.openfile stderr [Unix.O_CREAT; Unix.O_TRUNC; Unix.O_WRONLY] 0o600 in
+      let env = Unix.environment () |> Array.to_list
+        |> List.filter (fun x -> not (String.starts_with ~prefix:"WINEPREFIX=" x || String.starts_with ~prefix:"WINEDEBUG=" x))
+        |> fun xs -> Array.of_list (("WINEPREFIX=" ^ wine_prefix) :: ("WINEDEBUG=-all") :: xs) in
+      let pid = Unix.create_process_env "wine" [|"wine"; binary|] env Unix.stdin out_fd err_fd in
+      Unix.close out_fd; Unix.close err_fd;
+      let _, status = Unix.waitpid [] pid in
+      let actual = status_code status in
+      require (actual = expected)
+        (Printf.sprintf "Wine: expected exit code %d, got %d: %s" expected actual (read stderr)))
+    [0; 42; 255]
+
+let main () =
+  if Array.length Sys.argv < 3 then failwith "usage: compatibility_tests PROFILE OPC [TARGET_OR_ARCH]";
+  let profile = Sys.argv.(1) and opc = Sys.argv.(2) in
+  let arg n = if Array.length Sys.argv > n then Sys.argv.(n) else "" in
+  require (Sys.file_exists opc) ("opc executable not found: " ^ opc);
+  with_workspace (fun root ->
+    let source = Filename.concat root "program.op" in
+    match profile with
+    | "linux" ->
+        tool "file";
+        test_binaries opc root source "host" (fun binary ->
+          let file = command_output [|"file"; binary|] in
+          require (contains file "ELF")
+            ("expected ELF executable, got: " ^ file));
+        test_windows opc root source;
+        print_endline "Linux ELF and Windows PE/COFF via Wine passed"
+    | "macos" | "macos-arch" ->
+        let expected_arch = if profile = "macos-arch" then arg 3 else "" in
+        if expected_arch <> "" then (
+          let actual = command_output [|"uname"; "-m"|] in
+          let actual = if actual = "aarch64" then "arm64" else actual in
+          require (actual = expected_arch) (Printf.sprintf "expected architecture %s, got %s" expected_arch actual));
+        test_binaries opc root source "host" (fun binary ->
+          let file = command_output [|"file"; binary|] in
+          require (contains file "Mach-O")
+            ("expected Mach-O executable, got: " ^ file));
+        print_endline "macOS Mach-O execution passed"
+    | "baremetal" ->
+        let target = arg 3 in
+        require (target <> "") "baremetal profile requires a target";
+        test_baremetal opc source target;
+        print_endline (target ^ " QEMU execution passed")
+    | _ -> failwith ("unknown compatibility profile: " ^ profile))
+
+let () =
+  try main () with
+  | Failure message -> prerr_endline ("compatibility test failed: " ^ message); exit 1

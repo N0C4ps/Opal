@@ -1,0 +1,102 @@
+name: Compatibility
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-elf-windows-pe:
+    name: Linux ELF and Windows PE/COFF
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.4
+      - name: Install build and Windows test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang lld file mingw-w64 wine wine64
+          opam install dune --yes
+      - name: Build and run unit tests
+        run: |
+          dune build @all
+          dune runtest --force
+      - name: Test Linux ELF and Windows PE/COFF
+        run: dune exec test/compatibility_tests.exe -- linux _build/default/src/opc.exe
+
+  macos:
+    name: macOS native Mach-O
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.4
+      - name: Install Dune
+        run: opam install dune --yes
+      - name: Build and run unit tests
+        run: |
+          dune build @all
+          dune runtest --force
+      - name: Test macOS Mach-O
+        run: dune exec test/compatibility_tests.exe -- macos _build/default/src/opc.exe
+
+  macos-architectures:
+    name: macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26-intel
+            arch: x86_64
+          - runner: macos-latest
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.4
+      - name: Install Dune
+        run: opam install dune --yes
+      - name: Build and run unit tests
+        run: |
+          dune build @all
+          dune runtest --force
+      - name: Test native architecture and Mach-O
+        run: dune exec test/compatibility_tests.exe -- macos-arch _build/default/src/opc.exe ${{ matrix.arch }}
+
+  bare-metal:
+    name: Bare metal ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86-qemu-multiboot
+          - x86_64-qemu-uefi
+          - armv7-qemu-virt
+          - aarch64-qemu-virt
+          - riscv32-qemu-virt
+          - riscv64-qemu-virt
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.4
+      - name: Install QEMU and LLVM tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang lld qemu-system ovmf
+          opam install dune --yes
+      - name: Build and run unit tests
+        run: |
+          dune build @all
+          dune runtest --force
+      - name: Test ${{ matrix.target }}
+        run: dune exec test/compatibility_tests.exe -- baremetal _build/default/src/opc.exe ${{ matrix.target }}

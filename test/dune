@@ -1,0 +1,21 @@
+(test
+ (name compiler_tests)
+ (modules compiler_tests)
+ (libraries opal_compiler unix))
+
+(test
+ (name semantic_tests)
+ (modules semantic_tests)
+ (libraries opal_compiler unix))
+
+(test
+ (name cli_tests)
+ (modules cli_tests)
+ (libraries unix)
+ (deps ../src/opc.exe)
+ (action (run %{test} %{exe:../src/opc.exe})))
+
+(executable
+ (name compatibility_tests)
+ (modules compatibility_tests)
+ (libraries unix))

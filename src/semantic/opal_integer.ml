@@ -1,0 +1,61 @@
+let normalize s =
+  let rec first i = if i+1<String.length s && s.[i]='0' then first(i+1) else i in
+  if s="" then "0" else let i=first 0 in String.sub s i (String.length s-i)
+
+let compare a b =
+  let a=normalize a and b=normalize b in
+  let by_length=Int.compare (String.length a) (String.length b) in
+  if by_length<>0 then by_length else String.compare a b
+
+let subtract_one s =
+  let chars=Bytes.of_string(normalize s) in
+  let i=ref(Bytes.length chars-1) in
+  while !i>=0 && Bytes.get chars !i='0' do Bytes.set chars !i '9';decr i done;
+  if !i>=0 then Bytes.set chars !i (Char.chr(Char.code(Bytes.get chars !i)-1));normalize(Bytes.to_string chars)
+
+let multiply_small s multiplier =
+  let carry=ref 0 and out=Bytes.make(String.length s+8) '0' and pos=ref(String.length s+7) in
+  for i=String.length s-1 downto 0 do
+    let product=(Char.code s.[i]-48)*multiplier+ !carry in
+    Bytes.set out !pos (Char.chr(48+product mod 10));carry:=product/10;decr pos
+  done;
+  while !carry>0 do Bytes.set out !pos (Char.chr(48+ !carry mod 10));carry:= !carry/10;decr pos done;
+  normalize(Bytes.sub_string out (!pos+1) (Bytes.length out- !pos-1))
+
+let power_two_cache=Hashtbl.create 8
+let power_of_two n = match Hashtbl.find_opt power_two_cache n with
+  |Some s->s
+  |None->let value=ref "1" in for _=1 to n do value:=multiply_small !value 2 done;Hashtbl.add power_two_cache n !value;!value
+
+let bounds = function
+  | Opal_ast.Unsigned bits -> "0",subtract_one(power_of_two bits)
+  | Opal_ast.Signed bits -> let limit=power_of_two(bits-1) in "-"^limit,subtract_one limit
+
+let range_string typ =
+  let low,high=bounds typ in
+  low^".."^high
+
+let literal_value literal=normalize literal.Opal_ast.digits
+let literal_fits typ literal =
+  let value=literal_value literal in
+  match typ with
+  | Opal_ast.Unsigned bits ->
+      let max=subtract_one(power_of_two bits) in
+      (not literal.negative || value="0") && compare value max<=0
+  | Opal_ast.Signed bits ->
+      let max_abs=power_of_two(bits-1) in
+      if literal.negative && value<>"0" then compare value max_abs<=0
+      else compare value (subtract_one max_abs)<=0
+
+let default_type literals =
+  let fits_all typ=List.for_all(literal_fits typ)literals in
+  let candidates=if List.exists(fun x->x.Opal_ast.negative && literal_value x<>"0")literals
+    then [Opal_ast.Signed 32;Opal_ast.Signed 64;Opal_ast.Signed 128]
+    else [Opal_ast.Signed 32;Opal_ast.Signed 64;Opal_ast.Signed 128;Opal_ast.Unsigned 128] in
+  List.find_opt fits_all candidates
+
+let to_string literal=(if literal.Opal_ast.negative && literal_value literal<>"0" then "-" else "")^literal_value literal
+
+let type_to_string = function
+  | Opal_ast.Signed bits->"i"^string_of_int bits
+  | Opal_ast.Unsigned bits->"u"^string_of_int bits

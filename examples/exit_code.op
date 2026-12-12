@@ -1,0 +1,7 @@
+fn identity(value: u8): u8 {
+    return value
+}
+
+fn! main() {
+    return identity(42)
+}

@@ -1,0 +1,40 @@
+# Dune and OCaml build output
+_build/
+_opam/
+*.install
+*.merlin
+.merlin
+
+# OCaml compiler artifacts
+*.cmi
+*.cmo
+*.cmx
+*.cmxa
+*.cma
+*.cmxs
+*.cmt
+*.cmti
+*.annot
+*.o
+*.a
+*.so
+*.exe
+
+# Generated coverage output
+coverage/
+*.coverage
+bisect*.out
+
+# Local system and editor metadata
+.DS_Store
+.directory
+*.swp
+*.swo
+*~
+.idea/
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+.secrets/

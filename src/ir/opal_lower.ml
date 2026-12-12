@@ -1,0 +1,25 @@
+let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
+  let integer_type = function
+    | Opal_ast.Signed width -> Opal_ir.Signed width
+    | Opal_ast.Unsigned width -> Opal_ir.Unsigned width
+  in
+  let permission = function
+    | Opal_ast.Pure -> Opal_ir.Pure
+    | Opal_ast.General_effects -> Opal_ir.General_effects
+  in
+  let rec expression = function
+    | Opal_ast.Typed_integer (literal, typ) ->
+        Opal_ir.Integer_constant { negative=literal.negative; digits=literal.digits; typ=integer_type typ; span=literal.span }
+    | Opal_ast.Typed_parameter (name, typ, span) -> Opal_ir.Parameter {name;typ=integer_type typ;span}
+    | Opal_ast.Typed_call (callee, arguments, typ, span) ->
+        Opal_ir.Call {callee;arguments=List.map expression arguments;typ=integer_type typ;span}
+  in
+  let rec statement = function
+    | Opal_ast.Typed_return (value, span) -> Opal_ir.Return (expression value, span)
+    | Opal_ast.Typed_block (body, span) -> Opal_ir.Block (List.map statement body, span)
+  in
+  List.map (fun (fn : Opal_ast.typed_function_decl) ->
+    { Opal_ir.name=fn.typed_name; permission=permission fn.typed_permission;
+      parameters=List.map (fun (p : Opal_ast.typed_parameter) ->
+        {Opal_ir.name=p.typed_name;typ=integer_type p.typed_type;span=p.typed_span}) fn.typed_parameters;
+      result=integer_type fn.typed_return_type; body=List.map statement fn.typed_body; span=fn.typed_span }) program
