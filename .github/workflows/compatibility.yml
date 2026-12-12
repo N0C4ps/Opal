@@ -46,17 +46,9 @@ jobs:
       - name: Test macOS Mach-O
         run: opam exec -- dune exec test/compatibility_tests.exe -- macos _build/default/src/opc.exe
 
-  macos-architectures:
-    name: macOS ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15-intel
-            arch: x86_64
-          - runner: macos-latest
-            arch: arm64
+  macos-arm64:
+    name: macOS arm64
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
       - uses: ocaml/setup-ocaml@v3
@@ -68,8 +60,56 @@ jobs:
         run: |
           opam exec -- dune build @all
           opam exec -- dune runtest --force
-      - name: Test native architecture and Mach-O
-        run: opam exec -- dune exec test/compatibility_tests.exe -- macos-arch _build/default/src/opc.exe ${{ matrix.arch }}
+      - name: Test native arm64 architecture and Mach-O
+        run: opam exec -- dune exec test/compatibility_tests.exe -- macos-arch _build/default/src/opc.exe arm64
+
+  macos-x86_64-build:
+    name: Build macOS x86_64 binaries
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.4
+      - name: Install Dune
+        run: opam install dune --yes
+      - name: Build the Opal compiler
+        run: opam exec -- dune build test/compatibility_tests.exe src/opc.exe
+      - name: Cross-build Intel Mach-O programs
+        run: opam exec -- dune exec test/compatibility_tests.exe -- macos-x86_64-build _build/default/src/opc.exe "$RUNNER_TEMP/opal-macos-x86_64"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: opal-macos-x86_64
+          path: ${{ runner.temp }}/opal-macos-x86_64/
+          retention-days: 1
+
+  macos-x86_64-native:
+    name: Run macOS x86_64 binaries natively
+    needs: macos-x86_64-build
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: opal-macos-x86_64
+          path: opal-macos-x86_64
+      - name: Verify native Intel execution
+        run: |
+          test "$(uname -m)" = x86_64
+          for expected in 0 42 255; do
+            binary="opal-macos-x86_64/opal-$expected"
+            chmod +x "$binary"
+            description="$(file "$binary")"
+            case "$description" in
+              *Mach-O*x86_64*) ;;
+              *) echo "expected x86_64 Mach-O executable, got: $description"; exit 1 ;;
+            esac
+            if "$binary"; then actual=0; else actual=$?; fi
+            if [ "$actual" -ne "$expected" ]; then
+              echo "$binary returned $actual, expected $expected"
+              exit 1
+            fi
+          done
+          echo "macOS Intel native execution passed"
 
   bare-metal:
     name: Bare metal ${{ matrix.target }}

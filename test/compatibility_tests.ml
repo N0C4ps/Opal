@@ -77,6 +77,29 @@ let test_baremetal opc source target =
         (Printf.sprintf "%s: expected exit code %d, got %d: %s" target expected code detail))
     [0; 42; 255]
 
+let test_macos_x86_64_build opc root source output_dir =
+  tool "clang";
+  tool "file";
+  require (not (Sys.file_exists output_dir))
+    ("cross-build output directory already exists: " ^ output_dir);
+  Unix.mkdir output_dir 0o755;
+  let wrapper = Filename.concat root "clang-x86_64.sh" in
+  write wrapper "#!/bin/sh\nexec clang -arch x86_64 \"$@\"\n";
+  Unix.chmod wrapper 0o700;
+  List.iter
+    (fun expected ->
+      source_for source expected;
+      let binary = Filename.concat output_dir (Printf.sprintf "opal-%d" expected) in
+      let code, detail =
+        run [|opc; "build"; "--clang"; wrapper; "-O2"; "-o"; binary; source|]
+      in
+      require (code = 0 && Sys.file_exists binary)
+        ("macOS x86_64 cross-link failed: " ^ detail);
+      let description = command_output [|"file"; binary|] in
+      require (contains description "Mach-O" && contains description "x86_64")
+        ("expected x86_64 Mach-O executable, got: " ^ description))
+    [0; 42; 255]
+
 let test_windows opc root source =
   tool "clang";
   tool "wine";
@@ -146,6 +169,11 @@ let main () =
           require (contains file "Mach-O")
             ("expected Mach-O executable, got: " ^ file));
         print_endline "macOS Mach-O execution passed"
+    | "macos-x86_64-build" ->
+        let output_dir = arg 3 in
+        require (output_dir <> "") "macos-x86_64-build profile requires an output directory";
+        test_macos_x86_64_build opc root source output_dir;
+        print_endline "macOS x86_64 Mach-O cross-build passed"
     | "baremetal" ->
         let target = arg 3 in
         require (target <> "") "baremetal profile requires a target";
