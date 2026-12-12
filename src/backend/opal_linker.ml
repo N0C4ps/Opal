@@ -22,7 +22,8 @@ let profile ?(runner=Kernel) ?(link_args=["-Wl,-e,_start";"-Wl,--build-id=none"]
 
 let target_profile = function
   | Opal_target.X86_qemu_multiboot -> Some (profile ~runner:Debug_exit ~script:(Some x86_linker_script)
-      ~clang_args:["--target=i686-unknown-none-elf";"-m32";"-march=i686";"-nostdlib";"-fno-pic";"-fno-pie";"-no-pie";"-fuse-ld=lld"] ~startup:x86_startup ~qemu:"qemu-system-i386"
+      ~clang_args:["--target=i686-unknown-none-elf";"-m32";"-march=i686";"-nostdlib";"-fno-pic";"-fno-pie";"-fuse-ld=lld"]
+      ~link_args:["-Wl,-e,_start";"-Wl,--build-id=none";"-Wl,-no-pie"] ~startup:x86_startup ~qemu:"qemu-system-i386"
       ~qemu_args:["-machine";"pc";"-m";"128M";"-nographic";"-no-reboot";"-monitor";"none";"-serial";"none"] ())
   | Opal_target.X86_64_qemu_uefi -> Some (profile ~runner:Uefi ~script:None
       ~clang_args:["--target=x86_64-pc-windows-msvc";"-nostdlib";"-fuse-ld=lld-link"]
