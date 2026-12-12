@@ -75,6 +75,11 @@ let () =
   let rendered=Opal_diagnostic.render_many ~source:"fn main() {\n  return 0;\n}\n" multiple_errors.diagnostics in
   check (contains rendered "remove the semicolon" && contains rendered "program entry point must be declared with 'fn!'" && contains rendered "general effect permission")
     "compiler diagnostics did not explain both errors and the reason for fn! on main";
+  let recovered_errors=Opal_compiler.compile_source ~file:"recovered-errors.op"
+      "fn! main() { return ) return ] return 0 }" in
+  let recovered_codes=List.filter_map(fun diagnostic->diagnostic.Opal_diagnostic.code)recovered_errors.diagnostics in
+  check (List.length(List.filter((=)"P0014")recovered_codes)=2 && not(List.mem "S0022" recovered_codes))
+    "parser did not recover across multiple malformed statements without cascading a missing-return error";
   let recovery="?\nfn! main() { return 0 }" in
   let recovery_parse=Opal_parser.parse (Opal_lexer.lex ~file:"recovery.op" recovery).tokens in
   check (List.length recovery_parse.diagnostics=1 && List.length recovery_parse.program=1) "parser did not recover at the next function declaration";

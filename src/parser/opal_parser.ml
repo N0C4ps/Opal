@@ -158,12 +158,28 @@ let parse (tokens : Opal_token.t list) =
   let expression_span = function
     | Integer x->x.span|Float x->x.span|Boolean(_,s)|Character(_,s)|Unary_negate(_,s)|Name(_,s)|Call(_,_,s)|Float_constant(_,_,s)->s
   in
+  let starts_statement () =
+    match kind() with
+    | Word "return" | Symbol "{" -> true
+    | Word name when not(List.mem name reserved) ->
+        !index+1<Array.length a && a.(!index+1).kind=Symbol "("
+    | _ -> false
+  in
+  let recover_statement previous_index =
+    if !index=previous_index && kind()<>Eof && kind()<>Symbol "}" then ignore(take());
+    while kind()<>Eof && kind()<>Symbol "}" && not(starts_statement()) do ignore(take()) done
+  in
   let rec statement ()=match kind() with
     | Symbol "{" -> let open_brace=take() in let rec body acc=match kind() with
         | Symbol "}" -> let close=take() in Block(List.rev acc,cover open_brace.span close.span)
         | Eof -> fail ~code:"P0005" "expected '}' before end of file"
         | Doc_comment _ -> ignore(take());body acc
-        | _ -> body(statement()::acc)
+        | _ ->
+            let previous_index= !index in
+            (try body(statement()::acc) with Parse_error diagnostic ->
+              diagnostics:=diagnostic::!diagnostics;
+              recover_statement previous_index;
+              body acc)
       in body []
     | Word "return" -> let start=take() in
         let result=if kind()=Symbol "}" then Return(None,start.span)
