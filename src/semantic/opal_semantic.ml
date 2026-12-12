@@ -10,7 +10,7 @@ end)
 
 let analyze ?(pointer_bits=Sys.word_size) (program : Opal_ast.program) =
   let diagnostics=ref [] in
-  let report ?(code="S0001") ?span message = diagnostics:=Opal_diagnostic.error ~code ?span message::!diagnostics in
+  let report ?(code="S0001") ?span ?notes message = diagnostics:=Opal_diagnostic.error ~code ?span ?notes message::!diagnostics in
   let warn ?(code="GEM0001") ?span ?notes message = diagnostics:=Opal_diagnostic.warning ~code ?span ?notes message::!diagnostics in
   let solver=Opal_types.create() in
   let fresh ()=match Opal_types.fresh solver with Opal_types.Variable v->v|_->assert false in
@@ -42,7 +42,9 @@ let analyze ?(pointer_bits=Sys.word_size) (program : Opal_ast.program) =
   (match List.filter(fun i->i.declaration.name="main")infos with
    |[]->report "program must define fn! main()"
    |info::_->let f=info.declaration in
-       if f.permission<>General_effects then report ~span:f.name_span "main must be declared with fn! because it is the effectful program entry point";
+       if f.permission<>General_effects then
+         report ~span:f.name_span ~notes:["the program entry point may perform I/O and other effects, so it must declare general effect permission with 'fn!'"]
+           "the program entry point must be declared with 'fn!'";
        if f.parameters<>[] then report ~span:f.name_span "main must not take parameters in the first version";
        (match f.return_type with
         |Some typ when typ<>Unsigned 8->report ~span:f.name_span "main must return u8"

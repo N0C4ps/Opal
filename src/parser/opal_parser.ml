@@ -14,6 +14,9 @@ let parse (tokens : Opal_token.t list) =
   let kind ()=(current()).kind in
   let take ()=let t=current() in if !index<Array.length a-1 then incr index;t in
   let cover first last={first with Opal_span.end_pos=last.Opal_span.end_pos} in
+  let diagnostics=ref [] in
+  let report_at ?(code="P0001") span message=
+    diagnostics:=Opal_diagnostic.error ~code ~span message::!diagnostics in
   let fail_at ?(code="P0001") span message=raise(Parse_error(Opal_diagnostic.error ~code ~span message)) in
   let fail ?(code="P0001") message=fail_at ~code (current()).span message in
   let accept_symbol s=if kind()=Symbol s then Some(take()) else None in
@@ -163,10 +166,21 @@ let parse (tokens : Opal_token.t list) =
         | _ -> body(statement()::acc)
       in body []
     | Word "return" -> let start=take() in
-        if kind()=Symbol "}" then Return(None,start.span)
-        else let value=expression() in Return(Some value,cover start.span (expression_span value))
+        let result=if kind()=Symbol "}" then Return(None,start.span)
+          else let value=expression() in Return(Some value,cover start.span (expression_span value)) in
+        (match kind() with
+         |Symbol ";"->let token=take() in report_at ~code:"P0024" token.span "Opal statements do not end with ';'; remove the semicolon"
+         |_ ->());
+        result
     | Word _ -> let value=expression() in
-        (match value with Call _->Expression(value,expression_span value)|_->fail_at ~code:"P0022" (expression_span value) "only function calls may be used as standalone statements")
+        (match value with
+         |Call _->
+             (match kind() with
+              |Symbol ";"->let token=take() in report_at ~code:"P0024" token.span "Opal statements do not end with ';'; remove the semicolon"
+              |_ ->());
+             Expression(value,expression_span value)
+         |_->fail_at ~code:"P0022" (expression_span value) "only function calls may be used as standalone statements")
+    | Symbol ";" -> fail_at ~code:"P0024" (current()).span "Opal statements do not end with ';'; remove the semicolon"
     | _->fail ~code:"P0007" (Printf.sprintf "expected 'return' or a nested block, found %s" (Opal_token.describe(kind())))
   in
   let function_decl docs =
@@ -190,14 +204,14 @@ let parse (tokens : Opal_token.t list) =
     {name;name_span;permission;parameters;return_type;body;documentation=docs;span=cover fn_token.span body_span}
   in
   let synchronize ()=while kind()<>Eof && kind()<>Word "fn" do ignore(take()) done in
-  let rec declarations docs acc diagnostics = match kind() with
-    | Eof->{program=List.rev acc;diagnostics=List.rev diagnostics}
-    | Doc_comment text->ignore(take());declarations (text::docs) acc diagnostics
+  let rec declarations docs acc = match kind() with
+    | Eof->{program=List.rev acc;diagnostics=List.rev !diagnostics}
+    | Doc_comment text->ignore(take());declarations (text::docs) acc
     | Word "fn" ->
-        (try let f=function_decl (List.rev docs) in declarations [] (f::acc) diagnostics
-         with Parse_error d->synchronize();declarations [] acc (d::diagnostics))
+        (try let f=function_decl (List.rev docs) in declarations [] (f::acc)
+         with Parse_error d->diagnostics:=d::!diagnostics;synchronize();declarations [] acc)
     | _ -> let d=Opal_diagnostic.error ~code:"P0010" ~span:(current()).span
         (Printf.sprintf "expected a function declaration, found %s" (Opal_token.describe(kind()))) in
-        synchronize();declarations [] acc (d::diagnostics)
+        diagnostics:=d::!diagnostics;synchronize();declarations [] acc
   in
-  declarations [] [] []
+  declarations [] []

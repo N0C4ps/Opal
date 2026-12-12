@@ -68,6 +68,13 @@ let () =
    | _->failwith "parser failed to parse function calls and parameter references");
   let semicolon="fn! main(): u8 { return 0; }" in
   check ((Opal_parser.parse (Opal_lexer.lex ~file:"semicolon.op" semicolon).tokens).diagnostics<>[]) "parser accepted a semicolon";
+  let multiple_errors=Opal_compiler.compile_source ~file:"multiple-errors.op" "fn main() {\n  return 0;\n}\n" in
+  let codes=List.filter_map(fun diagnostic->diagnostic.Opal_diagnostic.code)multiple_errors.diagnostics in
+  check (List.mem "P0024" codes && List.mem "S0001" codes)
+    "compiler did not report the semicolon and invalid main effect permission in one pass";
+  let rendered=Opal_diagnostic.render_many ~source:"fn main() {\n  return 0;\n}\n" multiple_errors.diagnostics in
+  check (contains rendered "remove the semicolon" && contains rendered "program entry point must be declared with 'fn!'" && contains rendered "general effect permission")
+    "compiler diagnostics did not explain both errors and the reason for fn! on main";
   let recovery="?\nfn! main() { return 0 }" in
   let recovery_parse=Opal_parser.parse (Opal_lexer.lex ~file:"recovery.op" recovery).tokens in
   check (List.length recovery_parse.diagnostics=1 && List.length recovery_parse.program=1) "parser did not recover at the next function declaration";
