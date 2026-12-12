@@ -43,7 +43,7 @@ jobs:
         run: |
           opam exec -- dune build @all
           opam exec -- dune runtest --force
-      - name: Test macOS Mach-O
+      - name: Test native arm64 architecture and Mach-O
         run: opam exec -- dune exec test/compatibility_tests.exe -- macos-arch _build/default/src/opc.exe arm64
 
   macos-x86_64-build:
