@@ -50,11 +50,80 @@ let literal_fits typ literal =
   | _ -> false
 
 let default_type literals =
-  let fits_all typ=List.for_all(literal_fits typ)literals in
-  let candidates=if List.exists(fun x->x.Opal_ast.negative && literal_value x<>"0")literals
-    then [Opal_ast.Signed 32;Opal_ast.Signed 64;Opal_ast.Signed 128]
-    else [Opal_ast.Signed 32;Opal_ast.Signed 64;Opal_ast.Signed 128;Opal_ast.Unsigned 128] in
-  List.find_opt fits_all candidates
+  ignore literals;
+  Some (Opal_ast.Signed 32)
+
+let divide_small value divisor =
+  let carry=ref 0 and out=Bytes.make(String.length value)'0' in
+  String.iteri(fun i digit->let n= !carry*10+Char.code digit-48 in Bytes.set out i(Char.chr(48+n/divisor));carry:=n mod divisor)value;
+  normalize(Bytes.to_string out),!carry
+
+let decimal_to_bits width value =
+  let remaining=ref(normalize value) and bits=ref "" in
+  while !remaining<>"0" do
+    let quotient,remainder=divide_small !remaining 2 in
+    bits:=(if remainder=0 then "0" else "1")^ !bits;
+    remaining:=quotient
+  done;
+  let bits=if String.length !bits>width then String.sub !bits (String.length !bits-width) width else String.make (width-String.length !bits) '0'^ !bits in
+  bits
+
+let bits_to_decimal bits =
+  let value=ref "0" in
+  let add_one value =
+    let out=Bytes.of_string value and carry=ref true in
+    for i=Bytes.length out-1 downto 0 do
+      if !carry then if Bytes.get out i='9' then Bytes.set out i '0' else (Bytes.set out i(Char.chr(Char.code(Bytes.get out i)+1));carry:=false)
+    done;
+    (if !carry then "1" else "")^Bytes.to_string out
+  in
+  String.iter(fun bit->value:=multiply_small !value 2;if bit='1' then value:=add_one !value)bits;
+  normalize !value
+
+let increment_bits bits =
+  let chars=Bytes.of_string bits and carry=ref true in
+  for i=Bytes.length chars-1 downto 0 do
+    if !carry then if Bytes.get chars i='0' then (Bytes.set chars i '1';carry:=false) else Bytes.set chars i '0'
+  done;
+  Bytes.to_string chars
+
+let invert_bits bits = String.map(fun bit->if bit='0' then '1' else '0')bits
+
+let fixed_width = function
+  |Opal_ast.Signed n|Opal_ast.Unsigned n->n
+  |_->invalid_arg "fixed-width integer operation requires a resolved integer type"
+
+let to_fixed_bits typ (negative,digits) =
+  let width=fixed_width typ in
+  let magnitude=decimal_to_bits width digits in
+  if negative then increment_bits(invert_bits magnitude) else magnitude
+
+let of_fixed_bits typ bits =
+  let negative=match typ with Opal_ast.Signed _->bits.[0]='1'|_->false in
+  let magnitude=if negative then increment_bits(invert_bits bits) else bits in
+  {Opal_ast.negative=negative;digits=bits_to_decimal magnitude;span=Opal_span.point "<constant>" {offset=0;line=1;column=1}}
+
+let fixed_bitwise typ operator (negative_a,a) (negative_b,b) =
+  let left=to_fixed_bits typ (negative_a,a) and right=to_fixed_bits typ (negative_b,b) in
+  let bits=String.mapi(fun i bit->let other=right.[i] in match operator,bit,other with
+    |`And,'1','1'->'1'|`Or,'1',_|`Or,_,'1'->'1'|`Xor,a,b when a<>b->'1'|_->'0')left in
+  of_fixed_bits typ bits
+
+let fixed_not typ value =
+  of_fixed_bits typ (invert_bits(to_fixed_bits typ value))
+
+let fixed_shift typ direction (negative,digits) count =
+  let width=fixed_width typ and bits=to_fixed_bits typ (negative,digits) in
+  if compare count(string_of_int width)>=0 then
+    if direction=`Right && (match typ with Opal_ast.Signed _->negative|_->false) then
+      of_fixed_bits typ (String.make width '1')
+    else of_fixed_bits typ (String.make width '0')
+  else let count=int_of_string count in
+    let shifted=match direction with
+      |`Left->String.sub bits count (width-count)^String.make count '0'
+      |`Right->let fill=if (match typ with Opal_ast.Signed _->bits.[0]='1'|_->false) then '1' else '0' in
+          String.make count fill ^ String.sub bits 0 (width-count) in
+    of_fixed_bits typ shifted
 
 let to_string literal=(if literal.Opal_ast.negative && literal_value literal<>"0" then "-" else "")^literal_value literal
 

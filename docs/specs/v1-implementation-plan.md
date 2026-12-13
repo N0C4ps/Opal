@@ -29,7 +29,7 @@ Se um detalhe puramente mecânico do parser exigir uma escolha não registrada, 
 
 ## Etapa 2 — Escopos, tipos, inferência e efeitos
 
-**Status:** análise semântica implementada para o recorte atual, incluindo inferência, efeitos, limites de inteiros, arredondamento de literais float, validação de escalares `char`, separação de `bool`, retornos `void`, operadores, dobra de constantes e largura `isize`/`usize` por alvo. O AST ainda não inclui declarações locais, então a análise de escopo cobre parâmetros e blocos aninhados.
+**Status:** análise semântica implementada para o recorte atual, incluindo inferência, efeitos, limites de inteiros, tipos primitivos, operadores, escopos locais, shadowing, inicialização definida em fluxo linear e warnings. `const` global/local e chamadas puras simples em inicializadores já são avaliados/inlined. A avaliação de `const` e o verificador da IR ainda têm lacunas registradas em `variables-and-constants.md`.
 
 Adicionar a tabela global de funções, unicidade de nomes e análise dos escopos locais. Resolver tipos conhecidos globalmente, validar argumentos e retornos, aplicar o contrato especial de `main`, rejeitar overflow comprovável em compilação e verificar a fronteira pura/efeituosa (`fn`/`fn!`). Emitir warnings de estilo e promovê-los a erros com `--strict`.
 
@@ -63,9 +63,11 @@ Usar a Opal em programas pequenos e variados, procurando casos em que a linguage
 
 O projeto já tem módulos separados, um motor de diagnósticos com spans, notes e warnings, `--strict`, reconhecimento lexical de comentários, parser e análise semântica de funções, tipos inteiros, inferência global, efeitos, escopos de parâmetros e nomes. A AST tipada é convertida para uma IR própria antes de passar pelo backend LLVM.
 
-## Próxima etapa — Expressões e operadores
+## Etapa concluída — Expressões e operadores
 
-A sintaxe e as regras dos operadores estão registradas em [expressions-and-operators.md](expressions-and-operators.md). A implementação será feita em quatro etapas incrementais; cada etapa adiciona regressões antes de avançar para a seguinte.
+Esta etapa foi concluída e está registrada em [expressions-and-operators.md](expressions-and-operators.md). A etapa em andamento é **variáveis e constantes**, cuja implementação está sendo acompanhada em [variables-and-constants.md](variables-and-constants.md).
+
+A sintaxe, as regras e o registro da implementação dos operadores estão em [expressions-and-operators.md](expressions-and-operators.md). A implementação foi dividida em quatro etapas incrementais, com regressões adicionadas em cada uma.
 
 ### 1. Lexer, parser e AST de expressões
 

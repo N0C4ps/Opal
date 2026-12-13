@@ -60,8 +60,10 @@ let lex ~file source =
       | c->Buffer.add_char value c;read_string() in read_string();loop()
     | c when is_symbol c ->
       let start=position() in
-      let two_char=["==";"!=";"<=";">=";"<<";">>";"++";"--";"&&";"||"] in
-      (match List.find_opt starts_with_at two_char with
+      let three_char=["<<=";">>="] and two_char=["==";"!=";"<=";">=";"<<";">>";"++";"--";"&&";"||";"+=";"-=";"*=";"/=";"%=";"&=";"|=";"^="] in
+      (match List.find_opt starts_with_at three_char with
+       |Some symbol->ignore(advance());ignore(advance());ignore(advance());emit start (Symbol symbol)
+       |None->match List.find_opt starts_with_at two_char with
        |Some symbol->ignore(advance());ignore(advance());emit start (Symbol symbol)
        |None->ignore(advance());emit start (Symbol(String.make 1 c)));
       loop()

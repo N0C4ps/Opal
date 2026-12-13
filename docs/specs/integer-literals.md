@@ -1,6 +1,6 @@
 # Literais inteiros
 
-**Status:** bases, separadores, tipagem contextual e negação de literais implementados.
+**Status:** bases, separadores, tipagem contextual, negação e inferência sem contexto sempre em `i32` estão implementados. Literais fora da faixa exigem tipo/contexto explícito e geram erro de compilação sem ele.
 
 ## Bases suportadas
 
@@ -41,12 +41,7 @@ O contexto pode vir de uma anotação de tipo, do parâmetro de uma função cha
 
 ### Sem contexto
 
-Quando nenhum contexto determina o tipo, o compilador escolhe o menor tipo inteiro disponível que comporta o valor, nesta ordem:
-
-- Para valores não negativos: `i32`, `i64`, `i128` e `u128`.
-- Para valores negativos: `i32`, `i64` e `i128`.
-
-Por exemplo, `42` infere `i32`; `5_000_000_000` infere `i64`. Se nenhum tipo disponível comportar o valor, há erro de compilação.
+Quando nenhum contexto determina o tipo, o padrão é sempre `i32`. Se o valor não couber em `i32`, há erro de compilação; o compilador não promove automaticamente para `i64`, `i128` ou `u128`. Para um inteiro maior, forneça contexto ou anotação explícita, por exemplo `val grande: i64 = 5_000_000_000`.
 
 ## Negação unária
 

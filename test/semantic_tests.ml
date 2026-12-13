@@ -4,18 +4,21 @@ let has_code code ds=List.exists(fun d->d.Opal_diagnostic.code=Some code)ds
 let errors ds=Opal_diagnostic.has_errors ds
 let contains haystack needle=let h=String.length haystack and n=String.length needle in let rec loop i=i+n<=h&&(String.sub haystack i n=needle||loop(i+1)) in loop 0
 let lit ?(negative=false) digits : Opal_ast.integer_literal={negative;digits;span=Opal_span.point "range.op" {offset=0;line=1;column=1}}
+let flow_span offset=Opal_span.point "flow.op" {offset;line=1;column=offset+1}
 
 let ()=
   check (diagnostics "fn identity(value) { return value } fn! main() { return identity(0) }"=[])
     "whole-program inference did not infer the unannotated parameter, function result, and main result";
   let inferred_program=Opal_compiler.compile_source ~file:"inferred.op" "fn identity(value) { return value } fn! main() { return identity(0) }" in
-  (match inferred_program.typed_ast with
+  (match inferred_program.typed_ast.typed_functions with
    |[{typed_name="identity";typed_parameters=[{typed_type=Unsigned 8;_}];typed_return_type=Unsigned 8;_};{typed_name="main";typed_return_type=Unsigned 8;_}]->()
    |_->failwith "semantic analysis did not expose inferred types in the typed AST");
-  let defaults=Opal_compiler.compile_source ~file:"defaults.op" "fn ordinary() { return 1 } fn wide() { return 2147483648 } fn! main() { return 0 }" in
-  (match defaults.typed_ast with
-   |[{typed_name="ordinary";typed_return_type=Signed 32;_};{typed_name="wide";typed_return_type=Signed 64;_};_]->()
-   |_->failwith "unconstrained integer literals did not infer the documented default widths");
+  let defaults=Opal_compiler.compile_source ~file:"defaults.op" "fn ordinary() { return 1 } fn! main() { return 0 }" in
+  (match defaults.typed_ast.typed_functions with
+   |[{typed_name="ordinary";typed_return_type=Signed 32;_};_]->()
+   |_->failwith "unconstrained integer literals did not infer i32");
+  check (has_code "I0001" (diagnostics "fn too_large() { return 2147483648 } fn! main() { return 0 }"))
+    "unannotated integer literal outside i32 did not require an explicit wider type";
   check (diagnostics "fn left() { return right() } fn right() { return left() } fn! main(): u8 { return left() }"=[])
     "global inference did not resolve a recursive cycle anchored by main's u8 result";
   check (has_code "T0001" (diagnostics "fn identity(value) { return value } fn! main(): u8 { return 0 }"))
@@ -76,11 +79,77 @@ let ()=
     "nested block after return was silently accepted";
   check (not(errors(diagnostics "fn! main() { return 0 }")))
     "main without an annotation was not inferred as u8";
+  check (not(errors(diagnostics "fn! main() { var result: u8 result = 7 return result }")))
+    "a local var could not be initialized later and read afterwards";
+  check (has_code "V0001" (diagnostics "fn! main() { val result: u8 return result }"))
+    "a read before definite initialization was accepted";
+  check (not(errors(diagnostics "fn! main() { val result: u8 result = 7 return result }")))
+    "a val could not receive its one delayed initialization";
+  check (has_code "V0007" (diagnostics "fn! main() { val result: u8 result = 7 result = 8 return result }"))
+    "a val was assigned more than once";
+  check (has_code "V0008" (diagnostics "fn! main() { var result: u8 = 0 result = true return result }"))
+    "assignment with a different type was accepted";
+  check (not(errors(diagnostics "fn! main() { var total: u8 = 1 total += 4 return total }")))
+    "compound assignment did not preserve the variable type";
+  check (has_code "V0009" (diagnostics "fn! main() { val total: u8 = 1 total += 4 return total }"))
+    "compound assignment to val was accepted";
+  check (not(errors(diagnostics "fn! main() { val value: u8 = 4 { val value: bool = true } return value }")))
+    "block shadowing did not restore the outer binding";
+  check (not(errors(diagnostics "fn! main() { val value = 4 val value = value + 1 return value }")))
+    "same-scope shadowing did not read the outer binding in its initializer";
+  check (has_code "W0001" (diagnostics "fn! main() { val unused_value = 1 return 0 }"))
+    "unused local value did not produce a warning";
+  check (not(has_code "W0001" (diagnostics "fn! main() { val _unused_value = 1 return 0 }")))
+    "leading underscore did not suppress the unused-value warning";
+  check (has_code "W0002" (diagnostics "fn! main() { var unchanged = 1 return 0 }"))
+    "unmodified var did not suggest val";
+  check (has_code "GEM0001" (diagnostics "fn! main() { val BadName = 1 return BadName }"))
+    "non-snake-case local did not produce the naming warning";
+  check (has_code "GEM0001" (diagnostics "const answer = 42 fn! main() { return 0 }"))
+    "non-SCREAMING_SNAKE_CASE constant did not produce the naming warning";
+  check (not(errors(diagnostics "const ANSWER: u8 = 42 fn! main() { return ANSWER }")))
+    "a file-scope const was not visible inside a function";
+  check (not(errors(diagnostics "fn! main() { const answer: u8 = 42 return answer }")))
+    "a local compile-time const was not usable";
+  check (has_code "V0010" (diagnostics "fn! main() { var runtime: u8 = 4 const answer = runtime return answer }"))
+    "a const depending on a runtime value was accepted";
+  check (has_code "V0011" (diagnostics "const first = second const second = first fn! main() { return 0 }"))
+    "cyclic file-scope constants were accepted";
+  check (not(errors(diagnostics "fn add_one(value: u8): u8 { return value + 1 } const ANSWER: u8 = add_one(41) fn! main() { return ANSWER }")))
+    "a pure function call with constant arguments was not evaluated for const";
+  check (not(errors(diagnostics "fn transform(seed: u8): u8 { var result: u8 = seed result += 1 return result } fn! main() { return ANSWER } const ANSWER: u8 = transform(41)")))
+    "compile-time evaluation did not handle pure functions with local mutation or forward constants";
+  check (has_code "V0013" (diagnostics "fn! read_input(): u8 { return 1 } const ANSWER: u8 = read_input() fn! main() { return 0 }"))
+    "a const was allowed to call an effectful function";
+  check (has_code "C0001" (diagnostics "const ZERO: i32 = 1 - 1 fn divide(value: i32): i32 { return value / ZERO } fn! main() { return 0 }"))
+    "division by a named integer constant that evaluates to zero was accepted";
+  check (has_code "C0001" (diagnostics "const FLOAT_ZERO: f64 = 1.0 - 1.0 fn divide(value: f64): f64 { return value / FLOAT_ZERO } fn! main() { return 0 }"))
+    "division by a named float constant that evaluates to zero was accepted";
+  check (has_code "C0001" (diagnostics "const FLOAT_ZERO: f32 = 1.00000005 - 1.0 fn divide(value: f32): f32 { return value / FLOAT_ZERO } fn! main() { return 0 }"))
+    "f32 constant evaluation did not round operands before detecting a zero divisor";
+  check (has_code "C0001" (diagnostics "fn zero(value: f32): f32 { var result: f32 = value result -= value return result } const FLOAT_ZERO: f32 = zero(1.00000005) fn divide(value: f32): f32 { return value / FLOAT_ZERO } fn! main() { return 0 }"))
+    "pure-function float const evaluation failed to detect a rounded zero divisor";
+  let open Opal_flow in
+  let branch_graph={entry=0;blocks=[
+    {id=0;events=[Declare{id=7;kind=Val;initialized=false;span=flow_span 0}];successors=[1;2]};
+    {id=1;events=[Write{id=7;name="answer";span=flow_span 1}];successors=[3]};
+    {id=2;events=[Write{id=7;name="answer";span=flow_span 2}];successors=[3]};
+    {id=3;events=[Read{id=7;name="answer";span=flow_span 3}];successors=[]}]} in
+  check (analyze branch_graph=[]) "definite-assignment join rejected val initialized on both exclusive branches";
+  let missing_branch={branch_graph with blocks=[List.nth branch_graph.blocks 0;List.nth branch_graph.blocks 1;{id=2;events=[];successors=[3]};List.nth branch_graph.blocks 3]} in
+  check (List.exists(fun issue->issue.code="FL0010")(analyze missing_branch))
+    "definite-assignment join accepted a path that leaves val uninitialized";
+  let loop_graph={entry=0;blocks=[
+    {id=0;events=[Declare{id=9;kind=Val;initialized=false;span=flow_span 4}];successors=[1;2]};
+    {id=1;events=[Write{id=9;name="loop_value";span=flow_span 5}];successors=[1;2]};
+    {id=2;events=[Read{id=9;name="loop_value";span=flow_span 6}];successors=[]}]} in
+  check (List.exists(fun issue->issue.code="FL0011")(analyze loop_graph))
+    "flow analysis failed to find a val written more than once across loop iterations";
   let primitive source=Opal_compiler.compile_source ~file:"primitive.op" source in
   let check_primitive source=let result=primitive source in check(result.diagnostics=[]) ("primitive program rejected: "^source);result in
   let bases=check_primitive "fn hex(): u16 { return 0x1A_2B } fn binary(): u8 { return 0b1010_0101 } fn octal(): u16 { return 0o755 } fn! main() { return 0 }" in
-  check (List.length bases.typed_ast=4) "based integer literals did not pass through semantic analysis";
-  (match bases.typed_ast with
+  check (List.length bases.typed_ast.typed_functions=4) "based integer literals did not pass through semantic analysis";
+  (match bases.typed_ast.typed_functions with
    |{typed_body=[Typed_return(Some(Typed_integer({digits="6699";_},Unsigned 16)),_)];_}::
     {typed_body=[Typed_return(Some(Typed_integer({digits="165";_},Unsigned 8)),_)];_}::
     {typed_body=[Typed_return(Some(Typed_integer({digits="493";_},Unsigned 16)),_)];_}::_ -> ()
@@ -91,7 +160,7 @@ let ()=
   List.iter(fun source->check(errors(primitive ("fn! main() { return "^source^" }" )).diagnostics) ("malformed float literal was accepted: "^source))
     [".5";"5.";"3_.14";"3._14";"1e+";"0x.1p3";"0x1.p3";"1.0f32"];
   let float_context=check_primitive "fn narrowed(): f32 { return 3.14 } fn! main() { return 0 }" in
-  (match float_context.typed_ast with {typed_name="narrowed";typed_return_type=F32;typed_body=[Typed_return(Some(Typed_float(_,F32)),_)];_}::_->()|_->failwith "float literal did not adapt to the f32 return context");
+  (match float_context.typed_ast.typed_functions with {typed_name="narrowed";typed_return_type=F32;typed_body=[Typed_return(Some(Typed_float(_,F32)),_)];_}::_->()|_->failwith "float literal did not adapt to the f32 return context");
   check (has_code "F0001" (primitive "fn too_large(): f32 { return 1e100 } fn! main() { return 0 }" ).diagnostics)
     "floating literal overflow for f32 was not rejected";
   check (has_code "T0003" (primitive "fn wrong_type(): u8 { return 3.14 } fn! main() { return 0 }" ).diagnostics)

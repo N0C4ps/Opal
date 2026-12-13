@@ -1,5 +1,7 @@
 external f32_bits_raw : string -> int32 = "opal_float32_bits"
 external f64_bits_raw : string -> int64 = "opal_float64_bits"
+external f32_binary : string -> int32 -> int32 -> int32 = "opal_float32_binary"
+external f64_binary : string -> int64 -> int64 -> int64 = "opal_float64_binary"
 
 let normalized spelling=String.to_seq spelling |> Seq.filter(fun c->c<>'_') |> String.of_seq
 let f32_bits spelling=f32_bits_raw(normalized spelling)

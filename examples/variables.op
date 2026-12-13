@@ -1,0 +1,6 @@
+fn! main() {
+  val starting_score: u8 = 40
+  var score: u8 = starting_score
+  score += 2
+  return score
+}

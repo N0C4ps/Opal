@@ -29,9 +29,9 @@ O frontend e o backend atual reconhecem `isize` e `usize`, resolvendo sua largur
 
 ### Inferência de literais
 
-Um literal inteiro sem contexto usa `i32` como tipo padrão quando o valor cabe. Se não couber em `i32`, o compilador infere o menor tipo disponível que comporte o valor: `i64`, depois `i128` e, para valores não negativos que ultrapassem `i128`, `u128`. Um contexto que exija outro tipo prevalece sobre essa escolha, sujeito à verificação de faixa. Os detalhes estão em [integer-literals.md](integer-literals.md).
+Um literal inteiro sem contexto infere sempre `i32`. Se o valor não couber em `i32`, há erro de compilação em vez de promoção automática para `i64`, `i128` ou `u128`. Uma anotação ou outro contexto já tipado pode determinar uma largura diferente, sujeito à verificação de faixa. Os detalhes estão em [integer-literals.md](integer-literals.md).
 
-Um contexto pode vir de uma anotação de tipo, de um parâmetro chamado ou do retorno esperado pela função. Por exemplo, `fn get(): i64 { return 2147483648 }` contextualiza o literal como `i64`; sem esse contexto, o mesmo literal também infere `i64` porque não cabe em `i32`.
+Um contexto pode vir de uma anotação de tipo, de um parâmetro chamado, de outra expressão já tipada ou do retorno esperado pela função. Por exemplo, `fn get(): i64 { return 2147483648 }` contextualiza o literal como `i64`; em `val grande: i64 = 5_000_000_000`, a anotação também permite o valor que não cabe no padrão `i32`.
 
 `main` continua sendo contextualizada como `u8`; seu retorno inferido não usa o padrão `i32`.
 

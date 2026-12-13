@@ -51,4 +51,6 @@ Comment syntax and the current handling of documentation comments are described 
 
 The `.op` extension is established. The current function/return syntax slice, core semantic checks, IR lowering, LLVM emission and hosted native execution are implemented from the decisions recorded in `docs/specs`. See [examples/README.md](examples/README.md) for compilable source examples.
 
+The initial `const` design and the pending `val`/`var` declarations are tracked in [variables-and-constants.md](docs/specs/variables-and-constants.md); variables and constants are not implemented yet.
+
 This is an infrastructure foundation, not a claim that the language design or memory-safety strategy is complete. Track the evolving design in [FILOSOFIA.md](FILOSOFIA.md).

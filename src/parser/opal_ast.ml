@@ -5,6 +5,9 @@ type parameter = { name : string; typ : primitive_type option; span : Opal_span.
 type integer_literal = { negative : bool; digits : string; span : Opal_span.t }
 type float_literal = { spelling : string; hexadecimal : bool; span : Opal_span.t }
 type unary_operator = Bitwise_not | Logical_not
+type binding_kind = Constant | Immutable | Mutable
+type assignment_operator = Set | Add_assign | Subtract_assign | Multiply_assign | Divide_assign | Remainder_assign
+  | Bitwise_and_assign | Bitwise_or_assign | Bitwise_xor_assign | Shift_left_assign | Shift_right_assign
 type binary_operator =
   | Add | Subtract | Multiply | Divide | Remainder
   | Shift_left | Shift_right | Bitwise_and | Bitwise_xor | Bitwise_or
@@ -18,8 +21,12 @@ type expression = Integer of integer_literal | Float of float_literal | Boolean 
   | Grouped of expression * Opal_span.t
   | Name of string * Opal_span.t | Call of string * expression list * Opal_span.t
   | Float_constant of primitive_type * string * Opal_span.t
+type binding_decl = { binding_kind : binding_kind; binding_name : string; binding_name_span : Opal_span.t;
+  binding_type : primitive_type option; binding_initializer : expression option; binding_span : Opal_span.t }
 type statement = Block of statement list * Opal_span.t | Return of expression option * Opal_span.t
-  | Expression of expression * Opal_span.t
+  | Expression of expression * Opal_span.t | Define of binding_decl
+  | Assign of { assignment_name : string; assignment_name_span : Opal_span.t; assignment_operator : assignment_operator;
+                assignment_value : expression; assignment_span : Opal_span.t }
 type function_decl = {
   name : string;
   name_span : Opal_span.t;
@@ -40,11 +47,16 @@ type typed_expression =
   | Typed_unary of unary_operator * typed_expression * primitive_type * Opal_span.t
   | Typed_binary of typed_expression * binary_operator * typed_expression * primitive_type * Opal_span.t
   | Typed_parameter of string * primitive_type * Opal_span.t
+  | Typed_local of int * string * primitive_type * Opal_span.t
   | Typed_call of string * typed_expression list * primitive_type * Opal_span.t
   | Typed_float_constant of primitive_type * string * Opal_span.t
 type typed_statement = Typed_block of typed_statement list * Opal_span.t
   | Typed_return of typed_expression option * Opal_span.t
   | Typed_expression of typed_expression * Opal_span.t
+  | Typed_define of { local_id : int; local_name : string; local_kind : binding_kind; local_type : primitive_type;
+                      local_initializer : typed_expression option; local_span : Opal_span.t }
+  | Typed_assign of { target_id : int; target_name : string; target_operator : assignment_operator;
+                      target_value : typed_expression; target_type : primitive_type; target_span : Opal_span.t }
 type typed_parameter = { typed_name : string; typed_type : primitive_type; typed_span : Opal_span.t }
 type typed_function_decl = {
   typed_name : string;
@@ -56,4 +68,6 @@ type typed_function_decl = {
   typed_documentation : string list;
   typed_span : Opal_span.t;
 }
-type typed_program = typed_function_decl list
+type typed_constant = { constant_name : string; constant_name_span : Opal_span.t; constant_type : primitive_type;
+                        constant_value : typed_expression; constant_span : Opal_span.t }
+type typed_program = { typed_constants : typed_constant list; typed_functions : typed_function_decl list }

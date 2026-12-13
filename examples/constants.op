@@ -1,0 +1,9 @@
+fn add_one(value: u8): u8 {
+  return value + 1
+}
+
+const ANSWER: u8 = add_one(41)
+
+fn! main() {
+  return ANSWER
+}

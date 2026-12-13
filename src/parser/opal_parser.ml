@@ -1,7 +1,7 @@
 open Opal_token
 open Opal_ast
 
-type result = { program : Opal_ast.program; diagnostics : Opal_diagnostic.t list }
+type result = { program : Opal_ast.program; constants : Opal_ast.binding_decl list; diagnostics : Opal_diagnostic.t list }
 exception Parse_error of Opal_diagnostic.t
 
 let parse (tokens : Opal_token.t list) =
@@ -21,7 +21,7 @@ let parse (tokens : Opal_token.t list) =
   let fail ?(code="P0001") message=fail_at ~code (current()).span message in
   let accept_symbol s=if kind()=Symbol s then Some(take()) else None in
   let expect_symbol s=match accept_symbol s with Some t->t|None->fail ~code:"P0002" (Printf.sprintf "expected '%s', found %s" s (Opal_token.describe(kind()))) in
-  let reserved=["fn";"return";"and";"or";"not";"i8";"i16";"i32";"i64";"i128";"u8";"u16";"u32";"u64";"u128";"isize";"usize";"f32";"f64";"bool";"char";"void";"true";"false"] in
+  let reserved=["fn";"return";"const";"val";"var";"and";"or";"not";"i8";"i16";"i32";"i64";"i128";"u8";"u16";"u32";"u64";"u128";"isize";"usize";"f32";"f64";"bool";"char";"void";"true";"false"] in
   let identifier ()=match take() with
     | {kind=Word name;_} when not(List.mem name reserved)->name
     | token->fail_at ~code:"P0003" token.span (Printf.sprintf "expected an identifier, found %s" (Opal_token.describe token.kind)) in
@@ -237,9 +237,21 @@ let parse (tokens : Opal_token.t list) =
     validate_regions parsed;
     parsed
   in
+  let parse_binding binding_kind =
+    let keyword=take() in
+    let name_token=current() in
+    let name=identifier() in
+    let annotation=if accept_symbol ":"<>None then Some(primitive_type()) else None in
+    let init_expr=if accept_symbol "="<>None then Some(expression()) else None in
+    if binding_kind=Constant && init_expr=None then fail_at ~code:"P0040" keyword.span "const requires an initializer in its definition";
+    if binding_kind<>Constant && init_expr=None && annotation=None then
+      fail_at ~code:"P0041" name_token.span "val/var without an initializer requires an explicit type";
+    let last=match init_expr with Some value->expression_span value|None->a.(!index-1).span in
+    {binding_kind;binding_name=name;binding_name_span=name_token.span;binding_type=annotation;binding_initializer=init_expr;binding_span=cover keyword.span last}
+  in
   let starts_statement () =
     match kind() with
-    | Word "return" | Symbol "{" -> true
+    | Word ("return"|"const"|"val"|"var") | Symbol "{" -> true
     | Word name when not(List.mem name reserved) ->
         !index+1<Array.length a && a.(!index+1).kind=Symbol "("
     | _ -> false
@@ -248,6 +260,10 @@ let parse (tokens : Opal_token.t list) =
     if !index=previous_index && kind()<>Eof && kind()<>Symbol "}" then ignore(take());
     while kind()<>Eof && kind()<>Symbol "}" && not(starts_statement()) do ignore(take()) done
   in
+  let assignment_operator = function
+    |"="->Some Set|"+="->Some Add_assign|"-="->Some Subtract_assign|"*="->Some Multiply_assign
+    |"/="->Some Divide_assign|"%="->Some Remainder_assign|"&="->Some Bitwise_and_assign
+    |"|="->Some Bitwise_or_assign|"^="->Some Bitwise_xor_assign|"<<="->Some Shift_left_assign|">>="->Some Shift_right_assign|_->None in
   let rec statement ()=match kind() with
     | Symbol "{" -> let open_brace=take() in let rec body acc=match kind() with
         | Symbol "}" -> let close=take() in Block(List.rev acc,cover open_brace.span close.span)
@@ -267,8 +283,17 @@ let parse (tokens : Opal_token.t list) =
          |Symbol ";"->let token=take() in report_at ~code:"P0024" token.span "Opal statements do not end with ';'; remove the semicolon"
          |_ ->());
         result
+    | Word ("const"|"val"|"var" as keyword) ->
+        let binding_kind=match keyword with "const"->Constant|"val"->Immutable|_->Mutable in
+        Define(parse_binding binding_kind)
     | Word _ -> let value=expression() in
         (match value with
+         |Name(name,name_span) when (match kind() with Symbol op->assignment_operator op<>None|_->false)->
+             let op_token=take() in
+             let operator=Option.value ~default:Set (assignment_operator(match op_token.kind with Symbol op->op|_->assert false)) in
+             let rhs=expression() in
+             if kind()=Symbol "=" then fail_at ~code:"P0042" (current()).span "assignment is a statement and cannot be chained";
+             Assign{assignment_name=name;assignment_name_span=name_span;assignment_operator=operator;assignment_value=rhs;assignment_span=cover name_span (expression_span rhs)}
          |Call _->
              (match kind() with
               |Symbol ";"->let token=take() in report_at ~code:"P0024" token.span "Opal statements do not end with ';'; remove the semicolon"
@@ -276,7 +301,7 @@ let parse (tokens : Opal_token.t list) =
              Expression(value,expression_span value)
          |_->fail_at ~code:"P0022" (expression_span value) "only function calls may be used as standalone statements")
     | Symbol ";" -> fail_at ~code:"P0024" (current()).span "Opal statements do not end with ';'; remove the semicolon"
-    | _->fail ~code:"P0007" (Printf.sprintf "expected 'return' or a nested block, found %s" (Opal_token.describe(kind())))
+    | _->fail ~code:"P0007" (Printf.sprintf "expected a declaration, assignment, return, or nested block, found %s" (Opal_token.describe(kind())))
   in
   let function_decl docs =
     let fn_token=take() in
@@ -298,15 +323,18 @@ let parse (tokens : Opal_token.t list) =
     let body,body_span=match statement() with Block(items,span)->items,span|_->assert false in
     {name;name_span;permission;parameters;return_type;body;documentation=docs;span=cover fn_token.span body_span}
   in
-  let synchronize ()=while kind()<>Eof && kind()<>Word "fn" do ignore(take()) done in
-  let rec declarations docs acc = match kind() with
-    | Eof->{program=List.rev acc;diagnostics=List.rev !diagnostics}
-    | Doc_comment text->ignore(take());declarations (text::docs) acc
+  let synchronize ()=while kind()<>Eof && kind()<>Word "fn" && kind()<>Word "const" do ignore(take()) done in
+  let rec declarations docs acc constants = match kind() with
+    | Eof->{program=List.rev acc;constants=List.rev constants;diagnostics=List.rev !diagnostics}
+    | Doc_comment text->ignore(take());declarations (text::docs) acc constants
     | Word "fn" ->
-        (try let f=function_decl (List.rev docs) in declarations [] (f::acc)
-         with Parse_error d->diagnostics:=d::!diagnostics;synchronize();declarations [] acc)
+        (try let f=function_decl (List.rev docs) in declarations [] (f::acc) constants
+         with Parse_error d->diagnostics:=d::!diagnostics;synchronize();declarations [] acc constants)
+    | Word "const" ->
+        (try let constant=parse_binding Constant in declarations [] acc (constant::constants)
+         with Parse_error d->diagnostics:=d::!diagnostics;synchronize();declarations [] acc constants)
     | _ -> let d=Opal_diagnostic.error ~code:"P0010" ~span:(current()).span
         (Printf.sprintf "expected a function declaration, found %s" (Opal_token.describe(kind()))) in
-        diagnostics:=d::!diagnostics;synchronize();declarations [] acc
+        diagnostics:=d::!diagnostics;synchronize();declarations [] acc constants
   in
-  declarations [] []
+  declarations [] [] []

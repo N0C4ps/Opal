@@ -25,6 +25,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
         |Logical_and->Logical_and|Logical_or->Logical_or in
         Opal_ir.Binary {left=expression left;operator;right=expression right;typ=integer_type typ;span}
     | Opal_ast.Typed_parameter (name, typ, span) -> Opal_ir.Parameter {name;typ=integer_type typ;span}
+    | Opal_ast.Typed_local (id,name,typ,span) -> Opal_ir.Local_variable {id;name;typ=integer_type typ;span}
     | Opal_ast.Typed_call (callee, arguments, typ, span) ->
         Opal_ir.Call {callee;arguments=List.map expression arguments;typ=integer_type typ;span}
     | Opal_ast.Typed_float_constant (typ,name,span) -> Opal_ir.Float_constant {spelling=name;typ=integer_type typ;span}
@@ -33,9 +34,15 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Typed_return (value, span) -> Opal_ir.Return (Option.map expression value, span)
     | Opal_ast.Typed_expression (value,span) -> Opal_ir.Expression (expression value,span)
     | Opal_ast.Typed_block (body, span) -> Opal_ir.Block (List.map statement body, span)
+    | Opal_ast.Typed_define d -> Opal_ir.Define_local{id=d.local_id;name=d.local_name;kind=d.local_kind;typ=integer_type d.local_type;initial_value=Option.map expression d.local_initializer;span=d.local_span}
+    | Opal_ast.Typed_assign a ->
+        let operator=match a.target_operator with
+        |Opal_ast.Set->Opal_ir.Set|Add_assign->Add_assign|Subtract_assign->Subtract_assign|Multiply_assign->Multiply_assign|Divide_assign->Divide_assign|Remainder_assign->Remainder_assign
+        |Bitwise_and_assign->Bitwise_and_assign|Bitwise_or_assign->Bitwise_or_assign|Bitwise_xor_assign->Bitwise_xor_assign|Shift_left_assign->Shift_left_assign|Shift_right_assign->Shift_right_assign in
+        Opal_ir.Assign_local{id=a.target_id;name=a.target_name;operator;value=expression a.target_value;typ=integer_type a.target_type;span=a.target_span}
   in
   List.map (fun (fn : Opal_ast.typed_function_decl) ->
     { Opal_ir.name=fn.typed_name; permission=permission fn.typed_permission;
       parameters=List.map (fun (p : Opal_ast.typed_parameter) ->
         {Opal_ir.name=p.typed_name;typ=integer_type p.typed_type;span=p.typed_span}) fn.typed_parameters;
-      result=integer_type fn.typed_return_type; body=List.map statement fn.typed_body; span=fn.typed_span }) program
+      result=integer_type fn.typed_return_type; body=List.map statement fn.typed_body; span=fn.typed_span }) program.typed_functions

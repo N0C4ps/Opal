@@ -6,6 +6,8 @@ Este documento descreve o recorte de funções implementado no frontend. A etapa
 
 Uma função pode ser pura (`fn`) ou permitir efeitos (`fn!`). Parâmetros podem ter tipo primitivo explícito após `:` ou ficar sem anotação para a inferência global. O retorno também pode ser anotado depois de `)` com `:`; se omitido, será inferido. Funções `: void` usam `return` sem expressão.
 
+As funções e constantes de arquivo formam o escopo global do arquivo. Seus nomes podem ser usados antes da posição em que foram declarados; não é necessária declaração de protótipo. Regras de constantes e visibilidade: [variables-and-constants.md](variables-and-constants.md).
+
 ```opal
 fn identidade(valor: u8): u8 {
     return valor
@@ -20,7 +22,7 @@ fn! main() {
 
 ## Corpo e escopos
 
-O corpo usa `{ ... }`. Blocos podem ser aninhados e são preservados como escopos no AST. As instruções aceitas são `return` com ou sem expressão (o retorno vazio exige `void`), chamadas a funções `void` e blocos aninhados; declarações locais e outras expressões ficam para implementação posterior.
+O corpo usa `{ ... }`. Blocos podem ser aninhados e são preservados como escopos no AST. As instruções aceitas são `return` com ou sem expressão (o retorno vazio exige `void`), chamadas a funções `void` e blocos aninhados; declarações locais ainda não estão implementadas. As decisões iniciais para constantes e o trabalho pendente de variáveis estão em [variables-and-constants.md](variables-and-constants.md).
 
 Como esta etapa não tem desvios condicionais, `return` encerra incondicionalmente o fluxo da função. Qualquer instrução posterior, inclusive um bloco aninhado, é código inalcançável e gera erro de compilação; o backend não pode descartá-la silenciosamente.
 

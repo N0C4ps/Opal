@@ -52,7 +52,7 @@ let with_workspace f =
 
 let source_for path expected =
   write path (Printf.sprintf
-    "fn signed_min(): i8 { return -128 }\nfn wide(): u128 { return 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF }\nfn pointer_sized(value: usize): usize { return value }\nfn signed_pointer_sized(value: isize): isize { return value }\nfn float32(): f32 { return 0x1.fp3 }\nfn float64(): f64 { return 3.141592653589793 }\nfn nan_value(): f64 { return f64.NAN }\nfn infinity_value(): f32 { return f32.INFINITY }\nfn enabled(): bool { return true }\nfn rocket(): char { return '\\u{1F680}' }\nfn! no_value(): void { return }\nfn! consume_unit(unit: void): void { return }\nfn! main(): u8 { consume_unit(no_value()) return %d }\n" expected)
+    "fn signed_min(): i8 { return -128 }\nfn wide(): u128 { return 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF }\nfn pointer_sized(value: usize): usize { return value }\nfn signed_pointer_sized(value: isize): isize { return value }\nfn float32(): f32 { return 0x1.fp3 }\nfn float64(): f64 { return 3.141592653589793 }\nfn nan_value(): f64 { return f64.NAN }\nfn infinity_value(): f32 { return f32.INFINITY }\nfn enabled(): bool { return true }\nfn rocket(): char { return '\\u{1F680}' }\nfn! no_value(): void { return }\nfn! consume_unit(unit: void): void { return }\nfn add_one(value: u8): u8 { return value + 1 }\nconst BASE_VALUE: u8 = add_one(41)\nfn! main(): u8 { consume_unit(no_value()) var result: u8 = BASE_VALUE result = %d val output: u8 = result return output }\n" expected)
 
 let test_binaries opc root source target inspect =
   List.iter

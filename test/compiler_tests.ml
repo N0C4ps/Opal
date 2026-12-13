@@ -132,7 +132,7 @@ let () =
   let llvm=match Opal_llvm_backend.emit ir_compilation.ir with Ok text->text|Error e->failwith e in
   check (contains llvm "ret i8 42" && contains llvm "zext i8") "LLVM backend emitted no useful module or entry adapter";
   let custom_backend : Opal_backend.t = {name="test";emit=(fun module_->if module_=[] then Error "empty IR" else Ok(Opal_backend.Llvm_ir "test"))} in
-  (match Opal_compiler.emit_with custom_backend {ast=[];typed_ast=[];ir=ir_compilation.ir;diagnostics=[]} with Ok(Opal_backend.Llvm_ir "test")->()|_->failwith "pipeline ignored pluggable backend");
+  (match Opal_compiler.emit_with custom_backend {ast=[];typed_ast={typed_constants=[];typed_functions=[]};ir=ir_compilation.ir;diagnostics=[]} with Ok(Opal_backend.Llvm_ir "test")->()|_->failwith "pipeline ignored pluggable backend");
   List.iter (fun code ->
     let source=Printf.sprintf "fn! main(): u8 { return %d }" code in
     let compiled=Opal_compiler.compile_source ~file:"native.op" source in
@@ -181,7 +181,7 @@ let () =
   let orthogonality_source = "/// Passes a value through a pure function with globally inferred types.\nfn identity(value) { /* outer /* nested */ comment */ { return value } }\nfn pass_through(value: u8) { return identity(value) }\nfn! effectful_bridge(value) { { return pass_through(value) } }\nfn! main() { return effectful_bridge(42) }\n" in
   let orthogonal = Opal_compiler.compile_source ~file:"orthogonality.op" orthogonality_source in
   check (orthogonal.diagnostics=[]) "combined functions, effects, inference, scopes, comments, and main did not compose";
-  (match orthogonal.typed_ast with
+  (match orthogonal.typed_ast.typed_functions with
    | [{typed_name="identity";typed_parameters=[{typed_type=Unsigned 8;_}];typed_return_type=Unsigned 8;typed_documentation=[_];_};
       {typed_name="pass_through";typed_parameters=[{typed_type=Unsigned 8;_}];typed_return_type=Unsigned 8;_};
       {typed_name="effectful_bridge";typed_permission=General_effects;typed_parameters=[{typed_type=Unsigned 8;_}];typed_return_type=Unsigned 8;_};
@@ -197,7 +197,7 @@ let () =
     check (status=Unix.WEXITED 42) "combined orthogonality proof produced the wrong exit code");
   let primitive_source = "fn hexadecimal(): u16 { return 0x1A_2B }\nfn binary(): u8 { return 0b1010_0101 }\nfn octal(): u16 { return 0o755 }\nfn decimal_float(): f64 { return 3.141_592_653_589_793 }\nfn hexadecimal_float(): f32 { return 0x1.fp3 }\nfn nan_value(): f64 { return f64.NAN }\nfn infinity_value(): f32 { return f32.INFINITY }\nfn enabled(): bool { return true }\nfn rocket(): char { return '\\u{1F680}' }\nfn! no_value(): void { return }\nfn! consume_unit(unit: void): void { return }\nfn! main() { consume_unit(no_value()) return 42 }\n" in
   let primitive_program=Opal_compiler.compile_source ~file:"primitive-types.op" primitive_source in
-  check(primitive_program.diagnostics=[]) "primitive type integration program failed semantic analysis";
+  check(not(Opal_diagnostic.has_errors primitive_program.diagnostics)) "primitive type integration program failed semantic analysis";
   let primitive_llvm=match Opal_llvm_backend.emit primitive_program.ir with Ok text->text|Error e->failwith("primitive type IR did not verify: "^e) in
   check (contains primitive_llvm "define float @opal.fn.hexadecimal_float" && contains primitive_llvm "define i1 @opal.fn.enabled"
     && contains primitive_llvm "define i32 @opal.fn.rocket" && contains primitive_llvm "ret void")
@@ -216,7 +216,7 @@ let () =
     let _,status=Unix.waitpid [] pid in
     check (status=Unix.WEXITED 42) "operator executable returned the wrong exit code");
   let invalid_operator=Opal_compiler.compile_source ~file:"invalid-operator.op" "fn bad(a: bool): i32 { return a + 1 } fn! main() { return 0 }" in
-  check (invalid_operator.typed_ast=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "T0012")invalid_operator.diagnostics)
+  check (invalid_operator.typed_ast.typed_functions=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "T0012")invalid_operator.diagnostics)
     "semantics accepted arithmetic on bool";
   List.iter(fun typ->
     let source=Printf.sprintf "fn arithmetic(a: %s, b: %s): %s { return (a + b) - (a * b) / b }\nfn bits(a: %s, b: %s): %s { return ~((a & b) ^ (a | b)) }\nfn shifts(a: %s, n: usize): %s { return (a << n) >> n }\nfn ordered(a: %s, b: %s): bool { return a < b }\nfn! main() { return 0 }\n" typ typ typ typ typ typ typ typ typ typ in
@@ -241,19 +241,19 @@ let () =
     "fn logic(a: bool, b: bool): bool { return (not a) or b }\nfn same(a: char, b: char): bool { return a == b }\nfn ordered(a: char, b: char): bool { return a <= b }\nfn! main() { return 0 }" in
   check (bool_char_matrix.diagnostics=[]) "boolean or Unicode scalar comparison failed semantic analysis";
   let overflow=Opal_compiler.compile_source ~file:"constant-overflow.op" "fn bad(): u8 { return 200 + 100 } fn! main() { return 0 }" in
-  check (overflow.typed_ast=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "I0002")overflow.diagnostics)
+  check (overflow.typed_ast.typed_functions=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "I0002")overflow.diagnostics)
     "constant arithmetic overflow was not rejected at compile time";
   let zero_division=Opal_compiler.compile_source ~file:"constant-zero.op" "fn bad(): i32 { return 10 / (3 - 3) } fn! main() { return 0 }" in
-  check (zero_division.typed_ast=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "C0001")zero_division.diagnostics)
+  check (zero_division.typed_ast.typed_functions=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "C0001")zero_division.diagnostics)
     "division by a constant expression evaluating to zero was not rejected";
   let min_divided=Opal_compiler.compile_source ~file:"min-divided.op" "fn bad(): i8 { return -128 / -1 } fn! main() { return 0 }" in
-  check (min_divided.typed_ast=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "C0003")min_divided.diagnostics)
+  check (min_divided.typed_ast.typed_functions=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "C0003")min_divided.diagnostics)
     "signed minimum divided by -1 was not rejected at compile time";
   let float_zero=Opal_compiler.compile_source ~file:"float-zero.op" "fn bad(): f64 { return 1.0 / (2.0 - 2.0) } fn! main() { return 0 }" in
-  check (float_zero.typed_ast=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "C0001")float_zero.diagnostics)
+  check (float_zero.typed_ast.typed_functions=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "C0001")float_zero.diagnostics)
     "floating division by a constant expression evaluating to zero was not rejected";
   let bad_shift=Opal_compiler.compile_source ~file:"bad-shift.op" "fn bad(value: u8): u8 { return value << 8 } fn! main() { return 0 }" in
-  check (bad_shift.typed_ast=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "C0002")bad_shift.diagnostics)
+  check (bad_shift.typed_ast.typed_functions=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "C0002")bad_shift.diagnostics)
     "constant shift by the operand width was not rejected";
   let float_warning=Opal_compiler.compile_source ~file:"float-warning.op" "fn compare(value: f64): bool { return value == 0.1 } fn! main() { return 0 }" in
   check (float_warning.diagnostics<>[] && List.exists(fun d->d.Opal_diagnostic.severity=Opal_diagnostic.Warning)float_warning.diagnostics)
@@ -273,4 +273,60 @@ let () =
     let pid=Unix.create_process primitive_exe [|primitive_exe|] Unix.stdin Unix.stdout Unix.stderr in
     let _,status=Unix.waitpid [] pid in
     check (status=Unix.WEXITED 42) "primitive type executable returned the wrong exit code");
+  let variables=Opal_compiler.compile_source ~file:"variables.op" "fn! main() { var code: u8 = 40 code += 2 return code }" in
+  check (not(Opal_diagnostic.has_errors variables.diagnostics)) "local variable program failed semantic analysis";
+  let variables_llvm=match Opal_llvm_backend.emit variables.ir with Ok text->text|Error e->failwith("local variable IR failed: "^e) in
+  let variables_exe=Filename.temp_file "opal-variables-test-" "" in
+  Fun.protect ~finally:(fun()->try Sys.remove variables_exe with _->()) (fun()->
+    check (Opal_linker.link_llvm ~clang:"clang" ~optimization:0 ~output:variables_exe variables_llvm=0)
+      "local variable program did not assemble and link";
+    let pid=Unix.create_process variables_exe [|variables_exe|] Unix.stdin Unix.stdout Unix.stderr in
+    let _,status=Unix.waitpid [] pid in
+    check (status=Unix.WEXITED 42) "local variable executable returned the wrong exit code");
+  let constant_program=Opal_compiler.compile_source ~file:"constants.op"
+    "fn transform(seed: u8): u8 { var result: u8 = seed result += 1 return result } fn! main() { const local = ANSWER return local } const ANSWER: u8 = transform(41)" in
+  check (not(Opal_diagnostic.has_errors constant_program.diagnostics)) "compile-time constant program failed semantic analysis";
+  let constant_llvm=match Opal_llvm_backend.emit constant_program.ir with Ok text->text|Error e->failwith("constant IR failed: "^e) in
+  check (not(contains constant_llvm "call i8 @opal.fn.transform")) "const pure function call was emitted as runtime work";
+  let constant_exe=Filename.temp_file "opal-constants-test-" "" in
+  Fun.protect ~finally:(fun()->try Sys.remove constant_exe with _->()) (fun()->
+    check (Opal_linker.link_llvm ~clang:"clang" ~optimization:0 ~output:constant_exe constant_llvm=0)
+      "constant program did not assemble and link";
+    let pid=Unix.create_process constant_exe [|constant_exe|] Unix.stdin Unix.stdout Unix.stderr in
+    let _,status=Unix.waitpid [] pid in
+    check (status=Unix.WEXITED 42) "constant expression/pure call produced the wrong exit code");
+  let folded=Opal_compiler.compile_source ~file:"folded-constants.op"
+    "const MASK: u8 = (0xF0 & 0x3C) << 1 const FLOAT_RESULT: f32 = (1.5 + 2.25) * 2.0 const HEX_FLOAT: f64 = 0x1.fp3 + 0.5 const NAN_EQ: bool = f64.NAN == f64.NAN const NAN_NE: bool = f64.NAN != f64.NAN const BIT_XOR: u8 = 0xAA ^ 0x0F const BIT_OR: u8 = 0xF0 | 0x0F const BIT_NOT: u8 = ~0x0F const SHIFT_LEFT: u8 = 1 << 4 const SIGNED_SHIFT: i8 = (-8) >> 2 const ADD: u8 = 8 + 3 const SUBTRACT: u8 = 8 - 3 const MULTIPLY: u8 = 8 * 3 const DIVIDE: u8 = 8 / 3 const REMAINDER: u8 = 8 % 3 const LOGICAL_NOT: bool = not false const LOGICAL_AND: bool = true and false const LOGICAL_OR: bool = false or true const LESS: bool = 1 < 2 const EQUAL: bool = 2 == 2 const CHAR_LESS: bool = 'A' < 'B' fn get_float(): f32 { return FLOAT_RESULT } fn get_hex_float(): f64 { return HEX_FLOAT } fn nan_equal(): bool { return NAN_EQ } fn nan_different(): bool { return NAN_NE } fn get_xor(): u8 { return BIT_XOR } fn get_or(): u8 { return BIT_OR } fn get_not(): u8 { return BIT_NOT } fn get_shift_left(): u8 { return SHIFT_LEFT } fn get_signed_shift(): i8 { return SIGNED_SHIFT } fn get_add(): u8 { return ADD } fn get_subtract(): u8 { return SUBTRACT } fn get_multiply(): u8 { return MULTIPLY } fn get_divide(): u8 { return DIVIDE } fn get_remainder(): u8 { return REMAINDER } fn logical_not(): bool { return LOGICAL_NOT } fn logical_and(): bool { return LOGICAL_AND } fn logical_or(): bool { return LOGICAL_OR } fn less(): bool { return LESS } fn equal(): bool { return EQUAL } fn char_less(): bool { return CHAR_LESS } fn! main() { return MASK }" in
+  check (not(Opal_diagnostic.has_errors folded.diagnostics)) ("constant folding matrix failed semantic analysis: "^String.concat "; " (List.map(fun d->d.Opal_diagnostic.message)folded.diagnostics));
+  (match List.find(fun fn->fn.Opal_ast.typed_name="main")folded.typed_ast.typed_functions with
+   |{typed_body=[Typed_return(Some(Typed_integer({digits="96";negative=false;_},Unsigned 8)),_)];_}->()
+   |_->failwith "constant bitwise/shift operators were not folded at their fixed width");
+  (match List.find(fun fn->fn.Opal_ast.typed_name="get_float")folded.typed_ast.typed_functions with
+   |{typed_body=[Typed_return(Some(Typed_float(literal,F32)),_)];_} when Opal_float.f32_bits literal.spelling=Opal_float.f32_bits "7.5"->()
+   |_->failwith "f32 constant arithmetic did not fold with f32 rounding");
+  (match List.find(fun fn->fn.Opal_ast.typed_name="nan_equal")folded.typed_ast.typed_functions,
+         List.find(fun fn->fn.Opal_ast.typed_name="nan_different")folded.typed_ast.typed_functions with
+   |{typed_body=[Typed_return(Some(Typed_boolean(false,_)),_)];_},{typed_body=[Typed_return(Some(Typed_boolean(true,_)),_)];_}->()
+   |_->failwith "NaN constant comparisons did not preserve IEEE ordered/unordered behavior");
+  let folded_fn name=List.find(fun fn->fn.Opal_ast.typed_name=name)folded.typed_ast.typed_functions in
+  let check_u8 name expected=match (folded_fn name).typed_body with
+    |[Typed_return(Some(Typed_integer({digits;negative=false;_},Unsigned 8)),_)]->check(digits=string_of_int expected)(name^" constant folded to "^digits^", expected "^string_of_int expected)
+    |_->failwith(name^" did not fold to a u8 literal") in
+  List.iter(fun(name,value)->check_u8 name value)
+    ["get_xor",165;"get_or",255;"get_not",240;"get_shift_left",16;"get_add",11;"get_subtract",5;"get_multiply",24;"get_divide",2;"get_remainder",2];
+  (match (folded_fn "get_signed_shift").typed_body with
+   |[Typed_return(Some(Typed_integer({digits="2";negative=true;_},Signed 8)),_)]->()
+   |_->failwith "signed arithmetic shift constant did not fold correctly");
+  List.iter(fun name->match (folded_fn name).typed_body with
+    |[Typed_return(Some(Typed_boolean(value,_)),_)]->check value (name^" constant did not fold to true")
+    |_->failwith(name^" did not fold to a bool literal"))["logical_not";"logical_or";"less";"equal";"char_less"];
+  (match (folded_fn "logical_and").typed_body with
+   |[Typed_return(Some(Typed_boolean(false,_)),_)]->()
+   |_->failwith "logical and constant did not fold to false");
+  (match (folded_fn "get_hex_float").typed_body with
+   |[Typed_return(Some(Typed_float(literal,F64)),_)] when Opal_float.f64_bits literal.spelling=Opal_float.f64_bits "16.0"->()
+   |_->failwith "hexadecimal f64 constant arithmetic did not fold");
+  let folded_llvm=match Opal_llvm_backend.emit folded.ir with Ok text->text|Error e->failwith("folded constant IR failed: "^e) in
+  check (not(contains folded_llvm "fadd") && not(contains folded_llvm "fmul"))
+    "compile-time floating-point arithmetic remained as runtime instructions";
   print_endline "compiler infrastructure tests passed"

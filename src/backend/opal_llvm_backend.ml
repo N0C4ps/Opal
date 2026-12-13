@@ -15,6 +15,7 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
   | Ok () ->
     let out = Buffer.create 1024 in
     let current_block=ref "entry" and block_id=ref 0 in
+    let local_slots=Hashtbl.create 32 in
     let fresh_block prefix=let id= !block_id in incr block_id;prefix^string_of_int id in
     let emit_trap_if buffer condition = if runtime_checks then begin
       let trap=fresh_block "opal.trap." and continue=fresh_block "opal.cont." in
@@ -149,6 +150,12 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
           "i1 "^dst
       | Opal_ir.Binary _ -> assert false
       | Opal_ir.Parameter {name;typ;_} -> if typ=Opal_ir.Void then "" else llvm_type target typ ^ " " ^ llvm_name name
+      | Opal_ir.Local_variable {id=_;typ;_} when typ=Opal_ir.Void -> ""
+      | Opal_ir.Local_variable {id;typ;_} ->
+          let slot=Option.value ~default:(Printf.sprintf "%%opal.local.%d" id) (Hashtbl.find_opt local_slots id) in
+          let dst=fresh() in
+          Buffer.add_string buffer (Printf.sprintf "  %s = load %s, ptr %s\n" dst (llvm_type target typ) slot);
+          llvm_type target typ ^ " " ^ dst
       | Opal_ir.Call {callee;arguments;typ;_} ->
           let target_fn=List.find_opt(fun (fn:Opal_ir.function_)->fn.name=callee)functions in
           let args=List.mapi(fun i argument->
@@ -161,7 +168,7 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
             llvm_type target typ ^ " " ^ dst
     in
     List.iter (fun (fn : Opal_ir.function_) ->
-      current_block:="entry";block_id:=0;
+      current_block:="entry";block_id:=0;Hashtbl.clear local_slots;
       let params = fn.parameters |> List.filter(fun p->p.Opal_ir.typ<>Opal_ir.Void) |> List.map (fun p -> llvm_type target p.Opal_ir.typ ^ " " ^ llvm_name p.name) |> String.concat ", " in
       Buffer.add_string out (Printf.sprintf "define %s %s(%s) {\nentry:\n" (llvm_type target fn.result) (symbol fn.name) params);
       let terminated = ref false and temp = ref 0 in
@@ -173,6 +180,29 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
             terminated := true; statements rest
         | Opal_ir.Expression (value,_) :: rest -> ignore(expressions out temp module_ value);statements rest
         | Opal_ir.Block (body, _) :: rest -> statements body; statements rest
+        | Opal_ir.Define_local {id;typ;initial_value;_} :: rest ->
+            if typ<>Opal_ir.Void then begin
+              let slot=Printf.sprintf "%%opal.local.%d" id in
+              Hashtbl.replace local_slots id slot;
+              Buffer.add_string out (Printf.sprintf "  %s = alloca %s, align %d\n" slot (llvm_type target typ) (match typ with Signed n|Unsigned n->max 1(n/8)|Isize|Usize->Opal_target.pointer_bits target/8|Bool->1|Char->4|F32->4|F64->8|Void->1))
+            end;
+            Option.iter(fun value->let rendered=expressions out temp module_ value in if typ<>Opal_ir.Void then begin let raw=String.sub rendered (String.index rendered ' '+1)(String.length rendered-String.index rendered ' '-1) in Buffer.add_string out(Printf.sprintf "  store %s %s, ptr %%opal.local.%d\n" (llvm_type target typ) raw id) end)initial_value;
+            statements rest
+        | Opal_ir.Assign_local {id;operator;value;typ;span;_} :: rest ->
+            let slot=Option.value ~default:(Printf.sprintf "%%opal.local.%d" id) (Hashtbl.find_opt local_slots id) in
+            let computed=match operator with
+              |Opal_ir.Set->value
+              |_->let local=Opal_ir.Local_variable{id;name="";typ;span} in
+                 let binop=match operator with
+                   |Add_assign->Opal_ir.Add|Subtract_assign->Subtract|Multiply_assign->Multiply|Divide_assign->Divide|Remainder_assign->Remainder
+                   |Bitwise_and_assign->Bitwise_and|Bitwise_or_assign->Bitwise_or|Bitwise_xor_assign->Bitwise_xor|Shift_left_assign->Shift_left|Shift_right_assign->Shift_right|Set->assert false in
+                 Opal_ir.Binary{left=local;operator=binop;right=value;typ;span} in
+            let rendered=expressions out temp module_ computed in
+            if typ<>Opal_ir.Void then begin
+              let raw=String.sub rendered (String.index rendered ' '+1)(String.length rendered-String.index rendered ' '-1) in
+              Buffer.add_string out(Printf.sprintf "  store %s %s, ptr %s\n" (llvm_type target typ) raw slot)
+            end;
+            statements rest
       in
       statements fn.body;
       if not !terminated then Buffer.add_string out ("  unreachable\n");
