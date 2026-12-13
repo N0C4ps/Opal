@@ -157,6 +157,7 @@ let parse (tokens : Opal_token.t list) =
           |Ok digits->Integer{negative=false;digits;span}
           |Error message->fail_at ~code:"P0023" span message)
     |{kind=Character_literal raw;span}->Character(decode_character raw span,span)
+    |{kind=Quoted raw;span}->Format_string(raw,span)
     |{kind=Word "true";span}->Boolean(true,span)
     |{kind=Word "false";span}->Boolean(false,span)
     |{kind=Word ("f32"|"f64" as name);span} when accept_symbol "."<>None ->
@@ -192,7 +193,7 @@ let parse (tokens : Opal_token.t list) =
     |None when kind()=Symbol "!"->fail ~code:"P0032" "logical negation uses 'not'; '!' is reserved for function effect permission"
     |_->left
   and expression_span = function
-    |Integer x->x.span|Float x->x.span|Boolean(_,s)|Character(_,s)|Unary_negate(_,s)|Unary(_,_,s)|Grouped(_,s)|Name(_,s)|Call(_,_,s)|Float_constant(_,_,s)->s
+    |Integer x->x.span|Float x->x.span|Boolean(_,s)|Character(_,s)|Unary_negate(_,s)|Unary(_,_,s)|Grouped(_,s)|Format_string(_,s)|Name(_,s)|Call(_,_,s)|Float_constant(_,_,s)->s
     |Binary node->node.span
   in
   let expression ()=

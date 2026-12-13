@@ -54,6 +54,24 @@ let ()=
     "pure fn was allowed to call fn!";
   check (not(errors(diagnostics "fn pure(): u8 { return 1 } fn! effect(): u8 { return pure() } fn! main() { return effect() }")))
     "fn! was prevented from calling a pure function";
+  check (not(errors(diagnostics "fn! main() { debug_print(\"answer = {}\\n\", 42) return 0 }")))
+    "hosted debug_print rejected a valid format string and primitive argument";
+  check (has_code "E0001" (diagnostics "fn pure(): void { debug_print(\"nope\") return } fn! main() { return 0 }"))
+    "pure function was allowed to call debug_print";
+  check (has_code "E0002" (Opal_compiler.compile_source ~target:Opal_target.Riscv64_qemu_virt ~file:"baremetal.op" "fn! main() { debug_print(\"not available\") return 0 }" ).diagnostics)
+    "bare-metal target accepted hosted debug_print";
+  check (has_code "S0033" (diagnostics "fn! main() { debug_print(\"{} {}\", 1) return 0 }"))
+    "debug_print accepted a format placeholder count mismatch";
+  check (has_code "S0034" (diagnostics "fn! main() { val huge: u128 = 1 debug_print(\"{}\", huge) return 0 }"))
+    "debug_print silently truncated a u128 value";
+  check (has_code "S0036" (diagnostics "fn! main() { debug_print(\"before\\0after\") return 0 }"))
+    "debug_print accepted a NUL that would truncate the host C format string";
+  check (has_code "S0004" (diagnostics "fn debug_print(): void { return } fn! main() { return 0 }"))
+    "user function was allowed to collide with the debug_print intrinsic";
+  check (has_code "S0031" (diagnostics "fn! main() { debug_print(\"bad escape: \\q\") return 0 }"))
+    "debug_print silently accepted an unknown string escape";
+  check (has_code "S0032" (diagnostics "fn! main() { debug_print(\"unclosed {\") return 0 }"))
+    "debug_print silently accepted an unmatched format brace";
   check (has_code "S0002" (diagnostics "fn same(): u8 { return 0 } fn same(value: u8): u8 { return value } fn! main() { return 0 }"))
     "overloading a function name was accepted";
   check (has_code "S0010" (diagnostics "fn! main(): u8 { return missing }"))

@@ -20,6 +20,7 @@ type expression =
   | Parameter of { name : string; typ : integer_type; span : Opal_span.t }
   | Local_variable of { id : int; name : string; typ : integer_type; span : Opal_span.t }
   | Call of { callee : string; arguments : expression list; typ : integer_type; span : Opal_span.t }
+  | Debug_print of { format : string; arguments : expression list; span : Opal_span.t }
 type statement = Return of expression option * Opal_span.t | Expression of expression * Opal_span.t | Block of statement list * Opal_span.t
   | Define_local of { id : int; name : string; kind : Opal_ast.binding_kind; typ : integer_type; initial_value : expression option; span : Opal_span.t }
   | Assign_local of { id : int; name : string; operator : assignment_operator; value : expression; typ : integer_type; span : Opal_span.t }
@@ -34,7 +35,11 @@ type local_state = { local_type : integer_type; local_kind : Opal_ast.binding_ki
 let expression_type = function
   | Integer_constant {typ;_} | Float_constant {typ;_} | Parameter {typ;_} | Local_variable {typ;_} | Call {typ;_}
   | Unary_negate {typ;_} | Unary {typ;_} | Binary {typ;_} -> typ
+  | Debug_print _ -> Void
   | Boolean_constant _ -> Bool | Character_constant _ -> Char
+let value_type_name = function
+  |Signed n->"i"^string_of_int n|Unsigned n->"u"^string_of_int n|Isize->"isize"|Usize->"usize"
+  |F32->"f32"|F64->"f64"|Bool->"bool"|Char->"char"|Void->"void"
 
 let verify (module_ : module_) =
   let errors = ref [] in
@@ -100,6 +105,18 @@ let verify (module_ : module_) =
                if actual <> param.typ then error ("IR call to '" ^ callee ^ "' has an argument type mismatch")) arguments;
              if typ <> target.result then error ("IR call result type mismatch for '" ^ callee ^ "'");
              if fn.permission = Pure && target.permission = General_effects then error "pure IR function calls an effectful function")
+    | Debug_print {format;arguments;span} ->
+        if fn.permission=Pure then error "pure IR function calls debug_print";
+        List.iter(verify_expr fn parameters locals)arguments;
+        (match Opal_debug_format.parse format with
+         |Error message->error("invalid debug_print format: "^message)
+         |Ok(_,holes) when holes<>List.length arguments->error "debug_print format argument count mismatch"
+         |Ok _->());
+        List.iter(fun argument->match expression_type argument with
+          |Signed n|Unsigned n when n<=64->()
+          |Isize|Usize|F32|F64|Bool|Char->()
+          |typ->error("debug_print has unsupported value type "^value_type_name typ))arguments;
+        ignore span
   in
   let rec verify_statements fn parameters locals unreachable statements =
     let terminated = ref false in
@@ -114,7 +131,7 @@ let verify (module_ : module_) =
                let typ = expression_type value in
                if typ <> fn.result then error ("return type mismatch in IR function '" ^ fn.name ^ "'"));
           terminated := true
-      | Expression (Call {typ=Void;_} as value,_) -> verify_expr fn parameters locals value
+      | Expression ((Call {typ=Void;_}|Debug_print _) as value,_) -> verify_expr fn parameters locals value
       | Expression (_,_) -> error ("non-void expression used as a statement in IR function '" ^ fn.name ^ "'")
       | Block (body, _) ->
           if unreachable || !terminated then error ("unreachable statement in IR function '" ^ fn.name ^ "'");

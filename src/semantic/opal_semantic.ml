@@ -12,7 +12,7 @@ module Expression_table=Hashtbl.Make(struct
   let hash=Hashtbl.hash
 end)
 
-let analyze ?(pointer_bits=Sys.word_size) ?(constants=[]) (program : Opal_ast.program) =
+let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constants=[]) (program : Opal_ast.program) =
   let diagnostics=ref [] in
   let report ?(code="S0001") ?span ?notes message = diagnostics:=Opal_diagnostic.error ~code ?span ?notes message::!diagnostics in
   let warn ?(code="GEM0001") ?span ?notes message = diagnostics:=Opal_diagnostic.warning ~code ?span ?notes message::!diagnostics in
@@ -22,6 +22,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(constants=[]) (program : Opal_ast.pr
   let infos=List.map(fun declaration->{declaration;parameter_types=Array.of_list(List.map(fun _->fresh())declaration.parameters);return_type=fresh()})program in
   List.iter(fun info->
     let f=info.declaration in
+    if f.name="debug_print" then report ~code:"S0004" ~span:f.name_span "'debug_print' is a compiler intrinsic and cannot be declared as a function";
     if Hashtbl.mem signatures f.name then report ~code:"S0002" ~span:f.name_span (Printf.sprintf "duplicate function name '%s'; function overloading is not supported" f.name)
     else Hashtbl.add signatures f.name info;
     let lower c=c>='a'&&c<='z' and digit c=c>='0'&&c<='9' in
@@ -60,6 +61,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(constants=[]) (program : Opal_ast.pr
   let expression_types=Expression_table.create 128 in
   let local_references=Expression_table.create 128 in
   let constant_references=Expression_table.create 32 in
+  let debug_print_calls=Expression_table.create 16 in
   let all_locals=ref [] in
   let assignment_targets=Hashtbl.create 32 in
   let current_flow_events=ref [] in
@@ -71,6 +73,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(constants=[]) (program : Opal_ast.pr
   let with_constant f=incr constant_depth;Fun.protect ~finally:(fun()->decr constant_depth) f in
   let expression_span = function
     |Integer literal->literal.span|Float literal->literal.span|Boolean(_,span)|Character(_,span)|Unary_negate(_,span)
+    |Format_string(_,span)
     |Unary(_,_,span)|Grouped(_,span)|Name(_,span)|Call(_,_,span)|Float_constant(_,_,span)->span
     |Binary node->node.span
   in
@@ -93,6 +96,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(constants=[]) (program : Opal_ast.pr
   in
   let rec compile_time_argument environment = function
     |Integer _|Float _|Boolean _|Character _|Float_constant _->true
+    |Format_string _->false
     |Name(name,_)->(match Hashtbl.find_opt environment name with Some binding->binding.local_kind=Constant|None->Hashtbl.mem global_constants name)
     |Grouped(inner,_)|Unary_negate(inner,_)|Unary(_,inner,_)->compile_time_argument environment inner
     |Binary node->compile_time_argument environment node.left && compile_time_argument environment node.right
@@ -132,6 +136,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(constants=[]) (program : Opal_ast.pr
     |Boolean _->Opal_types.Integer_type Bool
     |Character _->Opal_types.Integer_type Char
     |Float_constant(typ,_,_)->Opal_types.Integer_type typ
+    |Format_string(_,span)->report ~code:"S0030" ~span "a quoted format string is only valid as the first argument to debug_print";Opal_types.Integer_type Void
     |Unary_negate(Integer literal,span) ->
         let variable=fresh() in
         let negated={literal with negative=not literal.negative} in
@@ -201,6 +206,25 @@ let analyze ?(pointer_bits=Sys.word_size) ?(constants=[]) (program : Opal_ast.pr
                |None->());
               binding.local_type
           |None->report ~code:"S0010" ~span (Printf.sprintf "unknown parameter or value '%s'" name);Opal_types.Integer_type(Signed 32)))
+    |Call("debug_print",args,span) as call->
+        if caller.declaration.permission=Pure then report ~code:"E0001" ~span "pure functions cannot call effectful debug_print; declare the caller with 'fn!'";
+        if !constant_depth>0 then report ~code:"V0013" ~span "debug_print cannot run during compile-time constant evaluation";
+        (match target with Opal_target.Hosted->()|_->report ~code:"E0002" ~span "debug_print is available only for hosted targets");
+        (match args with
+         |Format_string(raw,format_span)::values->
+             let decoded=match Opal_debug_format.decode raw with
+               |Ok text->text|Error message->report ~code:"S0031" ~span:format_span message;"" in
+             if String.contains decoded '\000' then report ~code:"S0036" ~span:format_span "debug_print format strings cannot contain a null byte";
+             let pieces,holes=match Opal_debug_format.parse decoded with
+               |Ok parsed->parsed|Error message->report ~code:"S0032" ~span:format_span message;[],0 in
+             if holes<>List.length values then report ~code:"S0033" ~span:format_span
+               (Printf.sprintf "debug_print format has %d value placeholder%s but %d value argument%s were supplied"
+                 holes (if holes=1 then "" else "s") (List.length values) (if List.length values=1 then "" else "s"));
+             ignore(List.map(expression caller environment)values);
+             Expression_table.replace debug_print_calls call (decoded,values,pieces);
+             Opal_types.Integer_type Void
+         |_->report ~code:"S0035" ~span "debug_print expects a quoted format string as its first argument";
+             List.iter(fun arg->ignore(expression caller environment arg))args;Opal_types.Integer_type Void)
     |Call(name,args,span)->
         let argument_types=List.map(expression caller environment)args in
         (match Hashtbl.find_opt signatures name with
@@ -549,6 +573,14 @@ let analyze ?(pointer_bits=Sys.word_size) ?(constants=[]) (program : Opal_ast.pr
        |None->report ~code:"T0003" ~span:literal.span ("integer literal cannot have type "^Opal_integer.type_to_string typ)
        |_->())
     |None->())!literals;
+  Expression_table.iter(fun _ (_format,args,_pieces)->List.iter(fun arg->
+    match Expression_table.find_opt expression_types arg with
+    |Some term->(match Opal_types.resolve term with
+      |Some(Signed n|Unsigned n) when n<=64->()
+      |Some(Isize|Usize|F32|F64|Bool|Char)->()
+      |Some typ->report ~code:"S0034" ~span:(expression_span arg) ("debug_print does not support values of type "^Opal_integer.type_to_string typ)
+      |None->())
+    |None->())args)debug_print_calls;
   let unresolved=Hashtbl.create 16 in
   List.iter(fun info->
     List.iteri(fun i (parameter:Opal_ast.parameter)->let variable=info.parameter_types.(i) in if (Opal_types.root variable).binding=None then
@@ -661,6 +693,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(constants=[]) (program : Opal_ast.pr
       |Float literal->Typed_float(literal,typ)
       |Boolean(value,span)->Typed_boolean(value,span)
       |Character(scalar,span)->Typed_character(scalar,span)
+      |Format_string(_,span)->Typed_integer({negative=false;digits="0";span},Void)
       |Unary_negate(operand,span)->Typed_unary_negate(typed_expression operand,typ,span)
       |Unary(operator,operand,span)->Typed_unary(operator,typed_expression operand,typ,span)
       |Binary node->Typed_binary(typed_expression node.left,node.operator,typed_expression node.right,typ,node.span)
@@ -671,6 +704,9 @@ let analyze ?(pointer_bits=Sys.word_size) ?(constants=[]) (program : Opal_ast.pr
           |Some local when local.is_parameter->Typed_parameter(name,typ,span)
           |Some local->Typed_local(local.local_id,name,typ,span)
           |None->Typed_parameter(name,typ,span)))
+      |Call("debug_print",_args,span)->(match Expression_table.find_opt debug_print_calls expr with
+          |Some(template,args,_pieces)->Typed_debug_print(template,List.map typed_expression args,span)
+          |None->Typed_debug_print("",[],span))
       |Call(name,args,span)->(match Expression_table.find_opt constant_references expr with
           |Some value->fold_constant(typed_expression value)
           |None->Typed_call(name,List.map typed_expression args,typ,span))

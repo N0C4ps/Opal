@@ -1,0 +1,6 @@
+fn! main() {
+    val answer = 42
+    val enabled = true
+    debug_print("answer = {}, enabled = {}\n", answer, enabled)
+    return 0
+}

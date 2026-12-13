@@ -121,27 +121,36 @@ let test_windows opc root source =
     ^ " -Wno-override-module \"$@\"\n");
   Unix.chmod wrapper 0o700;
   let wine_prefix = Filename.concat root "wine-prefix" in
+  let run_wine binary =
+    let stdout = Filename.concat root "wine.stdout" and stderr = Filename.concat root "wine.stderr" in
+    let out_fd = Unix.openfile stdout [Unix.O_CREAT; Unix.O_TRUNC; Unix.O_WRONLY] 0o600 in
+    let err_fd = Unix.openfile stderr [Unix.O_CREAT; Unix.O_TRUNC; Unix.O_WRONLY] 0o600 in
+    let env = Unix.environment () |> Array.to_list
+      |> List.filter (fun x -> not (String.starts_with ~prefix:"WINEPREFIX=" x || String.starts_with ~prefix:"WINEDEBUG=" x))
+      |> fun xs -> Array.of_list (("WINEPREFIX=" ^ wine_prefix) :: ("WINEDEBUG=-all") :: xs) in
+    let pid = Unix.create_process_env "wine" [|"wine"; binary|] env Unix.stdin out_fd err_fd in
+    Unix.close out_fd; Unix.close err_fd;
+    let _, status = Unix.waitpid [] pid in
+    status_code status, read stdout, read stderr
+  in
   List.iter
     (fun expected ->
       source_for source expected;
       let binary = Filename.concat root (Printf.sprintf "windows-%d.exe" expected) in
       let code, detail = run [|opc; "build"; "--clang"; wrapper; "-O2"; "-o"; binary; source|] in
-      require (code = 0 && Sys.file_exists binary) ("Windows link failed: " ^ detail);
+      require (code = 0 && Sys.file_exists binary) (Printf.sprintf "Windows link failed (opc exit %d): %s" code detail);
       let file = command_output [|"file"; binary|] in
       require (contains file "PE32") ("expected a PE/COFF executable, got: " ^ file);
-      let stdout = Filename.concat root "wine.stdout" and stderr = Filename.concat root "wine.stderr" in
-      let out_fd = Unix.openfile stdout [Unix.O_CREAT; Unix.O_TRUNC; Unix.O_WRONLY] 0o600 in
-      let err_fd = Unix.openfile stderr [Unix.O_CREAT; Unix.O_TRUNC; Unix.O_WRONLY] 0o600 in
-      let env = Unix.environment () |> Array.to_list
-        |> List.filter (fun x -> not (String.starts_with ~prefix:"WINEPREFIX=" x || String.starts_with ~prefix:"WINEDEBUG=" x))
-        |> fun xs -> Array.of_list (("WINEPREFIX=" ^ wine_prefix) :: ("WINEDEBUG=-all") :: xs) in
-      let pid = Unix.create_process_env "wine" [|"wine"; binary|] env Unix.stdin out_fd err_fd in
-      Unix.close out_fd; Unix.close err_fd;
-      let _, status = Unix.waitpid [] pid in
-      let actual = status_code status in
+      let actual,_,err=run_wine binary in
       require (actual = expected)
-        (Printf.sprintf "Wine: expected exit code %d, got %d: %s" expected actual (read stderr)))
-    [0; 42; 255]
+        (Printf.sprintf "Wine: expected exit code %d, got %d: %s" expected actual err))
+    [0; 42; 255];
+  write source "fn! main() { debug_print(\"windows = {}\\n\", 42) return 0 }\n";
+  let binary=Filename.concat root "windows-debug-print.exe" in
+  let code,detail=run [|opc;"build";"--clang";wrapper;"-O2";"-o";binary;source|] in
+  require(code=0 && Sys.file_exists binary)("Windows debug_print link failed: "^detail);
+  let code,output,err=run_wine binary in
+  require(code=0 && output="windows = 42\n")("Windows debug_print output mismatch: "^output^err)
 
 let main () =
   if Array.length Sys.argv < 3 then failwith "usage: compatibility_tests PROFILE OPC [TARGET_OR_ARCH]";

@@ -10,6 +10,8 @@ These `.op` examples use only syntax currently implemented by the compiler.
 
 `variables.op` demonstrates delayed/initialized bindings, `val`, `var`, and compound assignment. `constants.op` demonstrates a module constant evaluated through a pure function; it should exit with status `42`.
 
+`debug_output.op` demonstrates the hosted-only `debug_print` compiler intrinsic for development diagnostics. It prints a formatted line and exits with status `0`; the intrinsic is unavailable on bare-metal targets.
+
 ```sh
 dune exec opc -- check examples/hello.op
 dune exec opc -- check examples/orthogonality.op
@@ -22,6 +24,7 @@ dune exec opc -- check examples/variables.op
 dune exec opc -- run examples/variables.op
 dune exec opc -- check examples/constants.op
 dune exec opc -- run examples/constants.op
+dune exec opc -- run examples/debug_output.op
 dune exec opc -- emit-llvm examples/exit_code.op
 dune exec opc -- build -o /tmp/opal-exit-code examples/exit_code.op
 dune exec opc -- run examples/exit_code.op

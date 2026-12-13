@@ -28,6 +28,8 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Typed_local (id,name,typ,span) -> Opal_ir.Local_variable {id;name;typ=integer_type typ;span}
     | Opal_ast.Typed_call (callee, arguments, typ, span) ->
         Opal_ir.Call {callee;arguments=List.map expression arguments;typ=integer_type typ;span}
+    | Opal_ast.Typed_debug_print (format,arguments,span) ->
+        Opal_ir.Debug_print {format;arguments=List.map expression arguments;span}
     | Opal_ast.Typed_float_constant (typ,name,span) -> Opal_ir.Float_constant {spelling=name;typ=integer_type typ;span}
   in
   let rec statement = function

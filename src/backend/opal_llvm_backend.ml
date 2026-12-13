@@ -9,11 +9,60 @@ let llvm_name name = "%opal.arg." ^ name
 let float_constant typ spelling =
   if typ=Opal_ir.F32 then Opal_float.llvm_constant_f32 spelling else Opal_float.llvm_constant_f64 spelling
 
+let rec expression_has_debug = function
+  |Opal_ir.Debug_print _->true
+  |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}->expression_has_debug operand
+  |Opal_ir.Binary{left;right;_}->expression_has_debug left||expression_has_debug right
+  |Opal_ir.Call{arguments;_}->List.exists expression_has_debug arguments
+  |_->false
+let rec statement_has_debug = function
+  |Opal_ir.Return(Some value,_)|Opal_ir.Expression(value,_)->expression_has_debug value
+  |Opal_ir.Block(body,_)->List.exists statement_has_debug body
+  |Opal_ir.Define_local{initial_value;_}->Option.fold ~none:false ~some:expression_has_debug initial_value
+  |Opal_ir.Assign_local{value;_}->expression_has_debug value
+  |_->false
+
+let llvm_c_string text =
+  let b=Buffer.create(String.length text*3) in
+  String.iter(fun c->Buffer.add_string b (Printf.sprintf "\\%02X" (Char.code c)))text;
+  Buffer.contents b
+
 let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
   match Opal_ir.verify module_ with
   | Error errors -> Error (String.concat "; " errors)
+  | Ok () when target<>Opal_target.Hosted && List.exists(fun fn->List.exists statement_has_debug fn.Opal_ir.body)module_ ->
+      Error "debug_print is available only for hosted targets"
   | Ok () ->
     let out = Buffer.create 1024 in
+    let debug_formats=Hashtbl.create 8 and debug_format_order=ref [] in
+    let register_debug_format text=match Hashtbl.find_opt debug_formats text with
+      |Some name->name
+      |None->let name=Printf.sprintf "@.opal.debug.fmt.%d"(List.length !debug_format_order) in
+          Hashtbl.add debug_formats text name;debug_format_order:=text::!debug_format_order;name in
+    let c_format format arguments = match Opal_debug_format.parse format with
+      |Error message->failwith message
+      |Ok(pieces,_)->let b=Buffer.create(String.length format+16) and index=ref 0 in
+          List.iter(function
+            |Opal_debug_format.Text text->String.iter(fun c->if c='%' then Buffer.add_string b "%%" else Buffer.add_char b c)text
+            |Opal_debug_format.Hole->
+                let typ=Opal_ir.expression_type(List.nth arguments !index) in incr index;
+                Buffer.add_string b (match typ with
+                  |Opal_ir.Signed _|Opal_ir.Isize->"%lld"|Opal_ir.Unsigned _|Opal_ir.Usize->"%llu"
+                  |Opal_ir.F32|Opal_ir.F64->"%g"|Opal_ir.Bool->"%s"|Opal_ir.Char->"%u"|_->failwith "unsupported debug_print argument type"))pieces;
+          Buffer.contents b in
+    let rec collect_debug_expr = function
+      |Opal_ir.Debug_print{format;arguments;_}->let fmt=c_format format arguments in ignore(register_debug_format fmt)
+      |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}->collect_debug_expr operand
+      |Opal_ir.Binary{left;right;_}->collect_debug_expr left;collect_debug_expr right
+      |Opal_ir.Call{arguments;_}->List.iter collect_debug_expr arguments
+      |_->() in
+    let rec collect_debug_stmt=function
+      |Opal_ir.Return(Some e,_)|Opal_ir.Expression(e,_)->collect_debug_expr e
+      |Opal_ir.Block(body,_)->List.iter collect_debug_stmt body
+      |Opal_ir.Define_local{initial_value;_}->Option.iter collect_debug_expr initial_value
+      |Opal_ir.Assign_local{value;_}->collect_debug_expr value
+      |_->() in
+    List.iter(fun fn->List.iter collect_debug_stmt fn.Opal_ir.body)module_;
     let current_block=ref "entry" and block_id=ref 0 in
     let local_slots=Hashtbl.create 32 in
     let fresh_block prefix=let id= !block_id in incr block_id;prefix^string_of_int id in
@@ -32,6 +81,13 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
      | Armv7_qemu_virt -> Buffer.add_string out "target triple = \"armv7a-none-eabi\"\n"
      | Aarch64_qemu_virt -> Buffer.add_string out "target triple = \"aarch64-unknown-none-elf\"\n");
     if runtime_checks then Buffer.add_string out "declare void @llvm.trap()\n";
+    if !debug_format_order<>[] then begin
+      Buffer.add_string out "declare i32 @printf(ptr, ...)\n";
+      List.iter(fun text->let name=Hashtbl.find debug_formats text in
+        Buffer.add_string out(Printf.sprintf "%s = private unnamed_addr constant [%d x i8] c\"%s\\00\", align 1\n"
+          name (String.length text+1)(llvm_c_string text))) (List.rev !debug_format_order);
+      Buffer.add_string out "@.opal.debug.true = private unnamed_addr constant [5 x i8] c\"\\74\\72\\75\\65\\00\", align 1\n@.opal.debug.false = private unnamed_addr constant [6 x i8] c\"\\66\\61\\6C\\73\\65\\00\", align 1\n";
+    end;
     let rec expressions buffer temp functions expression =
       let fresh () = let id = !temp in incr temp; "%opal.tmp." ^ string_of_int id in
       match expression with
@@ -166,6 +222,30 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
           else let dst = fresh () in
             Buffer.add_string buffer (Printf.sprintf "  %s = call %s %s(%s)\n" dst (llvm_type target typ) (symbol callee) args);
             llvm_type target typ ^ " " ^ dst
+      | Opal_ir.Debug_print {arguments;_} as debug ->
+          let raw value=String.sub value (String.index value ' '+1)(String.length value-String.index value ' '-1) in
+          let global_ptr name length=
+            let ptr=fresh() in Buffer.add_string buffer(Printf.sprintf "  %s = getelementptr inbounds [%d x i8], ptr %s, i64 0, i64 0\n" ptr length name);ptr in
+          let fmt=match debug with Opal_ir.Debug_print{format;arguments;_}->c_format format arguments|_->assert false in
+          let fmt_name=Hashtbl.find debug_formats fmt in
+          let fmt_ptr=global_ptr fmt_name (String.length fmt+1) in
+          let rendered=List.map(fun argument->let value=expressions buffer temp functions argument in
+            let typ=Opal_ir.expression_type argument in let operand=raw value in
+            match typ with
+            |Opal_ir.Signed width->
+                if width=64 then "i64 "^operand else let dst=fresh() in Buffer.add_string buffer(Printf.sprintf "  %s = sext i%d %s to i64\n" dst width operand);"i64 "^dst
+            |Opal_ir.Unsigned width->
+                if width=64 then "i64 "^operand else let dst=fresh() in Buffer.add_string buffer(Printf.sprintf "  %s = zext i%d %s to i64\n" dst width operand);"i64 "^dst
+            |Opal_ir.Isize|Opal_ir.Usize->let width=Opal_target.pointer_bits target in
+                if width=64 then "i64 "^operand else let dst=fresh() in Buffer.add_string buffer(Printf.sprintf "  %s = %s i%d %s to i64\n" dst (if typ=Opal_ir.Isize then "sext" else "zext") width operand);"i64 "^dst
+            |Opal_ir.F32->let dst=fresh() in Buffer.add_string buffer(Printf.sprintf "  %s = fpext float %s to double\n" dst operand);"double "^dst
+            |Opal_ir.F64->"double "^operand
+            |Opal_ir.Bool->let yes=global_ptr "@.opal.debug.true" 5 and no=global_ptr "@.opal.debug.false" 6 in
+                let dst=fresh() in Buffer.add_string buffer(Printf.sprintf "  %s = select i1 %s, ptr %s, ptr %s\n" dst operand yes no);"ptr "^dst
+            |Opal_ir.Char->"i32 "^operand
+            |_->failwith "unsupported debug_print argument type")arguments in
+          let params="ptr "^fmt_ptr^(if rendered=[] then "" else ", "^String.concat ", " rendered) in
+          Buffer.add_string buffer(Printf.sprintf "  call i32 (ptr, ...) @printf(%s)\n" params);""
     in
     List.iter (fun (fn : Opal_ir.function_) ->
       current_block:="entry";block_id:=0;Hashtbl.clear local_slots;

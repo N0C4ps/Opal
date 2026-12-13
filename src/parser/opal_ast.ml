@@ -18,7 +18,7 @@ type expression = Integer of integer_literal | Float of float_literal | Boolean 
   | Unary of unary_operator * expression * Opal_span.t
   | Binary of { left : expression; operator : binary_operator; right : expression;
                 operator_span : Opal_span.t; span : Opal_span.t }
-  | Grouped of expression * Opal_span.t
+  | Grouped of expression * Opal_span.t | Format_string of string * Opal_span.t
   | Name of string * Opal_span.t | Call of string * expression list * Opal_span.t
   | Float_constant of primitive_type * string * Opal_span.t
 type binding_decl = { binding_kind : binding_kind; binding_name : string; binding_name_span : Opal_span.t;
@@ -49,6 +49,7 @@ type typed_expression =
   | Typed_parameter of string * primitive_type * Opal_span.t
   | Typed_local of int * string * primitive_type * Opal_span.t
   | Typed_call of string * typed_expression list * primitive_type * Opal_span.t
+  | Typed_debug_print of string * typed_expression list * Opal_span.t
   | Typed_float_constant of primitive_type * string * Opal_span.t
 type typed_statement = Typed_block of typed_statement list * Opal_span.t
   | Typed_return of typed_expression option * Opal_span.t

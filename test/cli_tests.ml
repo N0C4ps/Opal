@@ -57,6 +57,10 @@ let () =
     require (status=Unix.WEXITED 42) "opc build output returned the wrong exit code";
     let code,_,err=run ["run";source] in
     require (code=42) ("opc run did not propagate main's u8 exit code: "^err);
+    write source "fn! main() { debug_print(\"{{value}} = {}, bool = {}, char = {}, float = {} 100%\\n\", 42, true, 'A', 2.5) return 0 }\n";
+    let code,out,err=run ["run";source] in
+    require (code=0 && out="{value} = 42, bool = true, char = 65, float = 2.5 100%\n")
+      ("debug_print did not format hosted primitive values correctly: "^out^err);
     write source "fn increment(value: u8): u8 { return value + 1 }\nfn! main() { return increment(255) }\n";
     let code,_,_=run ["run";source] in
     require (code<>0) "checked runtime integer overflow did not trap";
