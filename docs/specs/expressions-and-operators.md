@@ -1,6 +1,6 @@
 # Expressões e operadores
 
-**Status:** sintaxe, tipagem, avaliação de constantes, IR, emissão LLVM e checks de runtime implementados para o recorte descrito. A matriz de compatibilidade completa para operadores ainda precisa ser executada.
+**Status:** sintaxe, tipagem, avaliação de constantes, IR, emissão LLVM e checks de runtime implementados para o recorte descrito. `examples/operators.op` foi executado nos seis perfis bare metal; os jobs da matriz Linux/Windows e macOS também passaram com a suíte de regressão.
 
 Esta especificação registra as decisões da etapa de expressões e operadores. A cobertura de implementação e suas lacunas estão listadas ao final.
 
@@ -200,4 +200,4 @@ Os operadores aritméticos comuns não fazem wrap nem saturação silenciosos. O
 - O modo padrão e `--no-runtime-checks` emitem e removem traps para overflow inteiro, divisão/remainder inteiro por zero e shift runtime fora da largura. `-O0`–`-O3` são independentes dos checks.
 - FMA/contração float segue a configuração atual do backend e ainda precisa de garantia explícita; constantes nomeadas serão verificadas quando a linguagem tiver essa construção.
 
-Os testes atuais cobrem parser, diagnósticos semânticos, geração LLVM, curto-circuito estrutural, checks de overflow e divisão por zero em execução, desativação dos checks e execução nativa de uma prova aritmética. A validação completa por alvo da matriz de compatibilidade continua pendente.
+Os testes atuais cobrem parser, diagnósticos semânticos, geração LLVM, curto-circuito estrutural, checks de overflow e divisão por zero em execução, desativação dos checks e execução nativa de uma prova aritmética. A matriz Linux/Windows, macOS Intel/arm64 e os seis perfis bare metal passou localmente ou no GitHub Actions.
