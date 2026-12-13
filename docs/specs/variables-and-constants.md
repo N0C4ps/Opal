@@ -1,6 +1,6 @@
 # Variáveis e constantes
 
-**Status:** parser, resolução de nomes/escopos, análise de inicialização e atribuição via CFG, IR e LLVM para variáveis locais estão implementados e cobertos por testes. Constantes locais/globais são avaliadas e substituídas em compilação; o folding tipado cobre operadores inteiros, `f32`/`f64` IEEE, comparações, lógica e bitwise. A etapa ainda aguarda a execução da matriz macOS no GitHub Actions.
+**Status:** parser, resolução de nomes/escopos, análise de inicialização e atribuição via CFG, IR e LLVM para variáveis locais estão implementados e cobertos por testes. Constantes locais/globais são avaliadas e substituídas em compilação; o folding tipado cobre operadores inteiros, `f32`/`f64` IEEE, comparações, lógica e bitwise. A matriz do GitHub Actions passou, incluindo macOS arm64 e x86_64 nativo e cross-build.
 
 ## Forma geral de declaração
 
@@ -188,4 +188,4 @@ Baixar definições e atribuições para a IR própria, preservando mutabilidade
 
 - O evaluator de `fn` pura segue as construções de fluxo existentes na Opal. Ao adicionar novas construções de controle, elas também precisarão ser interpretáveis em compilação para poderem participar de `const`.
 - A análise CFG já testa merges, retorno de fluxo e ciclos; a gramática de controle de fluxo da linguagem ainda não existe e não foi inventada nesta etapa.
-- A matriz local passou em Linux ELF, Windows PE/COFF via Wine e nos seis perfis bare metal. O job macOS no GitHub Actions é a verificação remota ainda pendente.
+- A matriz passou em Linux ELF, Windows PE/COFF via Wine, nos seis perfis bare metal e nos jobs macOS arm64 e x86_64 do GitHub Actions.
