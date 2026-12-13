@@ -150,7 +150,8 @@ let test_windows opc root source =
   let code,detail=run [|opc;"build";"--clang";wrapper;"-O2";"-o";binary;source|] in
   require(code=0 && Sys.file_exists binary)("Windows debug_print link failed: "^detail);
   let code,output,err=run_wine binary in
-  require(code=0 && output="windows = 42\n")("Windows debug_print output mismatch: "^output^err)
+  require(code=0 && (output="windows = 42\n" || output="windows = 42\r\n"))
+    ("Windows debug_print output mismatch: "^output^err)
 
 let main () =
   if Array.length Sys.argv < 3 then failwith "usage: compatibility_tests PROFILE OPC [TARGET_OR_ARCH]";
