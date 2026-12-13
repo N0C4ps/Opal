@@ -9,18 +9,30 @@ let llvm_name name = "%opal.arg." ^ name
 let float_constant typ spelling =
   if typ=Opal_ir.F32 then Opal_float.llvm_constant_f32 spelling else Opal_float.llvm_constant_f64 spelling
 
+type loop_codegen_context = { target_loop_id : int; target_continue : string; target_exit : string;
+  target_is_expression : bool; target_result_type : Opal_ir.integer_type; mutable target_values : (string * string) list;
+  mutable target_has_exit : bool }
+
 let rec expression_has_debug = function
   |Opal_ir.Debug_print _->true
   |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}->expression_has_debug operand
   |Opal_ir.Binary{left;right;_}->expression_has_debug left||expression_has_debug right
   |Opal_ir.Call{arguments;_}->List.exists expression_has_debug arguments
+  |Opal_ir.Conditional{branches;_}->List.exists(fun branch->Option.fold ~none:false ~some:expression_has_debug branch.Opal_ir.condition || List.exists statement_has_debug branch.body || Option.fold ~none:false ~some:expression_has_debug branch.result)branches
+  |Opal_ir.Loop_expression loop->loop_body_has_debug loop
   |_->false
-let rec statement_has_debug = function
+and statement_has_debug = function
   |Opal_ir.Return(Some value,_)|Opal_ir.Expression(value,_)->expression_has_debug value
   |Opal_ir.Block(body,_)->List.exists statement_has_debug body
   |Opal_ir.Define_local{initial_value;_}->Option.fold ~none:false ~some:expression_has_debug initial_value
   |Opal_ir.Assign_local{value;_}->expression_has_debug value
+  |Opal_ir.If conditional->List.exists(fun branch->Option.fold ~none:false ~some:expression_has_debug branch.Opal_ir.condition || List.exists statement_has_debug branch.body)conditional.branches
+  |Opal_ir.Loop loop->loop_body_has_debug loop
+  |Opal_ir.Break{value;_}->Option.fold ~none:false ~some:expression_has_debug value
   |_->false
+and loop_body_has_debug loop =
+  (match loop.Opal_ir.kind with Opal_ir.While_loop condition->expression_has_debug condition|For_loop range->expression_has_debug range.start_value||expression_has_debug range.end_value||expression_has_debug range.step_value|Infinite_loop->false)
+  ||List.exists statement_has_debug loop.loop_body
 
 let llvm_c_string text =
   let b=Buffer.create(String.length text*3) in
@@ -28,7 +40,7 @@ let llvm_c_string text =
   Buffer.contents b
 
 let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
-  match Opal_ir.verify module_ with
+  match Opal_ir.verify ~pointer_bits:(Opal_target.pointer_bits target) module_ with
   | Error errors -> Error (String.concat "; " errors)
   | Ok () when target<>Opal_target.Hosted && List.exists(fun fn->List.exists statement_has_debug fn.Opal_ir.body)module_ ->
       Error "debug_print is available only for hosted targets"
@@ -55,18 +67,36 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
       |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}->collect_debug_expr operand
       |Opal_ir.Binary{left;right;_}->collect_debug_expr left;collect_debug_expr right
       |Opal_ir.Call{arguments;_}->List.iter collect_debug_expr arguments
-      |_->() in
-    let rec collect_debug_stmt=function
+      |Opal_ir.Conditional{branches;_}->List.iter(fun branch->Option.iter collect_debug_expr branch.Opal_ir.condition;List.iter collect_debug_stmt branch.body;Option.iter collect_debug_expr branch.result)branches
+      |Opal_ir.Loop_expression loop->collect_debug_loop loop
+      |_->()
+    and collect_debug_stmt=function
       |Opal_ir.Return(Some e,_)|Opal_ir.Expression(e,_)->collect_debug_expr e
       |Opal_ir.Block(body,_)->List.iter collect_debug_stmt body
       |Opal_ir.Define_local{initial_value;_}->Option.iter collect_debug_expr initial_value
       |Opal_ir.Assign_local{value;_}->collect_debug_expr value
-      |_->() in
+      |Opal_ir.If conditional->List.iter(fun branch->Option.iter collect_debug_expr branch.Opal_ir.condition;List.iter collect_debug_stmt branch.body)conditional.branches
+      |Opal_ir.Loop loop->collect_debug_loop loop
+      |Opal_ir.Break{value;_}->Option.iter collect_debug_expr value
+      |_->()
+    and collect_debug_loop loop =
+      (match loop.Opal_ir.kind with Opal_ir.While_loop condition->collect_debug_expr condition|For_loop range->collect_debug_expr range.start_value;collect_debug_expr range.end_value;collect_debug_expr range.step_value|Infinite_loop->());
+      List.iter collect_debug_stmt loop.loop_body in
     List.iter(fun fn->List.iter collect_debug_stmt fn.Opal_ir.body)module_;
     let current_block=ref "entry" and block_id=ref 0 in
     let local_slots=Hashtbl.create 32 in
+    let emit_conditional_expression : (Buffer.t -> int ref -> Opal_ir.function_ list -> Opal_ir.conditional -> string) ref =
+      ref (fun _ _ _ _->failwith "conditional code generator was not initialized") in
+    let emit_loop_expression : (Buffer.t -> int ref -> Opal_ir.function_ list -> Opal_ir.loop -> string) ref =
+      ref (fun _ _ _ _->failwith "loop code generator was not initialized") in
+    let loop_targets : (int,loop_codegen_context) Hashtbl.t=Hashtbl.create 16 in
     let fresh_block prefix=let id= !block_id in incr block_id;prefix^string_of_int id in
     let emit_trap_if buffer condition = if runtime_checks then begin
+      let trap=fresh_block "opal.trap." and continue=fresh_block "opal.cont." in
+      Buffer.add_string buffer (Printf.sprintf "  br i1 %s, label %%%s, label %%%s\n%s:\n  call void @llvm.trap()\n  unreachable\n%s:\n" condition trap continue trap continue);
+      current_block:=continue
+    end in
+    let emit_required_trap_if buffer condition = begin
       let trap=fresh_block "opal.trap." and continue=fresh_block "opal.cont." in
       Buffer.add_string buffer (Printf.sprintf "  br i1 %s, label %%%s, label %%%s\n%s:\n  call void @llvm.trap()\n  unreachable\n%s:\n" condition trap continue trap continue);
       current_block:=continue
@@ -80,7 +110,15 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
      | Riscv64_qemu_virt -> Buffer.add_string out "target triple = \"riscv64-unknown-none-elf\"\n"
      | Armv7_qemu_virt -> Buffer.add_string out "target triple = \"armv7a-none-eabi\"\n"
      | Aarch64_qemu_virt -> Buffer.add_string out "target triple = \"aarch64-unknown-none-elf\"\n");
-    if runtime_checks then Buffer.add_string out "declare void @llvm.trap()\n";
+    let has_for_loop =
+      let rec expr = function Opal_ir.Conditional c->List.exists(fun (b:Opal_ir.conditional_branch)->List.exists stmt b.Opal_ir.body || Option.fold ~none:false ~some:expr b.result)c.branches
+        |Loop_expression l->is_for l || List.exists stmt l.loop_body|_->false
+      and stmt = function Opal_ir.Loop l->is_for l || List.exists stmt l.loop_body|Opal_ir.If (c:Opal_ir.conditional)->List.exists(fun (b:Opal_ir.conditional_branch)->List.exists stmt b.Opal_ir.body)c.branches
+        |Opal_ir.Block(xs,_)->List.exists stmt xs|Opal_ir.Define_local{initial_value;_}->Option.fold ~none:false ~some:expr initial_value
+        |Opal_ir.Expression(e,_)|Opal_ir.Return(Some e,_)->expr e|Opal_ir.Break{value;_}->Option.fold ~none:false ~some:expr value|_->false
+      and is_for l=match l.Opal_ir.kind with Opal_ir.For_loop _->true|_->false in
+      List.exists(fun f->List.exists stmt f.Opal_ir.body)module_ in
+    if runtime_checks || has_for_loop then Buffer.add_string out "declare void @llvm.trap()\n";
     if !debug_format_order<>[] then begin
       Buffer.add_string out "declare i32 @printf(ptr, ...)\n";
       List.iter(fun text->let name=Hashtbl.find debug_formats text in
@@ -246,27 +284,49 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
             |_->failwith "unsupported debug_print argument type")arguments in
           let params="ptr "^fmt_ptr^(if rendered=[] then "" else ", "^String.concat ", " rendered) in
           Buffer.add_string buffer(Printf.sprintf "  call i32 (ptr, ...) @printf(%s)\n" params);""
+      | Opal_ir.Conditional conditional -> (!emit_conditional_expression) buffer temp functions conditional
+      | Opal_ir.Loop_expression loop -> (!emit_loop_expression) buffer temp functions loop
     in
     List.iter (fun (fn : Opal_ir.function_) ->
       current_block:="entry";block_id:=0;Hashtbl.clear local_slots;
       let params = fn.parameters |> List.filter(fun p->p.Opal_ir.typ<>Opal_ir.Void) |> List.map (fun p -> llvm_type target p.Opal_ir.typ ^ " " ^ llvm_name p.name) |> String.concat ", " in
       Buffer.add_string out (Printf.sprintf "define %s %s(%s) {\nentry:\n" (llvm_type target fn.result) (symbol fn.name) params);
       let terminated = ref false and temp = ref 0 in
+      let local_types=Hashtbl.create 32 in
+      let rec collect_expr = function
+        |Opal_ir.Conditional c->List.iter(fun (b:Opal_ir.conditional_branch)->List.iter collect_stmt b.body;Option.iter collect_expr b.condition;Option.iter collect_expr b.result)c.branches
+        |Opal_ir.Loop_expression l->collect_loop l
+        |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}->collect_expr operand
+        |Opal_ir.Binary{left;right;_}->collect_expr left;collect_expr right
+        |Opal_ir.Call{arguments;_}|Opal_ir.Debug_print{arguments;_}->List.iter collect_expr arguments
+        |_->()
+      and collect_stmt = function
+        |Opal_ir.Define_local{id;typ;initial_value;_}->if typ<>Opal_ir.Void then Hashtbl.replace local_types id typ;Option.iter collect_expr initial_value
+        |Opal_ir.Assign_local{value;_}|Opal_ir.Expression(value,_)|Opal_ir.Return(Some value,_)->collect_expr value
+        |Opal_ir.Block(xs,_) ->List.iter collect_stmt xs
+        |Opal_ir.If c->List.iter(fun (b:Opal_ir.conditional_branch)->List.iter collect_stmt b.body;Option.iter collect_expr b.condition)c.branches
+        |Opal_ir.Loop l->collect_loop l
+        |Opal_ir.Break{value;_}->Option.iter collect_expr value
+        |_->()
+      and collect_loop l =
+        (match l.kind with Opal_ir.For_loop r->if r.item_id>=0 then Hashtbl.replace local_types r.item_id r.item_type;
+             collect_expr r.start_value;collect_expr r.end_value;collect_expr r.step_value
+          |Opal_ir.While_loop c->collect_expr c|_->());
+        List.iter collect_stmt l.loop_body in
+      List.iter collect_stmt fn.body;
+      Hashtbl.iter(fun id typ->let slot=Printf.sprintf "%%opal.local.%d" id in Hashtbl.replace local_slots id slot;
+        Buffer.add_string out(Printf.sprintf "  %s = alloca %s, align %d\n" slot (llvm_type target typ)
+          (match typ with Signed n|Unsigned n->max 1(n/8)|Isize|Usize->Opal_target.pointer_bits target/8|Bool->1|Char->4|F32->4|F64->8|Void->1)))local_types;
       let rec statements items = match items with
         | _ when !terminated -> ()
         | [] -> ()
         | Opal_ir.Return (value, _) :: rest ->
-            (match value with None->Buffer.add_string out "  ret void\n"|Some value->let value=expressions out temp module_ value in Buffer.add_string out ("  ret " ^ value ^ "\n"));
+            (match value with None->Buffer.add_string out "  ret void\n"|Some value->let value=expressions out temp module_ value in if not !terminated then Buffer.add_string out ("  ret " ^ value ^ "\n"));
             terminated := true; statements rest
         | Opal_ir.Expression (value,_) :: rest -> ignore(expressions out temp module_ value);statements rest
         | Opal_ir.Block (body, _) :: rest -> statements body; statements rest
         | Opal_ir.Define_local {id;typ;initial_value;_} :: rest ->
-            if typ<>Opal_ir.Void then begin
-              let slot=Printf.sprintf "%%opal.local.%d" id in
-              Hashtbl.replace local_slots id slot;
-              Buffer.add_string out (Printf.sprintf "  %s = alloca %s, align %d\n" slot (llvm_type target typ) (match typ with Signed n|Unsigned n->max 1(n/8)|Isize|Usize->Opal_target.pointer_bits target/8|Bool->1|Char->4|F32->4|F64->8|Void->1))
-            end;
-            Option.iter(fun value->let rendered=expressions out temp module_ value in if typ<>Opal_ir.Void then begin let raw=String.sub rendered (String.index rendered ' '+1)(String.length rendered-String.index rendered ' '-1) in Buffer.add_string out(Printf.sprintf "  store %s %s, ptr %%opal.local.%d\n" (llvm_type target typ) raw id) end)initial_value;
+            Option.iter(fun value->let rendered=expressions out temp module_ value in if typ<>Opal_ir.Void && not !terminated then begin let raw=String.sub rendered (String.index rendered ' '+1)(String.length rendered-String.index rendered ' '-1) in Buffer.add_string out(Printf.sprintf "  store %s %s, ptr %%opal.local.%d\n" (llvm_type target typ) raw id) end)initial_value;
             statements rest
         | Opal_ir.Assign_local {id;operator;value;typ;span;_} :: rest ->
             let slot=Option.value ~default:(Printf.sprintf "%%opal.local.%d" id) (Hashtbl.find_opt local_slots id) in
@@ -283,7 +343,150 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
               Buffer.add_string out(Printf.sprintf "  store %s %s, ptr %s\n" (llvm_type target typ) raw slot)
             end;
             statements rest
+        | Opal_ir.If conditional :: rest ->
+            ignore((!emit_conditional_expression) out temp module_ conditional);
+            statements rest
+        | Opal_ir.Loop loop :: rest ->
+            ignore((!emit_loop_expression) out temp module_ loop); statements rest
+        | Opal_ir.Break transfer :: rest ->
+            (match Hashtbl.find_opt loop_targets transfer.target_id with
+             |None->Buffer.add_string out "  unreachable\n";terminated:=true
+             |Some context->
+                 (match transfer.value with
+                  |Some value->let rendered=expressions out temp module_ value in
+                      let raw=String.sub rendered (String.index rendered ' '+1)(String.length rendered-String.index rendered ' '-1) in
+                      context.target_values<-(raw,!current_block)::context.target_values
+                  |None->());
+                 context.target_has_exit<-true;
+                 Buffer.add_string out(Printf.sprintf "  br label %%%s\n" context.target_exit);
+                 terminated:=true);
+            statements rest
+        | Opal_ir.Continue transfer :: rest ->
+            (match Hashtbl.find_opt loop_targets transfer.target_id with
+             |None->Buffer.add_string out "  unreachable\n";terminated:=true
+             |Some context->Buffer.add_string out(Printf.sprintf "  br label %%%s\n" context.target_continue);terminated:=true);
+            statements rest
       in
+      emit_conditional_expression := (fun buffer temp functions conditional ->
+        let merge=fresh_block "opal.if.merge." in
+        let incoming=ref [] and continuing_blocks=ref [] and has_else=match List.rev conditional.Opal_ir.branches with {condition=None;_}::_->true|_->false in
+        let rec emit_branches = function
+          | [] -> if not has_else then Buffer.add_string buffer (Printf.sprintf "  br label %%%s\n" merge)
+          | branch::rest ->
+              let body_label=fresh_block "opal.if.body." in
+              let next_label=if rest=[] then merge else fresh_block "opal.if.next." in
+              (match branch.Opal_ir.condition with
+               |Some condition->let rendered=expressions buffer temp functions condition in
+                   let raw=String.sub rendered (String.index rendered ' '+1)(String.length rendered-String.index rendered ' '-1) in
+                   Buffer.add_string buffer(Printf.sprintf "  br i1 %s, label %%%s, label %%%s\n" raw body_label next_label)
+               |None->Buffer.add_string buffer(Printf.sprintf "  br label %%%s\n" body_label));
+              Buffer.add_string buffer(body_label^":\n");current_block:=body_label;
+              let outer_terminated= !terminated in terminated:=false;statements branch.body;
+              let branch_terminated= !terminated in
+              if not branch_terminated then begin
+                let value=Option.map(expressions buffer temp functions)branch.result in
+                let predecessor= !current_block in
+                continuing_blocks:=predecessor::!continuing_blocks;
+                Buffer.add_string buffer(Printf.sprintf "  br label %%%s\n" merge);
+                (match value with Some rendered->let raw=String.sub rendered (String.index rendered ' '+1)(String.length rendered-String.index rendered ' '-1) in incoming:=(raw,predecessor)::!incoming|None->());
+                terminated:=outer_terminated
+              end;
+              if rest<>[] then begin Buffer.add_string buffer(next_label^":\n");current_block:=next_label;terminated:=false end;
+              emit_branches rest
+        in
+        emit_branches conditional.branches;
+        Buffer.add_string buffer(merge^":\n");current_block:=merge;
+        let reaches_merge= !continuing_blocks<>[] || not has_else in
+        terminated:=not reaches_merge;
+        if not reaches_merge then (Buffer.add_string buffer "  unreachable\n"; "") else if conditional.typ=Opal_ir.Void then "" else
+          let dst=Printf.sprintf "%%opal.tmp.%d" !temp in incr temp;
+          let values=List.rev !incoming |> List.map(fun(value,block)->Printf.sprintf "[ %s, %%%s ]" value block) |> String.concat ", " in
+          Buffer.add_string buffer(Printf.sprintf "  %s = phi %s %s\n" dst (llvm_type target conditional.typ) values);
+          llvm_type target conditional.typ^" "^dst);
+      emit_loop_expression := (fun buffer temp functions loop ->
+        let fresh () = let id= !temp in incr temp; "%opal.tmp."^string_of_int id in
+        let exit=fresh_block "opal.loop.exit." and header=fresh_block "opal.loop.head." and body=fresh_block "opal.loop.body." and update=fresh_block "opal.loop.step." in
+        let is_expression=loop.Opal_ir.loop_is_expression in
+        let context={target_loop_id=loop.loop_id;target_continue=(match loop.kind with For_loop _->update|_->header);
+          target_exit=exit;target_is_expression=is_expression;target_result_type=loop.result_type;target_values=[];target_has_exit=false} in
+        Hashtbl.replace loop_targets loop.loop_id context;
+        let range=match loop.kind with For_loop range->
+          let start=expressions buffer temp functions range.start_value in
+          let finish=expressions buffer temp functions range.end_value in
+          let step=expressions buffer temp functions range.step_value in
+          let raw x=String.sub x (String.index x ' '+1)(String.length x-String.index x ' '-1) in
+          let typ=llvm_type target range.item_type in
+          (match range.step_value with
+           |Opal_ir.Integer_constant{digits;_} when digits<>"0"->()
+           |_ ->let zero=fresh() in Buffer.add_string buffer(Printf.sprintf "  %s = icmp eq %s %s, 0\n" zero (llvm_type target (Opal_ir.expression_type range.step_value)) (raw step));
+               emit_required_trap_if buffer zero);
+          Some(raw start,raw finish,raw step,typ,range.item_type,range.inclusive,range.item_id,range.step_value)
+          |_->None in
+        let preheader= !current_block in
+        Buffer.add_string buffer(Printf.sprintf "  br label %%%s\n%s:\n" header header);current_block:=header;
+        let current=match range with
+          |None->None
+          |Some(start,finish,step,typ,item_type,inclusive,item_id,step_value)->
+              let phi=fresh() in
+              Buffer.add_string buffer(Printf.sprintf "  %s = phi %s [ %s, %%%s ], [ %s, %%%s ]\n" phi typ start preheader ("%opal.loop.next."^string_of_int loop.loop_id) update);
+              let signed=match item_type with Signed _|Isize->true|_->false in
+              let step_type=llvm_type target (Opal_ir.expression_type step_value) in
+              let positive=fresh() in Buffer.add_string buffer(Printf.sprintf "  %s = icmp sgt %s %s, 0\n" positive step_type step);
+              let positive_cmp=fresh() and negative_cmp=fresh() and cond=fresh() in
+              let pred_pos=if inclusive then "sle" else "slt" and pred_neg=if inclusive then "sge" else "sgt" in
+              let compare=if signed then "icmp " else "icmp " in
+              Buffer.add_string buffer(Printf.sprintf "  %s = %s%s %s %s, %s\n  %s = %s%s %s %s, %s\n  %s = select i1 %s, i1 %s, i1 %s\n"
+                positive_cmp compare (if signed then pred_pos else if inclusive then "ule" else "ult") typ phi finish
+                negative_cmp compare (if signed then pred_neg else if inclusive then "uge" else "ugt") typ phi finish
+                cond positive positive_cmp negative_cmp);
+              Buffer.add_string buffer(Printf.sprintf "  br i1 %s, label %%%s, label %%%s\n" cond body exit);
+              Some(phi,step,typ,item_type,inclusive,item_id,step_value)
+          in
+        (match loop.kind with
+         |Infinite_loop->Buffer.add_string buffer(Printf.sprintf "  br label %%%s\n" body)
+         |While_loop condition->let rendered=expressions buffer temp functions condition in let raw=String.sub rendered (String.index rendered ' '+1)(String.length rendered-String.index rendered ' '-1) in
+             Buffer.add_string buffer(Printf.sprintf "  br i1 %s, label %%%s, label %%%s\n" raw body exit)
+         |For_loop _->());
+        Buffer.add_string buffer(body^":\n");current_block:=body;terminated:=false;
+        (match current,loop.kind with
+         |Some(value,_,typ,_,_,item_id,_),For_loop _ when item_id>=0->let slot=Option.value ~default:(Printf.sprintf "%%opal.local.%d" item_id)(Hashtbl.find_opt local_slots item_id) in Buffer.add_string buffer(Printf.sprintf "  store %s %s, ptr %s\n" typ value slot)
+         |_->());
+        statements loop.loop_body;
+        let body_terminated= !terminated in
+        if not body_terminated then begin
+          (match loop.kind with
+           |Infinite_loop->Buffer.add_string buffer(Printf.sprintf "  br label %%%s\n" header)
+           |While_loop _->Buffer.add_string buffer(Printf.sprintf "  br label %%%s\n" header)
+           |For_loop _->Buffer.add_string buffer(Printf.sprintf "  br label %%%s\n" update));
+          terminated:=true
+        end;
+        (match current,loop.kind with
+         |Some(value,step,typ,item_type,_,_,step_value),For_loop _->
+             Buffer.add_string buffer(update^":\n");current_block:=update;
+             let wide=match item_type with Signed n|Unsigned n->"i"^string_of_int(n*2)|Isize|Usize->"i"^string_of_int(Opal_target.pointer_bits target*2)|_->typ in
+             let signed=match item_type with Signed _|Isize->true|_->false in
+             let ext=if signed then "sext" else "zext" in let a=fresh() and b=fresh() and sum=fresh() and narrowed=fresh() and restored=fresh() and overflow=fresh() in
+             let step_type=llvm_type target (Opal_ir.expression_type step_value) in
+             let step_ext=if signed then "sext" else "sext" in
+             Buffer.add_string buffer(Printf.sprintf "  %s = %s %s %s to %s\n  %s = %s %s %s to %s\n  %s = add %s %s, %s\n  %s = trunc %s %s to %s\n  %s = %s %s %s to %s\n  %s = icmp ne %s %s, %s\n"
+               a ext typ value wide b step_ext step_type step wide sum wide a b narrowed wide sum typ restored ext typ narrowed wide overflow wide restored sum);
+             let next_name="%opal.loop.next."^string_of_int loop.loop_id in
+             Buffer.add_string buffer(Printf.sprintf "  %s = add %s 0, %s\n  br i1 %s, label %%%s, label %%%s\n" next_name typ narrowed overflow exit header);
+             terminated:=true
+         |_->());
+        if not (match loop.kind with For_loop _->true|_->false) then begin
+          Buffer.add_string buffer(exit^":\n");current_block:=exit;terminated:=false
+        end else begin
+          Buffer.add_string buffer(exit^":\n");current_block:=exit;terminated:=false
+        end;
+        Hashtbl.remove loop_targets loop.loop_id;
+        if is_expression then begin
+          if context.target_values=[] then (terminated:=true;Buffer.add_string buffer "  unreachable\n";"")
+          else let dst=Printf.sprintf "%%opal.tmp.%d" !temp in incr temp;
+            let incomings=List.rev context.target_values|>List.map(fun(v,b)->Printf.sprintf "[ %s, %%%s ]" v b)|>String.concat ", " in
+            Buffer.add_string buffer(Printf.sprintf "  %s = phi %s %s\n" dst (llvm_type target loop.result_type) incomings);
+            llvm_type target loop.result_type^" "^dst
+        end else "");
       statements fn.body;
       if not !terminated then Buffer.add_string out ("  unreachable\n");
       Buffer.add_string out "}\n\n") module_;

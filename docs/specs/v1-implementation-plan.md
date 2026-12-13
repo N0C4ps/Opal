@@ -63,11 +63,15 @@ Usar a Opal em programas pequenos e variados, procurando casos em que a linguage
 
 O projeto já tem módulos separados, um motor de diagnósticos com spans, notes e warnings, `--strict`, reconhecimento lexical de comentários, parser e análise semântica de funções, tipos inteiros, inferência global, efeitos, escopos de parâmetros e nomes. A AST tipada é convertida para uma IR própria antes de passar pelo backend LLVM.
 
-## Etapa concluída — Expressões e operadores
+## Etapas concluídas — Expressões, variáveis, constantes e condicionais
 
-Esta etapa foi concluída e está registrada em [expressions-and-operators.md](expressions-and-operators.md). A etapa em andamento é **variáveis e constantes**, cuja implementação está sendo acompanhada em [variables-and-constants.md](variables-and-constants.md).
+Expressões e operadores estão registrados em [expressions-and-operators.md](expressions-and-operators.md); variáveis e constantes, em [variables-and-constants.md](variables-and-constants.md); e condicionais, em [conditionals.md](conditionals.md). A sintaxe, a análise semântica, os warnings, a dobra de condições, a IR e a geração LLVM de condicionais foram implementadas e verificadas.
 
 A sintaxe, as regras e o registro da implementação dos operadores estão em [expressions-and-operators.md](expressions-and-operators.md). A implementação foi dividida em quatro etapas incrementais, com regressões adicionadas em cada uma.
+
+## Etapa concluída — Laços de repetição
+
+A especificação e o registro da implementação de `loop`, `while` e `for`, incluindo rótulos, `break`, `continue`, `break give`, intervalos, divergência, efeitos e warnings, estão em [loops.md](loops.md). O frontend, a análise de fluxo, a IR própria, o backend LLVM e as regressões foram concluídos.
 
 ### 1. Lexer, parser e AST de expressões
 

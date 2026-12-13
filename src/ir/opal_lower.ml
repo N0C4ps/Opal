@@ -31,8 +31,23 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Typed_debug_print (format,arguments,span) ->
         Opal_ir.Debug_print {format;arguments=List.map expression arguments;span}
     | Opal_ast.Typed_float_constant (typ,name,span) -> Opal_ir.Float_constant {spelling=name;typ=integer_type typ;span}
-  in
-  let rec statement = function
+    | Opal_ast.Typed_if_expression conditional -> Opal_ir.Conditional(conditional_node conditional)
+    | Opal_ast.Typed_loop_expression loop -> Opal_ir.Loop_expression(loop_node loop)
+  and conditional_node conditional =
+    {Opal_ir.branches=List.map(fun branch->{Opal_ir.condition=Option.map expression branch.Opal_ast.typed_branch_condition;
+       body=List.map statement branch.typed_branch_body;result=Option.map expression branch.typed_branch_result;span=branch.typed_branch_span}) conditional.typed_conditional_branches;
+     typ=integer_type conditional.typed_conditional_type;is_expression=conditional.typed_conditional_is_expression;conditional_span=conditional.typed_conditional_span}
+  and loop_node loop =
+    let kind=match loop.Opal_ast.typed_loop_kind with
+      |Opal_ast.Typed_infinite_loop->Opal_ir.Infinite_loop
+      |Opal_ast.Typed_while_loop condition->Opal_ir.While_loop(expression condition)
+      |Opal_ast.Typed_for_loop range->Opal_ir.For_loop{item_id=range.typed_item_id;item_name=range.typed_item_name;
+          item_type=integer_type range.typed_item_type;start_value=expression range.typed_start_value;inclusive=range.typed_inclusive;
+          end_value=expression range.typed_end_value;step_value=expression range.typed_step_value} in
+    {Opal_ir.loop_id=loop.typed_loop_id;label=Option.map fst loop.typed_loop_label;kind;
+     loop_body=List.map statement loop.typed_loop_body;loop_is_expression=loop.typed_loop_is_expression;
+     result_type=integer_type loop.typed_loop_result_type;loop_span=loop.typed_loop_span}
+  and statement = function
     | Opal_ast.Typed_return (value, span) -> Opal_ir.Return (Option.map expression value, span)
     | Opal_ast.Typed_expression (value,span) -> Opal_ir.Expression (expression value,span)
     | Opal_ast.Typed_block (body, span) -> Opal_ir.Block (List.map statement body, span)
@@ -42,6 +57,10 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
         |Opal_ast.Set->Opal_ir.Set|Add_assign->Add_assign|Subtract_assign->Subtract_assign|Multiply_assign->Multiply_assign|Divide_assign->Divide_assign|Remainder_assign->Remainder_assign
         |Bitwise_and_assign->Bitwise_and_assign|Bitwise_or_assign->Bitwise_or_assign|Bitwise_xor_assign->Bitwise_xor_assign|Shift_left_assign->Shift_left_assign|Shift_right_assign->Shift_right_assign in
         Opal_ir.Assign_local{id=a.target_id;name=a.target_name;operator;value=expression a.target_value;typ=integer_type a.target_type;span=a.target_span}
+    | Opal_ast.Typed_if_statement conditional -> Opal_ir.If(conditional_node conditional)
+    | Opal_ast.Typed_loop_statement loop -> Opal_ir.Loop(loop_node loop)
+    | Opal_ast.Typed_break transfer->Opal_ir.Break{target_id=transfer.typed_break_target;value=Option.map expression transfer.typed_break_value;span=transfer.typed_break_span}
+    | Opal_ast.Typed_continue transfer->Opal_ir.Continue{target_id=transfer.typed_continue_target;span=transfer.typed_continue_span}
   in
   List.map (fun (fn : Opal_ast.typed_function_decl) ->
     { Opal_ir.name=fn.typed_name; permission=permission fn.typed_permission;

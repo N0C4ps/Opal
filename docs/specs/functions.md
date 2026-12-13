@@ -24,7 +24,7 @@ fn! main() {
 
 O corpo usa `{ ... }`. Blocos podem ser aninhados e são preservados como escopos no AST. As instruções aceitas são `return` com ou sem expressão (o retorno vazio exige `void`), chamadas a funções `void` e blocos aninhados; declarações locais ainda não estão implementadas. As decisões iniciais para constantes e o trabalho pendente de variáveis estão em [variables-and-constants.md](variables-and-constants.md).
 
-Como esta etapa não tem desvios condicionais, `return` encerra incondicionalmente o fluxo da função. Qualquer instrução posterior, inclusive um bloco aninhado, é código inalcançável e gera erro de compilação; o backend não pode descartá-la silenciosamente.
+`return` encerra incondicionalmente o fluxo da função. Qualquer instrução posterior, inclusive um bloco aninhado, é código inalcançável e deve gerar warning, promovido a erro com `--strict`; o backend não deve gerá-la no executável. A implementação atual ainda emite o erro `S0023` e será alinhada à regra de warning na etapa de condicionais, junto com a análise de ramos mortos.
 
 ## Valores de retorno aceitos pelo parser inicial
 

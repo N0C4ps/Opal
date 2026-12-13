@@ -15,7 +15,7 @@ let lex ~file source =
   let scan_number ()=
     let start=position() and begin_at= !i in
     let previous=ref '\000' in
-    while !i<n && (is_number_char source.[!i] || ((source.[!i]='+' || source.[!i]='-') && (!previous='e' || !previous='E' || !previous='p' || !previous='P'))) do
+    while !i<n && not(starts_with_at "..") && (is_number_char source.[!i] || ((source.[!i]='+' || source.[!i]='-') && (!previous='e' || !previous='E' || !previous='p' || !previous='P'))) do
       previous:=source.[!i];ignore(advance())
     done;
     emit start (Number(String.sub source begin_at (!i-begin_at)))
@@ -60,7 +60,7 @@ let lex ~file source =
       | c->Buffer.add_char value c;read_string() in read_string();loop()
     | c when is_symbol c ->
       let start=position() in
-      let three_char=["<<=";">>="] and two_char=["==";"!=";"<=";">=";"<<";">>";"++";"--";"&&";"||";"+=";"-=";"*=";"/=";"%=";"&=";"|=";"^="] in
+      let three_char=["<<=";">>=";"..="] and two_char=["==";"!=";"<=";">=";"<<";">>";"++";"--";"&&";"||";"+=";"-=";"*=";"/=";"%=";"&=";"|=";"^=";".."] in
       (match List.find_opt starts_with_at three_char with
        |Some symbol->ignore(advance());ignore(advance());ignore(advance());emit start (Symbol symbol)
        |None->match List.find_opt starts_with_at two_char with

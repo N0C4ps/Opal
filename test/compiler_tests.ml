@@ -14,6 +14,10 @@ let () =
   check (operator_tokens.diagnostics=[] && List.map(fun token->token.Opal_token.kind)operator_tokens.tokens=
     [Symbol "==";Symbol "!=";Symbol "<=";Symbol ">=";Symbol "<<";Symbol ">>";Symbol "++";Symbol "--";Symbol "&&";Symbol "||";Symbol "^";Symbol "~";Eof])
     "lexer failed to recognize the closed operator tokens";
+  let range_tokens=Opal_lexer.lex ~file:"ranges.op" "0..4 0..=4" in
+  check(range_tokens.diagnostics=[] && List.map(fun t->t.Opal_token.kind)range_tokens.tokens=
+    [Number "0";Symbol "..";Number "4";Number "0";Symbol "..=";Number "4";Eof])
+    "lexer did not separate integer literals from exclusive/inclusive range operators";
   let comment_lex=Opal_lexer.lex ~file:"comments.op" "alpha // ignored\n/// summary\nbeta /* outer /* nested */ end */ gamma" in
   check (comment_lex.diagnostics=[]) "lexer rejected valid line or nested block comments";
   (match comment_lex.tokens with
@@ -53,6 +57,16 @@ let () =
   (match Opal_compiler.emit_with Opal_llvm_backend.backend (Opal_compiler.compile_source ~file:"main.op" main_source) with
    | Ok (Opal_backend.Llvm_ir text) -> check (contains text "@opal_main" && contains text "zext i8") "LLVM entry adapter did not preserve Opal main's u8 ABI"
    | _->failwith "pipeline did not lower the typed AST to LLVM");
+  let folded_conditionals=Opal_compiler.compile_source ~file:"folded-if.op"
+      "fn static_choice() { return true } fn pure_probe(): bool { if true { return true } else { debug_print(\"dead pure effect\") return false } } fn! main() { if static_choice() { debug_print(\"kept effect\") } else { debug_print(\"dead effect\") } return if static_choice() { give 7 } else { give 8 } }" in
+  check (not(Opal_diagnostic.has_errors folded_conditionals.diagnostics)) "constant conditions or dead-branch effect suppression failed semantic analysis";
+  let folded_llvm=match Opal_compiler.emit_with Opal_llvm_backend.backend folded_conditionals with Ok(Opal_backend.Llvm_ir text)->text|Error e->failwith("constant conditional failed to lower to LLVM: "^e)|_->failwith "constant conditional selected unexpected backend output" in
+  check (contains folded_llvm "\\6B\\65\\70\\74\\20\\65\\66\\66\\65\\63\\74" &&
+         not(contains folded_llvm "\\64\\65\\61\\64\\20\\65\\66\\66\\65\\63\\74") &&
+         not(contains folded_llvm "\\64\\65\\61\\64\\20\\70\\75\\72\\65"))
+    "constant branch elimination retained dead code or removed the selected effect";
+  check (contains folded_llvm "ret i8 7" && not(contains folded_llvm "ret i8 8"))
+    "compile-time if expression did not fold to the selected branch result";
   let typed_parameter="fn calculate(value: i16): i32 { return -2 }" in
   let parameter_parse=Opal_parser.parse (Opal_lexer.lex ~file:"parameter.op" typed_parameter).tokens in
   (match parameter_parse.program with
@@ -158,11 +172,40 @@ let () =
     | _ -> failwith ("backend-independent IR verifier missed: "^needle) in
   let constant typ value = Opal_ir.Integer_constant {negative=false;digits=string_of_int value;typ;span=warning_span} in
   let main_with body = {Opal_ir.name="main";permission=Opal_ir.General_effects;parameters=[];result=Opal_ir.Unsigned 8;body;span=warning_span} in
-  verify_fails "unreachable statement" [main_with [Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span);
-    Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 42),warning_span)]];
-  verify_fails "unreachable statement" [main_with [Opal_ir.Block([
+  let bool value=Opal_ir.Boolean_constant{value;span=warning_span} in
+  let branch ?condition ?result body : Opal_ir.conditional_branch={condition;body;result;span=warning_span} in
+  let valid_branch_local=Opal_ir.Conditional{is_expression=true;typ=Opal_ir.Unsigned 8;conditional_span=warning_span;
+    branches=[branch ~condition:(bool true) ~result:(Opal_ir.Local_variable{id=91;name="branch_value";typ=Opal_ir.Unsigned 8;span=warning_span})
+      [Opal_ir.Define_local{id=91;name="branch_value";kind=Opal_ast.Immutable;typ=Opal_ir.Unsigned 8;initial_value=Some(constant (Opal_ir.Unsigned 8) 7);span=warning_span}];
+      branch ~result:(constant (Opal_ir.Unsigned 8) 0) []]} in
+  (match Opal_ir.verify [main_with [Opal_ir.Return(Some valid_branch_local,warning_span)]] with
+   |Ok ()->()|Error messages->failwith("IR rejected a result using a local declared in its branch: "^String.concat "; " messages));
+  let invalid_conditional ?(is_expression=true) ?(typ=Opal_ir.Unsigned 8) branches=
+    Opal_ir.Conditional{branches;typ;is_expression;conditional_span=warning_span} in
+  verify_fails "non-bool condition" [main_with [Opal_ir.Return(Some(invalid_conditional [
+    branch ~condition:(constant (Opal_ir.Unsigned 8) 1) ~result:(constant (Opal_ir.Unsigned 8) 0) [];
+    branch ~result:(constant (Opal_ir.Unsigned 8) 0) []]),warning_span)]];
+  verify_fails "requires a final else" [main_with [Opal_ir.Return(Some(invalid_conditional [
+    branch ~condition:(bool true) ~result:(constant (Opal_ir.Unsigned 8) 1) []]),warning_span)]];
+  verify_fails "result type mismatch" [main_with [Opal_ir.Return(Some(invalid_conditional [
+    branch ~condition:(bool true) ~result:(constant (Opal_ir.Unsigned 8) 1) [];
+    branch ~result:(constant (Opal_ir.Unsigned 16) 2) []]),warning_span)]];
+  let bad_shift_function={Opal_ir.name="bad_shift";permission=Opal_ir.Pure;parameters=[{Opal_ir.name="count";typ=Opal_ir.Signed 32;span=warning_span}];
+    result=Opal_ir.Unsigned 8;body=[Opal_ir.Return(Some(Opal_ir.Binary{left=constant (Opal_ir.Unsigned 8) 1;
+    operator=Opal_ir.Shift_left;right=Opal_ir.Parameter{name="count";typ=Opal_ir.Signed 32;span=warning_span};typ=Opal_ir.Unsigned 8;span=warning_span}),warning_span)];span=warning_span} in
+  verify_fails "shift count must be unsigned" [bad_shift_function;main_with [Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span)]];
+  verify_fails "outside the operand width" [main_with [Opal_ir.Define_local{id=92;name="v";kind=Opal_ast.Mutable;typ=Opal_ir.Unsigned 8;initial_value=Some(constant (Opal_ir.Unsigned 8) 1);span=warning_span};
+    Opal_ir.Assign_local{id=92;name="v";operator=Opal_ir.Shift_left_assign;
+    value=constant (Opal_ir.Unsigned 8) 8;typ=Opal_ir.Unsigned 8;span=warning_span};
+    Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span)]];
+  (match Opal_ir.verify ~pointer_bits:16 [main_with [Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span)]] with
+   |Error messages when List.exists(fun message->contains message "pointer width")messages->()
+   |_->failwith "IR verifier accepted an unsupported pointer width");
+  (match Opal_ir.verify [main_with [Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span);
+    Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 42),warning_span)]] with Ok ()->()|Error _->failwith "IR rejected unreachable code that is surfaced as a warning");
+  (match Opal_ir.verify [main_with [Opal_ir.Block([
     Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span)],warning_span);
-    Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 42),warning_span)]];
+    Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 42),warning_span)]] with Ok ()->()|Error _->failwith "IR rejected code after a diverging block");
   let pure_bad={Opal_ir.name="pure_bad";permission=Opal_ir.Pure;parameters=[];result=Opal_ir.Unsigned 8;
     body=[Opal_ir.Return(Some(Opal_ir.Call{callee="effectful";arguments=[];typ=Opal_ir.Unsigned 8;span=warning_span}),warning_span)];span=warning_span} in
   let effectful={Opal_ir.name="effectful";permission=Opal_ir.General_effects;parameters=[];result=Opal_ir.Unsigned 8;
@@ -329,4 +372,65 @@ let () =
   let folded_llvm=match Opal_llvm_backend.emit folded.ir with Ok text->text|Error e->failwith("folded constant IR failed: "^e) in
   check (not(contains folded_llvm "fadd") && not(contains folded_llvm "fmul"))
     "compile-time floating-point arithmetic remained as runtime instructions";
+  let loop_source="fn! main() { var total: i32 = 0 @outer for i in 10..=0 step -1 { while i == 5 { continue @outer } total += i } val answer = @search loop { while total == 50 { break @search give 42 } break @search give 1 } return answer }" in
+  let loop_program=Opal_compiler.compile_source ~file:"loops.op" loop_source in
+  check(not(Opal_diagnostic.has_errors loop_program.diagnostics))
+    ("loop integration program failed semantic analysis: "^String.concat "; "(List.map(fun d->d.Opal_diagnostic.message)loop_program.diagnostics));
+  let loop_llvm=match Opal_llvm_backend.emit loop_program.ir with Ok text->text|Error e->failwith("loop IR failed verification: "^e) in
+  check(contains loop_llvm "opal.loop.head." && contains loop_llvm "opal.loop.step." && contains loop_llvm "phi i32")
+    "loops did not lower to explicit LLVM control flow";
+  let loop_exe=Filename.temp_file "opal-loops-test-" "" in
+  Fun.protect ~finally:(fun()->try Sys.remove loop_exe with _->()) (fun()->
+    check(Opal_linker.link_llvm ~clang:"clang" ~optimization:0 ~output:loop_exe loop_llvm=0)
+      "loop program did not assemble and link";
+    let pid=Unix.create_process loop_exe [|loop_exe|] Unix.stdin Unix.stdout Unix.stderr in
+    let _,status=Unix.waitpid [] pid in
+    check(status=Unix.WEXITED 42) "nested labeled continue, descending for, or loop expression produced the wrong result");
+  let loop_opt_exe=Filename.temp_file "opal-loops-o2-test-" "" in
+  Fun.protect ~finally:(fun()->try Sys.remove loop_opt_exe with _->()) (fun()->
+    check(Opal_linker.link_llvm ~clang:"clang" ~optimization:2 ~output:loop_opt_exe loop_llvm=0)
+      "optimized loop program did not assemble and link";
+    let pid=Unix.create_process loop_opt_exe [|loop_opt_exe|] Unix.stdin Unix.stdout Unix.stderr in
+    let _,status=Unix.waitpid [] pid in
+    check(status=Unix.WEXITED 42) "optimized loop program produced the wrong result");
+  let zero_step=Opal_compiler.compile_source ~file:"runtime-zero-step.op"
+    "fn! run(increment: i32): u8 { for i in 0..10 step increment { } return 0 } fn! main(): u8 { return run(0) }" in
+  check(not(Opal_diagnostic.has_errors zero_step.diagnostics)) "runtime for-step zero was rejected before runtime";
+  let zero_step_llvm=match Opal_llvm_backend.emit zero_step.ir with Ok text->text|Error e->failwith("runtime step-zero IR failed: "^e) in
+  let unchecked_zero_step=match (Opal_llvm_backend.backend_for ~runtime_checks:false Opal_target.Hosted).Opal_backend.emit zero_step.ir with
+    |Ok(Opal_backend.Llvm_ir text)->text|Ok _->failwith "unchecked step-zero backend returned an unexpected artifact"|Error e->failwith("unchecked step-zero IR generation failed: "^e) in
+  check(contains unchecked_zero_step "@llvm.trap") "--no-runtime-checks incorrectly removed the mandatory step-zero trap";
+  let zero_step_exe=Filename.temp_file "opal-loop-zero-step-" "" in
+  Fun.protect ~finally:(fun()->try Sys.remove zero_step_exe with _->()) (fun()->
+    check(Opal_linker.link_llvm ~clang:"clang" ~optimization:0 ~output:zero_step_exe zero_step_llvm=0)
+      "runtime zero-step program did not assemble and link";
+    let pid=Unix.create_process zero_step_exe [|zero_step_exe|] Unix.stdin Unix.stdout Unix.stderr in
+    let _,status=Unix.waitpid [] pid in
+    check(status<>Unix.WEXITED 0) "runtime step zero did not trap");
+  let const_loop_program=Opal_compiler.compile_source ~file:"constant-loops.op"
+    "fn sum(limit: i32): i32 { var total = 0 for i in 0..limit { total += i } return total } const EXPECTED: bool = sum(5) == 10 fn! main() { if EXPECTED { return 42 } else { return 0 } }" in
+  check(not(Opal_diagnostic.has_errors const_loop_program.diagnostics))
+    ("for loop in a compile-time pure call failed: "^String.concat "; "(List.map(fun d->d.Opal_diagnostic.message)const_loop_program.diagnostics));
+  let const_loop_llvm=match Opal_llvm_backend.emit const_loop_program.ir with Ok text->text|Error e->failwith("constant-loop IR failed: "^e) in
+  check(not(contains const_loop_llvm "call i32 @opal.fn.sum")) "compile-time for loop remained as runtime work";
+  (match List.find(fun fn->fn.Opal_ast.typed_name="main")const_loop_program.typed_ast.typed_functions with
+   |{typed_body=[Typed_if_statement{typed_conditional_branches=[{typed_branch_condition=Some(Typed_boolean(true,_));_};_];_};Typed_return _];_}->()
+   |_->());
+  let const_while_program=Opal_compiler.compile_source ~file:"constant-while.op"
+    "fn sum(limit: i32): i32 { var index = 0 var total = 0 while index < limit { total += index index += 1 } return total } const EXPECTED: bool = sum(5) == 10 fn! main() { if EXPECTED { return 42 } else { return 0 } }" in
+  check(not(Opal_diagnostic.has_errors const_while_program.diagnostics))
+    ("while loop in a compile-time pure call failed: "^String.concat "; "(List.map(fun d->d.Opal_diagnostic.message)const_while_program.diagnostics));
+  let nested_const_call=Opal_compiler.compile_source ~file:"constant-loop-call.op"
+    "fn increment(value: i32): i32 { return value + 1 } fn sum(limit: i32): i32 { var index = 0 var total = 0 while index < limit { total += increment(index) index += 1 } return total } const EXPECTED: bool = sum(3) == 6 fn! main() { if EXPECTED { return 42 } else { return 0 } }" in
+  check(not(Opal_diagnostic.has_errors nested_const_call.diagnostics))
+    ("pure calls inside a compile-time loop failed: "^String.concat "; "(List.map(fun d->d.Opal_diagnostic.message)nested_const_call.diagnostics));
+  let diverging_loop=Opal_compiler.compile_source ~file:"diverging-loop-expression.op"
+    "fn diverging(): i32 { val unused: i32 = loop { return 7 } return unused } fn! main() { return 42 }" in
+  check(not(Opal_diagnostic.has_errors diverging_loop.diagnostics)) "a divergent loop expression incorrectly required break give";
+  (match Opal_llvm_backend.emit diverging_loop.ir with Ok _->()|Error e->failwith("divergent loop-expression IR failed verification: "^e));
+  let exhausted_constant=Opal_compiler.compile_source ~file:"constant-loop-fuel.op"
+    "fn spin(): u8 { loop { } } const VALUE: u8 = spin() fn! main() { return 0 }" in
+  check(List.exists(fun d->d.Opal_diagnostic.code=Some "V0017")exhausted_constant.diagnostics
+    && not(List.exists(fun d->d.Opal_diagnostic.code=Some "V0016")exhausted_constant.diagnostics))
+    "compile-time loop fuel exhaustion did not produce one focused diagnostic";
   print_endline "compiler infrastructure tests passed"

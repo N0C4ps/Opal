@@ -89,14 +89,38 @@ let ()=
     "duplicate parameter names were accepted";
   check (has_code "S0022" (diagnostics "fn! main(): u8 {}"))
     "function without a return value was accepted";
-  check (has_code "S0023" (diagnostics "fn! main(): u8 { return 0 return 42 }"))
-    "statement after return was silently accepted";
-  check (has_code "S0023" (diagnostics "fn! main(): u8 { { return 0 } return 42 }"))
+  check (has_code "W0003" (diagnostics "fn! main(): u8 { return 0 return 42 }") && not(errors(diagnostics "fn! main(): u8 { return 0 return 42 }")))
+    "statement after return did not produce a non-failing unreachable-code warning";
+  check (has_code "W0003" (diagnostics "fn! main(): u8 { { return 0 } return 42 }"))
     "statement after return from a nested block was silently accepted";
-  check (has_code "S0023" (diagnostics "fn! main(): u8 { return 0 { return 42 } }"))
+  check (has_code "W0003" (diagnostics "fn! main(): u8 { return 0 { return 42 } }"))
     "nested block after return was silently accepted";
   check (not(errors(diagnostics "fn! main() { return 0 }")))
     "main without an annotation was not inferred as u8";
+  check (not(errors(diagnostics "fn choose(flag: bool): u8 { return if flag { give 1 } else { give 0 } } fn! main() { return choose(true) }")))
+    "if expression with explicit give values was rejected";
+  check (has_code "S0050" (diagnostics "fn choose(flag: bool): u8 { return if flag { give 1 } } fn! main() { return 0 }"))
+    "if expression without else was accepted";
+  check (has_code "T0010" (diagnostics "fn! main() { if 1 { return 0 } return 0 }"))
+    "if condition with a non-bool type was accepted";
+  check (has_code "W0004" (diagnostics "fn! main() { if true { return 0 } return 0 }"))
+    "literal boolean condition did not produce its cleanup warning";
+  check (not(has_code "W0004" (diagnostics "const DEBUG_MODE = false fn! main() { if DEBUG_MODE { return 0 } return 0 }")))
+    "named const condition incorrectly produced the literal-condition warning";
+  check (has_code "W0005" (diagnostics "fn! main() { if true { return 0 } else if true { return 0 } else { return 0 } }"))
+    "repeated else-if condition did not produce its warning";
+  check (has_code "W0006" (diagnostics "fn! main() { if true { return 0 } else { return 0 } }"))
+    "identical if/else bodies did not produce their warning";
+  check (has_code "W0007" (diagnostics "fn predicate(): bool { if true { return true } else { return false } } fn! main() { return 0 }"))
+    "redundant boolean return branches did not produce their warning";
+  check (has_code "S0051" (diagnostics "fn choose(flag: bool) { return if flag { give 1 } else { give true } } fn! main() { return 0 }"))
+    "if expression accepted branch results with different types";
+  check (has_code "S0053" (diagnostics "fn! main() { if true { give 0 } return 0 }"))
+    "give was accepted in an if statement whose result is discarded";
+  check (not(errors(diagnostics "fn! main() { val success = true val status: u8 if success { status = 1 } else { status = 0 } return status }")))
+    "definite assignment did not merge mutually exclusive if branches";
+  check (has_code "V0001" (diagnostics "fn! main() { val success = true val status: u8 if success { status = 1 } return status }"))
+    "definite assignment ignored the path where an if without else does not run";
   check (not(errors(diagnostics "fn! main() { var result: u8 result = 7 return result }")))
     "a local var could not be initialized later and read afterwards";
   check (has_code "V0001" (diagnostics "fn! main() { val result: u8 return result }"))
@@ -213,4 +237,28 @@ let ()=
     "main parameters were accepted";
   check (has_code "S0001" (diagnostics "fn calculate(): u8 { return 1 }"))
     "program without main was accepted";
+  let loops=diagnostics "fn sum(limit: i32): i32 { var total = 0 @count for i in 0..=limit step 1 { total += i } while total < 0 { total += 1 } loop { break } return total } fn loop_value(): i32 { val answer = @exit loop { break @exit give 42 } return answer } fn! main() { return 0 }" in
+  check(not(errors loops)) ("valid loop forms failed semantic analysis: "^String.concat "; " (List.map(fun d->d.Opal_diagnostic.message)loops));
+  check(not(errors(diagnostics "fn! main() { val result: u8 loop { result = 42 break } return result }")))
+    "loop break did not preserve definite initialization";
+  check(not(errors(diagnostics "fn! main() { val result: u8 for i in 0..1 { result = 42 } return result }")))
+    "a statically single-iteration for loop did not prove definite initialization";
+  check(not(errors(diagnostics "const MAX_VALUE: i128 = 170141183460469231731687303715884105727 fn! main() { val result: u8 for i in MAX_VALUE..=MAX_VALUE { result = 42 } return result }")))
+    "arbitrary-precision loop cardinality failed to prove a one-iteration i128 interval";
+  check(has_code "V0007"(diagnostics "fn! main() { val result: u8 for i in 0..2 { result = 42 } return result }"))
+    "a for loop with multiple iterations did not detect repeated val initialization";
+  check(has_code "L0008"(diagnostics "fn! main() { break return 0 }")) "break outside a loop was accepted";
+  check(has_code "L0012"(diagnostics "fn! main() { continue return 0 }")) "continue outside a loop was accepted";
+  check(has_code "L0007"(diagnostics "fn! main() { @inner loop { break @missing } return 0 }")) "unknown loop label was accepted";
+  check(has_code "L0001"(diagnostics "fn! main() { @same loop { @same loop { break } break } return 0 }")) "active loop-label shadowing was accepted";
+  check(has_code "L0005"(diagnostics "fn! main() { for i in 0..10 step 0 { } return 0 }")) "constant zero for-step was accepted";
+  check(has_code "L0004"(diagnostics "fn test(start: u8, finish: u8, increment: u8) { for i in start..finish step increment { } return } fn! main() { return 0 }")) "unsigned for-step type did not require its signed counterpart";
+  check(has_code "L0009"(diagnostics "fn! main() { while true { break give 1 } return 0 }")) "break give targeting while was accepted";
+  check(not(errors(diagnostics "fn diverging(): i32 { val unused: i32 = loop { return 7 } return unused } fn! main() { return 0 }")))
+    "return from every path of a loop expression incorrectly required break give";
+  check(has_code "T0003"(diagnostics "fn! main() { while 1 { break } return 0 }")) "while accepted a non-bool condition";
+  check(has_code "W0010"(diagnostics "fn! main() { for i in 10..0 { } return 0 }")) "statically empty for interval did not warn";
+  check(has_code "P0061"(diagnostics "fn! main() { continue give 1 return 0 }")) "continue give was not rejected by the parser";
+  check(has_code "P0002"(diagnostics "fn! main() { loop true { break } return 0 }")) "loop accepted a condition/header";
+  check(has_code "P0002"(diagnostics "fn! main() { while true return 0 }")) "loop body without braces was accepted";
   print_endline "semantic tests passed"

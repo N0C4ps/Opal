@@ -20,8 +20,10 @@ let parse (tokens : Opal_token.t list) =
   let fail_at ?(code="P0001") span message=raise(Parse_error(Opal_diagnostic.error ~code ~span message)) in
   let fail ?(code="P0001") message=fail_at ~code (current()).span message in
   let accept_symbol s=if kind()=Symbol s then Some(take()) else None in
+  let parse_conditional_ref : (unit -> Opal_ast.conditional) ref = ref (fun()->assert false) in
+  let parse_loop_ref : ((string * Opal_span.t) option -> Opal_ast.loop) ref = ref (fun _->assert false) in
   let expect_symbol s=match accept_symbol s with Some t->t|None->fail ~code:"P0002" (Printf.sprintf "expected '%s', found %s" s (Opal_token.describe(kind()))) in
-  let reserved=["fn";"return";"const";"val";"var";"and";"or";"not";"i8";"i16";"i32";"i64";"i128";"u8";"u16";"u32";"u64";"u128";"isize";"usize";"f32";"f64";"bool";"char";"void";"true";"false"] in
+  let reserved=["fn";"return";"const";"val";"var";"if";"else";"give";"and";"or";"not";"loop";"while";"for";"in";"step";"break";"continue";"i8";"i16";"i32";"i64";"i128";"u8";"u16";"u32";"u64";"u128";"isize";"usize";"f32";"f64";"bool";"char";"void";"true";"false"] in
   let identifier ()=match take() with
     | {kind=Word name;_} when not(List.mem name reserved)->name
     | token->fail_at ~code:"P0003" token.span (Printf.sprintf "expected an identifier, found %s" (Opal_token.describe token.kind)) in
@@ -158,6 +160,16 @@ let parse (tokens : Opal_token.t list) =
           |Error message->fail_at ~code:"P0023" span message)
     |{kind=Character_literal raw;span}->Character(decode_character raw span,span)
     |{kind=Quoted raw;span}->Format_string(raw,span)
+    |{kind=Word "if";_}->decr index;If_expression((!parse_conditional_ref)())
+    |{kind=Word "loop";_}->decr index;Loop_expression((!parse_loop_ref)None)
+    |{kind=Symbol "@";span}->
+        let identifier_token=current() in let name=identifier() in
+        let double_underscore=let rec has i=i+1<String.length name && ((name.[i]='_'&&name.[i+1]='_')||has(i+1)) in has 0 in
+        let valid=String.length name>0 && name.[0]>='a'&&name.[0]<='z' && name.[String.length name-1]<>'_' && not double_underscore
+          && String.for_all(fun c->c>='a'&&c<='z'||c>='0'&&c<='9'||c='_')name in
+        if not valid then fail_at ~code:"P0060" identifier_token.span "loop labels must use lowercase ASCII snake_case and cannot start/end with '_' or contain '__'";
+        let loop=(!parse_loop_ref)(Some(name,cover span identifier_token.span)) in
+        Loop_expression loop
     |{kind=Word "true";span}->Boolean(true,span)
     |{kind=Word "false";span}->Boolean(false,span)
     |{kind=Word ("f32"|"f64" as name);span} when accept_symbol "."<>None ->
@@ -194,6 +206,8 @@ let parse (tokens : Opal_token.t list) =
     |_->left
   and expression_span = function
     |Integer x->x.span|Float x->x.span|Boolean(_,s)|Character(_,s)|Unary_negate(_,s)|Unary(_,_,s)|Grouped(_,s)|Format_string(_,s)|Name(_,s)|Call(_,_,s)|Float_constant(_,_,s)->s
+    |If_expression conditional->conditional.conditional_span
+    |Loop_expression loop->loop.loop_span
     |Binary node->node.span
   in
   let expression ()=
@@ -252,7 +266,7 @@ let parse (tokens : Opal_token.t list) =
   in
   let starts_statement () =
     match kind() with
-    | Word ("return"|"const"|"val"|"var") | Symbol "{" -> true
+    | Word ("return"|"const"|"val"|"var"|"if"|"loop"|"while"|"for"|"break"|"continue") | Symbol "{" | Symbol "@" -> true
     | Word name when not(List.mem name reserved) ->
         !index+1<Array.length a && a.(!index+1).kind=Symbol "("
     | _ -> false
@@ -287,6 +301,28 @@ let parse (tokens : Opal_token.t list) =
     | Word ("const"|"val"|"var" as keyword) ->
         let binding_kind=match keyword with "const"->Constant|"val"->Immutable|_->Mutable in
         Define(parse_binding binding_kind)
+    | Word "if" -> If_statement((!parse_conditional_ref)())
+    | Word ("loop"|"while"|"for") -> Loop_statement((!parse_loop_ref)None)
+    | Symbol "@" ->
+        let at=take() in
+        let label_token=current() in
+        let name=identifier() in
+        let double_underscore=let rec has i=i+1<String.length name && ((name.[i]='_'&&name.[i+1]='_')||has(i+1)) in has 0 in
+        let valid=String.length name>0 && name.[0]>='a'&&name.[0]<='z' && name.[String.length name-1]<>'_' && not double_underscore
+          && String.for_all(fun c->c>='a'&&c<='z'||c>='0'&&c<='9'||c='_')name in
+        if not valid then fail_at ~code:"P0060" label_token.span "loop labels must use lowercase ASCII snake_case and cannot start/end with '_' or contain '__'";
+        Loop_statement((!parse_loop_ref)(Some(name,cover at.span label_token.span)))
+    | Word "break" ->
+        let start=take() in
+        let label=if accept_symbol "@"<>None then let token=current() in Some(identifier(),token.span) else None in
+        let value=if kind()=Word "give" then (ignore(take());Some(expression())) else None in
+        let finish=match value with Some value->expression_span value|None->(match label with Some(_,span)->span|None->start.span) in
+        Break{break_label=label;break_value=value;break_span=cover start.span finish}
+    | Word "continue" ->
+        let start=take() in
+        let label=if accept_symbol "@"<>None then let token=current() in Some(identifier(),token.span) else None in
+        if kind()=Word "give" then fail_at ~code:"P0061" (current()).span "continue cannot carry a value";
+        Continue{continue_label=label;continue_span=cover start.span (match label with Some(_,span)->span|None->start.span)}
     | Word _ -> let value=expression() in
         (match value with
          |Name(name,name_span) when (match kind() with Symbol op->assignment_operator op<>None|_->false)->
@@ -304,6 +340,79 @@ let parse (tokens : Opal_token.t list) =
     | Symbol ";" -> fail_at ~code:"P0024" (current()).span "Opal statements do not end with ';'; remove the semicolon"
     | _->fail ~code:"P0007" (Printf.sprintf "expected a declaration, assignment, return, or nested block, found %s" (Opal_token.describe(kind())))
   in
+  let parse_conditional () =
+    let first=take() in
+    let parse_branch start branch_condition =
+      ignore(expect_symbol "{");
+      let rec body acc = match kind() with
+        |Symbol "}"->let close=take() in List.rev acc,None,close.span
+        |Word "give"->
+            let give=take() in
+            let value=expression() in
+            if kind()<>Symbol "}" then fail_at ~code:"P0051" (current()).span "'give' must be the final item in its conditional branch";
+            let close=take() in List.rev acc,Some value,cover give.span close.span
+        |Eof->fail ~code:"P0005" "expected '}' before end of file"
+        |Doc_comment _->ignore(take());body acc
+        |_ ->body(statement()::acc)
+      in
+      let statements,result,close_span=body [] in
+      {branch_condition;branch_body=statements;branch_result=result;branch_span=cover start close_span},close_span
+    in
+    if first.kind<>Word "if" then fail_at ~code:"P0050" first.span "expected 'if'";
+    let first_condition=expression() in
+    let first_branch,first_close=parse_branch first.span (Some first_condition) in
+    let rec remaining branches last_span = match kind() with
+      |Word "else"->
+          let else_token=take() in
+          (match kind() with
+           |Word "if"->
+               let if_token=take() in
+               let condition=expression() in
+               let branch,close_span=parse_branch if_token.span (Some condition) in
+               remaining (branch::branches) close_span
+           |Symbol "{"->
+               let branch,close_span=parse_branch else_token.span None in
+               List.rev(branch::branches),close_span
+           |_->fail ~code:"P0052" "expected 'if' or a braced 'else' body after 'else'")
+      |_->List.rev branches,last_span
+    in
+    let branches,last_span=remaining [first_branch] first_close in
+    {conditional_branches=branches;conditional_span=cover first.span last_span}
+  in
+  parse_conditional_ref:=parse_conditional;
+  let parse_loop label =
+    let keyword=take() in
+    let loop_kind=match keyword.kind with
+      |Word "loop"->Infinite_loop
+      |Word "while"->While_loop(expression())
+      |Word "for"->
+          let item_token=current() in
+          let item_name=identifier() in
+          (match take() with {kind=Word "in";_}->()|token->fail_at ~code:"P0062" token.span "expected 'in' after for-loop item");
+          let start_value=expression() in
+          let inclusive=match kind() with
+            |Symbol ".."->ignore(take());false
+            |Symbol "..="->ignore(take());true
+            |_->fail ~code:"P0063" "expected '..' or '..=' after for-loop start" in
+          let end_value=expression() in
+          let step_value=if kind()=Word "step" then (ignore(take());Some(expression())) else None in
+          For_loop{item_name;item_span=item_token.span;start_value;inclusive;end_value;step_value}
+      |_->fail_at ~code:"P0064" keyword.span "expected loop, while, or for after loop label"
+    in
+    let open_brace=expect_symbol "{" in
+    let rec parse_body acc=match kind() with
+      |Symbol "}"->let close=take() in List.rev acc,close.span
+      |Eof->fail ~code:"P0005" "expected '}' before end of file"
+      |Doc_comment _->ignore(take());parse_body acc
+      |_->let previous= !index in
+          (try parse_body(statement()::acc) with Parse_error diagnostic->diagnostics:=diagnostic::!diagnostics;recover_statement previous;parse_body acc)
+    in
+    let loop_body,close_span=parse_body [] in
+    let start_span=match label with Some(_,span)->span|None->keyword.span in
+    let loop_body_span=cover open_brace.span close_span in
+    {loop_label=label;loop_kind;loop_body;loop_body_span;loop_span=cover start_span close_span}
+  in
+  parse_loop_ref:=parse_loop;
   let function_decl docs =
     let fn_token=take() in
     let permission=if accept_symbol "!"<>None then General_effects else Pure in

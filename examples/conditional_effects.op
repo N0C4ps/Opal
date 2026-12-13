@@ -1,0 +1,16 @@
+fn! matches_stage(stage: u8): bool {
+    debug_print("checking stage {}\n", stage)
+    return stage == 2
+}
+
+fn! main() {
+    if matches_stage(1) {
+        debug_print("first stage matched\n")
+    } else if matches_stage(2) {
+        debug_print("second stage matched\n")
+    } else {
+        debug_print("no stage matched\n")
+    }
+
+    return 0
+}

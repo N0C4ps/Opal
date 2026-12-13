@@ -20,11 +20,24 @@ type expression = Integer of integer_literal | Float of float_literal | Boolean 
                 operator_span : Opal_span.t; span : Opal_span.t }
   | Grouped of expression * Opal_span.t | Format_string of string * Opal_span.t
   | Name of string * Opal_span.t | Call of string * expression list * Opal_span.t
+  | If_expression of conditional | Loop_expression of loop
   | Float_constant of primitive_type * string * Opal_span.t
-type binding_decl = { binding_kind : binding_kind; binding_name : string; binding_name_span : Opal_span.t;
+and binding_decl = { binding_kind : binding_kind; binding_name : string; binding_name_span : Opal_span.t;
   binding_type : primitive_type option; binding_initializer : expression option; binding_span : Opal_span.t }
-type statement = Block of statement list * Opal_span.t | Return of expression option * Opal_span.t
+and conditional_branch = { branch_condition : expression option; branch_body : statement list;
+  branch_result : expression option; branch_span : Opal_span.t }
+and conditional = { conditional_branches : conditional_branch list; conditional_span : Opal_span.t }
+and loop_kind = Infinite_loop | While_loop of expression
+  | For_loop of { item_name : string; item_span : Opal_span.t; start_value : expression; inclusive : bool;
+                  end_value : expression; step_value : expression option }
+and loop = { loop_label : (string * Opal_span.t) option; loop_kind : loop_kind; loop_body : statement list;
+             loop_body_span : Opal_span.t; loop_span : Opal_span.t }
+and statement = Block of statement list * Opal_span.t | Return of expression option * Opal_span.t
   | Expression of expression * Opal_span.t | Define of binding_decl
+  | If_statement of conditional
+  | Loop_statement of loop
+  | Break of { break_label : (string * Opal_span.t) option; break_value : expression option; break_span : Opal_span.t }
+  | Continue of { continue_label : (string * Opal_span.t) option; continue_span : Opal_span.t }
   | Assign of { assignment_name : string; assignment_name_span : Opal_span.t; assignment_operator : assignment_operator;
                 assignment_value : expression; assignment_span : Opal_span.t }
 type function_decl = {
@@ -51,13 +64,37 @@ type typed_expression =
   | Typed_call of string * typed_expression list * primitive_type * Opal_span.t
   | Typed_debug_print of string * typed_expression list * Opal_span.t
   | Typed_float_constant of primitive_type * string * Opal_span.t
-type typed_statement = Typed_block of typed_statement list * Opal_span.t
+  | Typed_if_expression of typed_conditional | Typed_loop_expression of typed_loop
+and typed_conditional_branch = {
+  typed_branch_condition : typed_expression option;
+  typed_branch_body : typed_statement list;
+  typed_branch_result : typed_expression option;
+  typed_branch_span : Opal_span.t;
+}
+and typed_conditional = {
+  typed_conditional_branches : typed_conditional_branch list;
+  typed_conditional_type : primitive_type;
+  typed_conditional_is_expression : bool;
+  typed_conditional_span : Opal_span.t;
+}
+and typed_loop_kind = Typed_infinite_loop | Typed_while_loop of typed_expression
+  | Typed_for_loop of { typed_item_name : string; typed_item_id : int; typed_item_type : primitive_type;
+                        typed_start_value : typed_expression; typed_inclusive : bool; typed_end_value : typed_expression;
+                        typed_step_value : typed_expression }
+and typed_loop = { typed_loop_id : int; typed_loop_label : (string * Opal_span.t) option; typed_loop_kind : typed_loop_kind;
+                   typed_loop_body : typed_statement list; typed_loop_span : Opal_span.t; typed_loop_is_expression : bool;
+                   typed_loop_result_type : primitive_type }
+and typed_statement = Typed_block of typed_statement list * Opal_span.t
   | Typed_return of typed_expression option * Opal_span.t
   | Typed_expression of typed_expression * Opal_span.t
   | Typed_define of { local_id : int; local_name : string; local_kind : binding_kind; local_type : primitive_type;
                       local_initializer : typed_expression option; local_span : Opal_span.t }
   | Typed_assign of { target_id : int; target_name : string; target_operator : assignment_operator;
                       target_value : typed_expression; target_type : primitive_type; target_span : Opal_span.t }
+  | Typed_if_statement of typed_conditional
+  | Typed_loop_statement of typed_loop
+  | Typed_break of { typed_break_target : int; typed_break_value : typed_expression option; typed_break_span : Opal_span.t }
+  | Typed_continue of { typed_continue_target : int; typed_continue_span : Opal_span.t }
 type typed_parameter = { typed_name : string; typed_type : primitive_type; typed_span : Opal_span.t }
 type typed_function_decl = {
   typed_name : string;

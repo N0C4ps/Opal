@@ -1,0 +1,26 @@
+fn describe_score(score: u8): char {
+    return if score >= 90 {
+        give 'A'
+    } else if score >= 75 {
+        give 'B'
+    } else if score >= 60 {
+        give 'C'
+    } else {
+        give 'F'
+    }
+}
+
+fn! main() {
+    val score: u8 = 82
+    val grade = describe_score(score)
+
+    if grade == 'A' {
+        debug_print("Excellent grade A\n")
+    } else if grade == 'B' {
+        debug_print("Passed with grade B\n")
+    } else {
+        debug_print("Needs review\n")
+    }
+
+    return 0
+}

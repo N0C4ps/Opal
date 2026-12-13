@@ -1,0 +1,20 @@
+fn! main() {
+    var total: i32 = 0
+
+    @descending for item in 10..=0 step -1 {
+        if item == 5 {
+            continue @descending
+        }
+        total += item
+    }
+
+    val result = loop {
+        if total == 50 {
+            break give 42
+        }
+        break give 1
+    }
+
+    debug_print("descending sum = {}, result = {}\n", total, result)
+    return result
+}

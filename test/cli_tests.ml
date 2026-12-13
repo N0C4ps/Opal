@@ -61,6 +61,10 @@ let () =
     let code,out,err=run ["run";source] in
     require (code=0 && out="{value} = 42, bool = true, char = 65, float = 2.5 100%\n")
       ("debug_print did not format hosted primitive values correctly: "^out^err);
+    write source "fn! next(): bool { debug_print(\"check\\n\") return false }\nfn! main() { if next() { debug_print(\"first\\n\") } else if next() { debug_print(\"second\\n\") } else { debug_print(\"last\\n\") } return 0 }\n";
+    let code,out,err=run ["run";source] in
+    require (code=0 && out="check\ncheck\nlast\n")
+      ("conditional effects did not run top-down exactly once: "^out^err);
     write source "fn increment(value: u8): u8 { return value + 1 }\nfn! main() { return increment(255) }\n";
     let code,_,_=run ["run";source] in
     require (code<>0) "checked runtime integer overflow did not trap";
@@ -82,4 +86,8 @@ let () =
     require (code=0 && contains err "warning[") "opc did not emit a naming warning";
     let code,_,err=run ["check";"--strict";source] in
     require (code=1 && contains err "error[") "opc --strict did not promote a warning to an error";
+    write source "fn! main() { if true { debug_print(\"debug\\n\") } return 0 }\n";
+    let code,_,err=run ["check";"--strict";source] in
+    require (code=1 && contains err "W0004" && contains err "error[")
+      "opc --strict did not promote the literal-condition warning";
   print_endline "CLI integration tests passed")
