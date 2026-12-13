@@ -182,6 +182,8 @@ Para floats, a divisão por qualquer divisor que o compilador consiga avaliar co
 
 Se o divisor só resultar em zero durante a execução, a divisão flutuante segue IEEE 754 em todos os modos de build: divisão por `+0.0` ou `-0.0` produz o resultado IEEE correspondente (`Inf`, `-Inf` ou `NaN`), sem trap de depuração. Overflow flutuante também segue IEEE 754, podendo produzir infinito.
 
+Operações flutuantes não são contraídas automaticamente em FMA. Assim, `a * b + c` arredonda primeiro a multiplicação e depois a adição, preservando dois resultados IEEE observáveis. O backend não marca essas instruções com permissões de fast-math ou `contract`.
+
 Sem checks, overflow e divisão inteira por zero violam as precondições de execução da operação; a implementação não promete wrap, saturação ou outro resultado observável. Shifts fora da largura são exceção e conservam os resultados determinísticos listados acima.
 
 ## Wrap e saturação
@@ -198,6 +200,6 @@ Os operadores aritméticos comuns não fazem wrap nem saturação silenciosos. O
 - A análise semântica valida compatibilidade e categorias de tipos, dobra expressões inteiras constantes para detectar overflow e shifts fora da largura, detecta divisores constantes zero também em expressões, e emite o warning de igualdade float nos casos previstos.
 - A IR própria contém operadores tipados; LLVM recebe aritmética, comparações IEEE, bitwise, shifts definidos entre larguras e curto-circuito de `and`/`or` via blocos e `phi`.
 - O modo padrão e `--no-runtime-checks` emitem e removem traps para overflow inteiro, divisão/remainder inteiro por zero e shift runtime fora da largura. `-O0`–`-O3` são independentes dos checks.
-- FMA/contração float segue a configuração atual do backend e ainda precisa de garantia explícita; constantes nomeadas serão verificadas quando a linguagem tiver essa construção.
+- A avaliação de constantes conhece os nomes internos já existentes `f32.NAN`, `f32.INFINITY`, `f64.NAN` e `f64.INFINITY`. Constantes nomeadas definidas pelo usuário dependem da futura sintaxe de declaração de constantes.
 
 Os testes atuais cobrem parser, diagnósticos semânticos, geração LLVM, curto-circuito estrutural, checks de overflow e divisão por zero em execução, desativação dos checks e execução nativa de uma prova aritmética. A matriz Linux/Windows, macOS Intel/arm64 e os seis perfis bare metal passou localmente ou no GitHub Actions.

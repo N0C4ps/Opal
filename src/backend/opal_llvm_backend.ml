@@ -21,7 +21,7 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
       Buffer.add_string buffer (Printf.sprintf "  br i1 %s, label %%%s, label %%%s\n%s:\n  call void @llvm.trap()\n  unreachable\n%s:\n" condition trap continue trap continue);
       current_block:=continue
     end in
-    Buffer.add_string out "; Opal LLVM backend output\n";
+    Buffer.add_string out "; Opal LLVM backend output\n; Floating operations stay separate: no fast-math or contract flags are emitted.\n";
     (match target with
      | Opal_target.Hosted -> ()
      | X86_qemu_multiboot -> Buffer.add_string out "target triple = \"i686-unknown-none-elf\"\n"

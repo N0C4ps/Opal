@@ -228,6 +228,15 @@ let () =
     let source=Printf.sprintf "fn arithmetic(a: %s, b: %s): %s { return (a + b) - (a * b) / b }\nfn ordered(a: %s, b: %s): bool { return a <= b }\nfn! main() { return 0 }\n" typ typ typ typ typ in
     let compiled=Opal_compiler.compile_source ~file:"float-operator-matrix.op" source in
     check (compiled.diagnostics=[]) ("floating operator family failed for "^typ)) ["f32";"f64"];
+  let no_fma=Opal_compiler.compile_source ~file:"no-fma.op" "fn multiply_add(a: f64, b: f64, c: f64): f64 { return a * b + c } fn! main() { return 0 }" in
+  check(no_fma.diagnostics=[]) "multiply-add expression failed semantic analysis";
+  let no_fma_ir=match Opal_llvm_backend.emit no_fma.ir with Ok text->text|Error e->failwith e in
+  check(contains no_fma_ir "fmul double" && contains no_fma_ir "fadd double"
+    && not(contains no_fma_ir "fmul contract") && not(contains no_fma_ir "fadd contract"))
+    "floating multiply-add did not preserve two separately rounded operations";
+  let builtin_float_constants=Opal_compiler.compile_source ~file:"float-constants.op"
+    "fn reciprocal(): f64 { return 1.0 / f64.INFINITY } fn nan_value(): f64 { return f64.NAN } fn! main() { return 0 }" in
+  check(builtin_float_constants.diagnostics=[]) "built-in NaN/infinity constants were not accepted as known values";
   let bool_char_matrix=Opal_compiler.compile_source ~file:"bool-char-operators.op"
     "fn logic(a: bool, b: bool): bool { return (not a) or b }\nfn same(a: char, b: char): bool { return a == b }\nfn ordered(a: char, b: char): bool { return a <= b }\nfn! main() { return 0 }" in
   check (bool_char_matrix.diagnostics=[]) "boolean or Unicode scalar comparison failed semantic analysis";
