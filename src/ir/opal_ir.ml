@@ -2,6 +2,10 @@
 type integer_type = Signed of int | Unsigned of int | Isize | Usize | F32 | F64 | Bool | Char | Void
 type effect_permission = Pure | General_effects
 type value_type = integer_type
+type unary_operator = Bitwise_not | Logical_not
+type binary_operator = Add | Subtract | Multiply | Divide | Remainder | Shift_left | Shift_right
+  | Bitwise_and | Bitwise_xor | Bitwise_or | Equal | Not_equal | Less_than | Less_equal
+  | Greater_than | Greater_equal | Logical_and | Logical_or
 
 type expression =
   | Integer_constant of { negative : bool; digits : string; typ : integer_type; span : Opal_span.t }
@@ -9,6 +13,8 @@ type expression =
   | Boolean_constant of { value : bool; span : Opal_span.t }
   | Character_constant of { scalar : int; span : Opal_span.t }
   | Unary_negate of { operand : expression; typ : integer_type; span : Opal_span.t }
+  | Unary of { operator : unary_operator; operand : expression; typ : integer_type; span : Opal_span.t }
+  | Binary of { left : expression; operator : binary_operator; right : expression; typ : integer_type; span : Opal_span.t }
   | Parameter of { name : string; typ : integer_type; span : Opal_span.t }
   | Call of { callee : string; arguments : expression list; typ : integer_type; span : Opal_span.t }
 type statement = Return of expression option * Opal_span.t | Expression of expression * Opal_span.t | Block of statement list * Opal_span.t
@@ -18,6 +24,11 @@ type function_ = {
   result : integer_type; body : statement list; span : Opal_span.t;
 }
 type module_ = function_ list
+
+let expression_type = function
+  | Integer_constant {typ;_} | Float_constant {typ;_} | Parameter {typ;_} | Call {typ;_}
+  | Unary_negate {typ;_} | Unary {typ;_} | Binary {typ;_} -> typ
+  | Boolean_constant _ -> Bool | Character_constant _ -> Char
 
 let verify (module_ : module_) =
   let errors = ref [] in
@@ -45,6 +56,27 @@ let verify (module_ : module_) =
          | None -> error ("IR function '" ^ fn.name ^ "' references unknown parameter '" ^ name ^ "'")
          | Some declared when declared <> typ -> error ("IR parameter type mismatch for '" ^ name ^ "'")
          | Some _ -> ())
+    | Unary {operator;operand;typ;_} ->
+        verify_expr fn parameters operand;
+        let actual=expression_type operand in
+        (match operator with
+         | Bitwise_not when not (match actual with Signed _|Unsigned _|Isize|Usize->true|_->false) -> error "bitwise-not has a non-integer operand"
+         | Logical_not when actual<>Bool -> error "logical-not has a non-bool operand"
+         | _ -> ());
+        if operator=Logical_not && typ<>Bool then error "logical-not result is not bool";
+        if operator=Bitwise_not && typ<>actual then error "bitwise-not changes operand type"
+    | Binary {left;operator;right;typ;_} ->
+        verify_expr fn parameters left; verify_expr fn parameters right;
+        let l=expression_type left and r=expression_type right in
+        let comparison=match operator with Equal|Not_equal|Less_than|Less_equal|Greater_than|Greater_equal|Logical_and|Logical_or->true|_->false in
+        if (match operator with Shift_left|Shift_right->false|_->l<>r) then error "binary operands have mismatched types";
+        if comparison && typ<>Bool then error "comparison/logical result is not bool";
+        if not comparison && typ<>l then error "binary result type differs from left operand";
+        (match operator with
+         | Logical_and|Logical_or when l<>Bool || r<>Bool -> error "logical operator has non-bool operand"
+         | Remainder when (match l with F32|F64->true|_->false) -> error "remainder has float operand"
+         | Shift_left|Shift_right when not (match l with Signed _|Unsigned _|Isize|Usize->true|_->false) -> error "shift has non-integer left operand"
+         | _ -> ())
     | Call {callee;arguments;typ;_} ->
         List.iter (verify_expr fn parameters) arguments;
         (match Hashtbl.find_opt functions callee with
@@ -53,9 +85,7 @@ let verify (module_ : module_) =
              if List.length arguments <> List.length target.parameters then error ("IR call to '" ^ callee ^ "' has incorrect arity");
              List.iteri (fun i arg -> if i < List.length target.parameters then
                let param = List.nth target.parameters i in
-               let actual = match arg with
-                 | Integer_constant {typ;_} | Float_constant {typ;_} | Parameter {typ;_} | Call {typ;_} | Unary_negate {typ;_} -> typ
-                 | Boolean_constant _ -> Bool | Character_constant _ -> Char in
+               let actual = expression_type arg in
                if actual <> param.typ then error ("IR call to '" ^ callee ^ "' has an argument type mismatch")) arguments;
              if typ <> target.result then error ("IR call result type mismatch for '" ^ callee ^ "'");
              if fn.permission = Pure && target.permission = General_effects then error "pure IR function calls an effectful function")
@@ -70,9 +100,7 @@ let verify (module_ : module_) =
            | None,_ -> error ("missing return value in IR function '" ^ fn.name ^ "'")
            | Some _,Void -> error ("void IR function returns a value")
            | Some value,_ -> verify_expr fn parameters value;
-               let typ = match value with
-                 | Integer_constant {typ;_} | Float_constant {typ;_} | Parameter {typ;_} | Call {typ;_} | Unary_negate {typ;_} -> typ
-                 | Boolean_constant _ -> Bool | Character_constant _ -> Char in
+               let typ = expression_type value in
                if typ <> fn.result then error ("return type mismatch in IR function '" ^ fn.name ^ "'"));
           terminated := true
       | Expression (Call {typ=Void;_} as value,_) -> verify_expr fn parameters value

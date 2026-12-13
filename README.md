@@ -1,6 +1,6 @@
 # Opal
 
-Opal is an independent, statically typed programming language project. The compiler infrastructure and CLI, `opc`, are implemented in OCaml. The first frontend slice parses functions, effects, integer type annotations, returns, parameter references, function calls, and comments. Semantic checks cover whole-program integer inference, parameter and nested-block scopes, effects, return types, integer bounds, duplicate names, and GEMlang name warnings. The typed AST lowers to a backend-independent Opal IR, which the LLVM backend emits as native code through Clang. `opc` supports checking, LLVM emission, native builds, and execution.
+Opal is an independent, statically typed programming language project. The compiler infrastructure and CLI, `opc`, are implemented in OCaml. The current frontend parses functions, effects, primitive types, literals, expressions and operators, returns, parameter references, function calls, and comments. Semantic checks cover whole-program inference, parameter and nested-block scopes, effects, operator types, compile-time overflow and division checks, duplicate names, and GEMlang name warnings. The typed AST lowers to a backend-independent Opal IR, which the LLVM backend emits as native code through Clang. `opc` supports checking, LLVM emission, native builds, and execution.
 
 The first-version implementation plan is in [docs/specs/v1-implementation-plan.md](docs/specs/v1-implementation-plan.md).
 
@@ -21,6 +21,8 @@ dune exec opc -- check hello.op
 ```
 
 The hosted target adapts Opal's `main(): u8` to the operating system's entry point without truncating the Opal exit code. Hosted coverage includes Linux ELF, Windows PE/COFF, and macOS Mach-O. The bare-metal matrix covers x86, x86-64 UEFI, RISC-V 32/64, and ARMv7/AArch64. Select a profile with `--target x86-qemu-multiboot`, `x86_64-qemu-uefi`, `riscv32-qemu-virt`, `riscv64-qemu-virt`, `armv7-qemu-virt`, or `aarch64-qemu-virt`. These are explicit emulator profiles, not generic ABIs for every board in those architecture families.
+
+Integer runtime checks are enabled by default for overflow, integer division/remainder by zero, and oversized shifts. `--no-runtime-checks` removes traps; this is independent of `-O0` through `-O3`. Oversized shifts keep their specified deterministic result when checks are disabled.
 
 ## Compiler layout
 

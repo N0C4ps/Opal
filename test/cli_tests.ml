@@ -34,7 +34,7 @@ let () =
     let code,out,_=run ["--version"] in
     require (code=0 && contains out "opc 0.1.0") "opc --version returned incorrect output";
     let code,out,_=run ["--help"] in
-    require (code=0 && contains out "emit-llvm" && contains out "--strict") "opc --help omitted documented commands or options";
+    require (code=0 && contains out "emit-llvm" && contains out "--strict" && contains out "--no-runtime-checks") "opc --help omitted documented commands or options";
     let code,_,err=run ["check"] in
     require (code=2 && contains err "missing input file") "opc check without an input did not report usage error";
     let code,_,err=run ["check";"--color=invalid";source] in
@@ -48,6 +48,8 @@ let () =
     require (code=2 && contains err ".op extension") "opc accepted a source file without the .op extension";
     let code,out,err=run ["emit-llvm";source] in
     require (code=0 && contains out "@opal_main" && err="") "opc emit-llvm did not emit LLVM IR";
+    let code,out,err=run ["emit-llvm";"--no-runtime-checks";source] in
+    require (code=0 && contains out "@opal_main" && not(contains out "@llvm.trap") && err="") "opc --no-runtime-checks did not remove runtime trap support";
     let code,_,err=run ["build";"--clang";"clang";"-O0";"-o";output;source] in
     require (code=0 && Sys.file_exists output) ("opc build failed: "^err);
     let pid=Unix.create_process output [|output|] Unix.stdin Unix.stdout Unix.stderr in
@@ -55,6 +57,17 @@ let () =
     require (status=Unix.WEXITED 42) "opc build output returned the wrong exit code";
     let code,_,err=run ["run";source] in
     require (code=42) ("opc run did not propagate main's u8 exit code: "^err);
+    write source "fn increment(value: u8): u8 { return value + 1 }\nfn! main() { return increment(255) }\n";
+    let code,_,_=run ["run";source] in
+    require (code<>0) "checked runtime integer overflow did not trap";
+    write source "fn zero(): u8 { return 0 }\nfn! main() { return 1 / zero() }\n";
+    let code,_,_=run ["run";source] in
+    require (code<>0) "checked runtime integer division by zero did not trap";
+    write source "fn shift(value: u8, amount: usize): u8 { return value << amount }\nfn! main() { return shift(1, 8) }\n";
+    let code,_,_=run ["run";source] in
+    require (code<>0) "checked runtime shift outside the operand width did not trap";
+    let code,_,err=run ["run";"--no-runtime-checks";source] in
+    require (code=0) ("unchecked oversized left shift did not return deterministic zero: "^err);
     let code,_,err=run ["check";"--bogus";source] in
     require (code=2 && contains err "unknown option") "opc did not reject an unknown option";
     write source "fn! main(): u8 {\n  return 256\n}\n";

@@ -10,6 +10,10 @@ let () =
   (match lexed.tokens with
    | [{kind=Opal_token.Word "alpha";_};{kind=Number "123";_};{kind=Quoted "text";_};{kind=Symbol "+";_};{kind=Eof;_}]->()
    | _->failwith "lexer did not preserve generic token classes");
+  let operator_tokens=Opal_lexer.lex ~file:"operators.op" "== != <= >= << >> ++ -- && || ^ ~" in
+  check (operator_tokens.diagnostics=[] && List.map(fun token->token.Opal_token.kind)operator_tokens.tokens=
+    [Symbol "==";Symbol "!=";Symbol "<=";Symbol ">=";Symbol "<<";Symbol ">>";Symbol "++";Symbol "--";Symbol "&&";Symbol "||";Symbol "^";Symbol "~";Eof])
+    "lexer failed to recognize the closed operator tokens";
   let comment_lex=Opal_lexer.lex ~file:"comments.op" "alpha // ignored\n/// summary\nbeta /* outer /* nested */ end */ gamma" in
   check (comment_lex.diagnostics=[]) "lexer rejected valid line or nested block comments";
   (match comment_lex.tokens with
@@ -66,6 +70,47 @@ let () =
   (match calls_parse.program with
    | [{name="identity";body=[Return(Some(Name("value",_)),_)];_};{name="main";body=[Return(Some(Call("identity",[Integer _],_)),_)];_}]->check (calls_parse.diagnostics=[]) "parser diagnosed valid parameter reference and function call"
    | _->failwith "parser failed to parse function calls and parameter references");
+  let parse_expression text =
+    Opal_parser.parse (Opal_lexer.lex ~file:"expression.op" ("fn calculate(a: i32, b: i32, c: i32): i32 { return "^text^" }")).tokens in
+  let arithmetic_precedence=parse_expression "a + b * c" in
+  (match arithmetic_precedence.program with
+   |[{body=[Return(Some(Binary{operator=Add;left=Name("a",_);right=Binary{operator=Multiply;left=Name("b",_);right=Name("c",_);_};_}),_)];_}]->
+       check (arithmetic_precedence.diagnostics=[]) "parser rejected ordinary arithmetic precedence"
+   |_ ->failwith "multiplication did not bind more tightly than addition");
+  let left_associative=parse_expression "a - b - c" in
+  (match left_associative.program with
+   |[{body=[Return(Some(Binary{operator=Subtract;left=Binary{operator=Subtract;_};right=Name("c",_);_}),_)];_}]->()
+   |_ ->failwith "subtraction was not parsed left-associatively");
+  let bitwise_precedence=parse_expression "a & b == c" in
+  (match bitwise_precedence.program with
+   |[{body=[Return(Some(Binary{operator=Equal;left=Binary{operator=Bitwise_and;_};_}),_)];_}]->
+       check (bitwise_precedence.diagnostics=[]) "parser rejected bitwise operations before a comparison"
+   |_ ->failwith "bitwise operators did not bind more tightly than comparisons");
+  let not_grouping=parse_expression "not (a < b)" in
+  (match not_grouping.program with
+   |[{body=[Return(Some(Unary(Logical_not,Grouped(Binary{operator=Less_than;_},_),_)),_)];_}]->
+       check (not_grouping.diagnostics=[]) "parser rejected explicitly grouped logical negation"
+   |_ ->failwith "not did not preserve unary binding and explicit comparison grouping");
+  List.iter(fun(source,code)->
+    let parsed=parse_expression source in
+    check (List.exists(fun diagnostic->diagnostic.Opal_diagnostic.code=Some code)parsed.diagnostics)
+      ("parser accepted an invalid operator combination: "^source^"; codes: "^
+       String.concat "," (List.filter_map(fun diagnostic->diagnostic.Opal_diagnostic.code)parsed.diagnostics)))
+    ["a < b < c","P0033";"a | b & c","P0036";"a or b and c","P0035";
+     "a & 0xFF + 1","P0034";"1 << 4 + 1","P0034";"+5","P0030";
+     "++a","P0031";"a--","P0031";"a && b","P0032"];
+  List.iter(fun(source,expected)->
+    let parsed=parse_expression source in
+    check (parsed.diagnostics=[]) ("parser rejected explicit grouping: "^source);
+    match parsed.program with
+    |[{body=[Return(Some(Binary node),_)];_}] ->
+        let preserved=match source,node.operator,node.left,node.right with
+          |"(1 << 4) + 1",Add,Grouped(Binary{operator=Shift_left;_},_),Integer _->true
+          |"1 << (4 + 1)",Shift_left,Integer _,Grouped(Binary{operator=Add;_},_)->true
+          |_->false in
+        check preserved ("parser did not preserve the explicit group: "^expected)
+    |_ ->failwith ("parser did not preserve explicit grouping: "^expected))
+    ["(1 << 4) + 1","shift then add";"1 << (4 + 1)","add shift amount"];
   let semicolon="fn! main(): u8 { return 0; }" in
   check ((Opal_parser.parse (Opal_lexer.lex ~file:"semicolon.op" semicolon).tokens).diagnostics<>[]) "parser accepted a semicolon";
   let multiple_errors=Opal_compiler.compile_source ~file:"multiple-errors.op" "fn main() {\n  return 0;\n}\n" in
@@ -157,6 +202,56 @@ let () =
   check (contains primitive_llvm "define float @opal.fn.hexadecimal_float" && contains primitive_llvm "define i1 @opal.fn.enabled"
     && contains primitive_llvm "define i32 @opal.fn.rocket" && contains primitive_llvm "ret void")
     "primitive types were not mapped to their LLVM scalar representations";
+  let operator_source="fn calculate(a: u8, b: u8): u8 { return ((a << 3) + (b * 2)) ^ 0 }\nfn below(a: i32, b: i32): bool { return a < b }\nfn combine(a: bool, b: bool): bool { return a and b }\nfn! main() { return calculate(5, 1) }\n" in
+  let operator_program=Opal_compiler.compile_source ~file:"operators.op" operator_source in
+  check(operator_program.diagnostics=[]) ("typed operators failed semantic analysis: "^String.concat "; " (List.map(fun d->d.Opal_diagnostic.message)operator_program.diagnostics));
+  let operator_llvm=match Opal_llvm_backend.emit operator_program.ir with Ok text->text|Error e->failwith("operator IR failed verification: "^e) in
+  check (contains operator_llvm "add i16" && contains operator_llvm "mul i16" && contains operator_llvm "shl i8" && contains operator_llvm "icmp slt i32")
+    "arithmetic, shifts, or comparisons were not emitted to LLVM";
+  check (contains operator_llvm "phi i1" && contains operator_llvm "br i1") "logical and did not lower to short-circuit control flow";
+  let operator_exe=Filename.temp_file "opal-operators-test-" "" in
+  Fun.protect ~finally:(fun()->try Sys.remove operator_exe with _->()) (fun()->
+    check (Opal_linker.link_llvm ~clang:"clang" ~optimization:0 ~output:operator_exe operator_llvm=0) "operator module did not assemble and link";
+    let pid=Unix.create_process operator_exe [|operator_exe|] Unix.stdin Unix.stdout Unix.stderr in
+    let _,status=Unix.waitpid [] pid in
+    check (status=Unix.WEXITED 42) "operator executable returned the wrong exit code");
+  let invalid_operator=Opal_compiler.compile_source ~file:"invalid-operator.op" "fn bad(a: bool): i32 { return a + 1 } fn! main() { return 0 }" in
+  check (invalid_operator.typed_ast=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "T0012")invalid_operator.diagnostics)
+    "semantics accepted arithmetic on bool";
+  List.iter(fun typ->
+    let source=Printf.sprintf "fn arithmetic(a: %s, b: %s): %s { return (a + b) - (a * b) / b }\nfn bits(a: %s, b: %s): %s { return ~((a & b) ^ (a | b)) }\nfn shifts(a: %s, n: usize): %s { return (a << n) >> n }\nfn ordered(a: %s, b: %s): bool { return a < b }\nfn! main() { return 0 }\n" typ typ typ typ typ typ typ typ typ typ in
+    let compiled=Opal_compiler.compile_source ~file:"operator-matrix.op" source in
+    check (compiled.diagnostics=[]) ("operator family failed for "^typ^": "^String.concat "; "(List.map(fun d->d.Opal_diagnostic.message)compiled.diagnostics));
+    match Opal_llvm_backend.emit compiled.ir with Ok _->()|Error e->failwith("operator IR failed verification for "^typ^": "^e))
+    ["i8";"i16";"i32";"i64";"i128";"u8";"u16";"u32";"u64";"u128";"isize";"usize"];
+  List.iter(fun typ->
+    let source=Printf.sprintf "fn arithmetic(a: %s, b: %s): %s { return (a + b) - (a * b) / b }\nfn ordered(a: %s, b: %s): bool { return a <= b }\nfn! main() { return 0 }\n" typ typ typ typ typ in
+    let compiled=Opal_compiler.compile_source ~file:"float-operator-matrix.op" source in
+    check (compiled.diagnostics=[]) ("floating operator family failed for "^typ)) ["f32";"f64"];
+  let bool_char_matrix=Opal_compiler.compile_source ~file:"bool-char-operators.op"
+    "fn logic(a: bool, b: bool): bool { return (not a) or b }\nfn same(a: char, b: char): bool { return a == b }\nfn ordered(a: char, b: char): bool { return a <= b }\nfn! main() { return 0 }" in
+  check (bool_char_matrix.diagnostics=[]) "boolean or Unicode scalar comparison failed semantic analysis";
+  let overflow=Opal_compiler.compile_source ~file:"constant-overflow.op" "fn bad(): u8 { return 200 + 100 } fn! main() { return 0 }" in
+  check (overflow.typed_ast=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "I0002")overflow.diagnostics)
+    "constant arithmetic overflow was not rejected at compile time";
+  let zero_division=Opal_compiler.compile_source ~file:"constant-zero.op" "fn bad(): i32 { return 10 / (3 - 3) } fn! main() { return 0 }" in
+  check (zero_division.typed_ast=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "C0001")zero_division.diagnostics)
+    "division by a constant expression evaluating to zero was not rejected";
+  let min_divided=Opal_compiler.compile_source ~file:"min-divided.op" "fn bad(): i8 { return -128 / -1 } fn! main() { return 0 }" in
+  check (min_divided.typed_ast=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "C0003")min_divided.diagnostics)
+    "signed minimum divided by -1 was not rejected at compile time";
+  let float_zero=Opal_compiler.compile_source ~file:"float-zero.op" "fn bad(): f64 { return 1.0 / (2.0 - 2.0) } fn! main() { return 0 }" in
+  check (float_zero.typed_ast=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "C0001")float_zero.diagnostics)
+    "floating division by a constant expression evaluating to zero was not rejected";
+  let bad_shift=Opal_compiler.compile_source ~file:"bad-shift.op" "fn bad(value: u8): u8 { return value << 8 } fn! main() { return 0 }" in
+  check (bad_shift.typed_ast=[] && List.exists(fun d->d.Opal_diagnostic.code=Some "C0002")bad_shift.diagnostics)
+    "constant shift by the operand width was not rejected";
+  let float_warning=Opal_compiler.compile_source ~file:"float-warning.op" "fn compare(value: f64): bool { return value == 0.1 } fn! main() { return 0 }" in
+  check (float_warning.diagnostics<>[] && List.exists(fun d->d.Opal_diagnostic.severity=Opal_diagnostic.Warning)float_warning.diagnostics)
+    "comparison against an inexact decimal float literal did not warn";
+  let exact_float=Opal_compiler.compile_source ~file:"exact-float.op" "fn compare(value: f64): bool { return value == 0.5 } fn! main() { return 0 }" in
+  check (not(List.exists(fun d->d.Opal_diagnostic.severity=Opal_diagnostic.Warning)exact_float.diagnostics))
+    "comparison against an exactly representable float literal produced a warning";
   let rounding=Opal_compiler.compile_source ~file:"rounding.op" "fn tie(): f32 { return 1.000000059604644775390626 } fn! main() { return 0 }" in
   check(rounding.diagnostics=[]) "valid f32 halfway-neighbor literal failed semantic analysis";
   let rounding_llvm=match Opal_llvm_backend.emit rounding.ir with Ok text->text|Error e->failwith e in

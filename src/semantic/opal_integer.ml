@@ -58,6 +58,53 @@ let default_type literals =
 
 let to_string literal=(if literal.Opal_ast.negative && literal_value literal<>"0" then "-" else "")^literal_value literal
 
+let add_magnitude a b =
+  let i=ref(String.length a-1) and j=ref(String.length b-1) and carry=ref 0 and out=Buffer.create(max(String.length a)(String.length b)+1) in
+  while !i>=0 || !j>=0 || !carry>0 do
+    let x=if !i>=0 then Char.code a.[!i]-48 else 0 and y=if !j>=0 then Char.code b.[!j]-48 else 0 in
+    let n=x+y+ !carry in Buffer.add_char out(Char.chr(48+n mod 10));carry:=n/10;decr i;decr j
+  done;
+  String.init (Buffer.length out)(fun k->Buffer.nth out (Buffer.length out-k-1))
+
+let subtract_magnitude a b =
+  (* Requires a >= b. *)
+  let i=ref(String.length a-1) and j=ref(String.length b-1) and borrow=ref 0 and out=Buffer.create(String.length a) in
+  while !i>=0 do
+    let x=Char.code a.[!i]-48- !borrow and y=if !j>=0 then Char.code b.[!j]-48 else 0 in
+    let n=x-y in Buffer.add_char out(Char.chr(48+(if n<0 then n+10 else n)));borrow:=if n<0 then 1 else 0;decr i;decr j
+  done;
+  normalize(String.init (Buffer.length out)(fun k->Buffer.nth out(Buffer.length out-k-1)))
+
+let multiply_magnitude a b =
+  let digits=Array.make(String.length a+String.length b) 0 in
+  for i=String.length a-1 downto 0 do for j=String.length b-1 downto 0 do
+    digits.(i+j+1)<-digits.(i+j+1)+(Char.code a.[i]-48)*(Char.code b.[j]-48)
+  done done;
+  for i=Array.length digits-1 downto 1 do digits.(i-1)<-digits.(i-1)+digits.(i)/10;digits.(i)<-digits.(i) mod 10 done;
+  normalize(String.init(Array.length digits)(fun i->Char.chr(48+digits.(i))))
+
+let signed_add (negative_a,a) (negative_b,b) =
+  let a=normalize a and b=normalize b in
+  if negative_a=negative_b then negative_a,add_magnitude a b
+  else let c=compare a b in if c=0 then false,"0" else if c>0 then negative_a,subtract_magnitude a b else negative_b,subtract_magnitude b a
+
+let signed_sub a (negative,b) = signed_add a (not negative,b)
+let signed_multiply (na,a) (nb,b) = (na<>nb),multiply_magnitude (normalize a) (normalize b)
+
+let divide_magnitude dividend divisor =
+  let divisor=normalize divisor in
+  if divisor="0" then invalid_arg "divide_magnitude by zero";
+  let quotient=Buffer.create(String.length dividend) and remainder=ref "0" in
+  String.iter(fun digit->
+    remainder:=normalize(!remainder ^ String.make 1 digit);
+    let q=ref 0 in while compare !remainder divisor>=0 do remainder:=subtract_magnitude !remainder divisor;incr q done;
+    Buffer.add_char quotient(Char.chr(48+ !q))) (normalize dividend);
+  normalize(Buffer.contents quotient),!remainder
+
+let signed_divide (negative_a,a) (negative_b,b) =
+  let q,r=divide_magnitude (normalize a) (normalize b) in
+  (negative_a<>negative_b && q<>"0",q),(negative_a && r<>"0",r)
+
 let type_to_string = function
   | Opal_ast.Signed bits->"i"^string_of_int bits
   | Opal_ast.Unsigned bits->"u"^string_of_int bits

@@ -9,7 +9,7 @@ let lex ~file source =
   let emit start kind=tokens:={Opal_token.kind;span={Opal_span.file;start_pos=start;end_pos=position()}}::!tokens in
   let is_word_start=function 'a'..'z'|'A'..'Z'|'_'->true|_->false in
   let is_word_char=function 'a'..'z'|'A'..'Z'|'0'..'9'|'_'->true|_->false in
-  let is_symbol=function '('|')'|'{'|'}'|'['|']'|','|':'|';'|'.'|'+'|'-'|'*'|'/'|'%'|'='|'!'|'<'|'>'|'&'|'|'|'?'|'@'|'#'|'$'|'\\'->true|_->false in
+  let is_symbol=function '('|')'|'{'|'}'|'['|']'|','|':'|';'|'.'|'+'|'-'|'*'|'/'|'%'|'='|'!'|'<'|'>'|'&'|'|'|'^'|'~'|'?'|'@'|'#'|'$'|'\\'->true|_->false in
   let starts_with_at text = let len=String.length text in !i+len<=n && String.sub source !i len=text in
   let is_number_char=function 'a'..'z'|'A'..'Z'|'0'..'9'|'_'|'.'->true|_->false in
   let scan_number ()=
@@ -58,7 +58,13 @@ let lex ~file source =
       | '"'->emit start (Quoted(Buffer.contents value))
       | '\\' when !i<n -> Buffer.add_char value '\\';Buffer.add_char value (advance());read_string()
       | c->Buffer.add_char value c;read_string() in read_string();loop()
-    | c when is_symbol c -> let start=position() in ignore(advance());emit start (Symbol(String.make 1 c));loop()
+    | c when is_symbol c ->
+      let start=position() in
+      let two_char=["==";"!=";"<=";">=";"<<";">>";"++";"--";"&&";"||"] in
+      (match List.find_opt starts_with_at two_char with
+       |Some symbol->ignore(advance());ignore(advance());emit start (Symbol symbol)
+       |None->ignore(advance());emit start (Symbol(String.make 1 c)));
+      loop()
     | c -> let start=position() in ignore(advance());
       while !i<n && Char.code source.[!i] land 0xC0 = 0x80 do ignore(advance()) done;
       diagnostics:=Opal_diagnostic.error ~span:{Opal_span.file;start_pos=start;end_pos=position()} (Printf.sprintf "unexpected character %C" c)::!diagnostics;loop()

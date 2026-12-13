@@ -21,7 +21,7 @@ let parse (tokens : Opal_token.t list) =
   let fail ?(code="P0001") message=fail_at ~code (current()).span message in
   let accept_symbol s=if kind()=Symbol s then Some(take()) else None in
   let expect_symbol s=match accept_symbol s with Some t->t|None->fail ~code:"P0002" (Printf.sprintf "expected '%s', found %s" s (Opal_token.describe(kind()))) in
-  let reserved=["fn";"return";"i8";"i16";"i32";"i64";"i128";"u8";"u16";"u32";"u64";"u128";"isize";"usize";"f32";"f64";"bool";"char";"void";"true";"false"] in
+  let reserved=["fn";"return";"and";"or";"not";"i8";"i16";"i32";"i64";"i128";"u8";"u16";"u32";"u64";"u128";"isize";"usize";"f32";"f64";"bool";"char";"void";"true";"false"] in
   let identifier ()=match take() with
     | {kind=Word name;_} when not(List.mem name reserved)->name
     | token->fail_at ~code:"P0003" token.span (Printf.sprintf "expected an identifier, found %s" (Opal_token.describe token.kind)) in
@@ -125,38 +125,117 @@ let parse (tokens : Opal_token.t list) =
     end else utf8_one raw in
     match decoded with Some cp->cp|None->fail_at ~code:"P0020" span "character literal must contain exactly one valid Unicode scalar value"
   in
-  let rec expression ()=match take() with
-    | {kind=Symbol "-";span=minus_span}->let operand=expression() in
-        let end_span=match operand with Integer x->x.span|Float x->x.span|Boolean(_,s)|Character(_,s)|Unary_negate(_,s)|Name(_,s)|Call(_,_,s)|Float_constant(_,_,s)->s in
-        Unary_negate(operand,cover minus_span end_span)
-    | {kind=Number spelling;span}->
+  let is_relational = function Equal|Not_equal|Less_than|Less_equal|Greater_than|Greater_equal->true|_->false in
+  let infix = function
+    |Symbol "*"->Some(Multiply,80)|Symbol "/"->Some(Divide,80)|Symbol "%"->Some(Remainder,80)
+    |Symbol "+"->Some(Add,70)|Symbol "-"->Some(Subtract,70)
+    |Symbol "<<"->Some(Shift_left,60)|Symbol ">>"->Some(Shift_right,60)
+    |Symbol "&"->Some(Bitwise_and,50)|Symbol "^"->Some(Bitwise_xor,50)|Symbol "|"->Some(Bitwise_or,50)
+    |Symbol "=="->Some(Equal,40)|Symbol "!="->Some(Not_equal,40)|Symbol "<"->Some(Less_than,40)
+    |Symbol "<="->Some(Less_equal,40)|Symbol ">"->Some(Greater_than,40)|Symbol ">="->Some(Greater_equal,40)
+    |Word "and"->Some(Logical_and,30)|Word "or"->Some(Logical_or,20)
+    |_->None
+  in
+  let rec parse_expression minimum =
+    let left=parse_prefix() in parse_tail left minimum
+  and parse_prefix () = match take() with
+    |{kind=Symbol "-";span}->let operand=parse_expression 90 in Unary_negate(operand,cover span (expression_span operand))
+    |{kind=Symbol "~";span}->let operand=parse_expression 90 in Unary(Bitwise_not,operand,cover span (expression_span operand))
+    |{kind=Word "not";span}->let operand=parse_expression 90 in Unary(Logical_not,operand,cover span (expression_span operand))
+    |{kind=Symbol "+";span}->fail_at ~code:"P0030" span "unary '+' is not part of Opal; write the value without it"
+    |{kind=Symbol ("++"|"--" as op);span}->fail_at ~code:"P0031" span ("'"^op^"' increment operators are not part of Opal")
+    |{kind=Symbol ("&&"|"||" as op);span}->fail_at ~code:"P0032" span ("logical operators use 'and' and 'or', not '"^op^"'")
+    |{kind=Symbol "!";span}->fail_at ~code:"P0032" span "logical negation uses 'not'; '!' is reserved for function effect permission"
+    |{kind=Symbol "(";span}->
+        let inner=parse_expression 0 in
+        let close=expect_symbol ")" in Grouped(inner,cover span close.span)
+    |{kind=Number spelling;span}->
         if is_float spelling then
           if not(valid_float spelling) then fail_at ~code:"P0023" span ("malformed floating-point literal "^spelling)
           else Float{spelling;hexadecimal=String.starts_with ~prefix:"0x" spelling;span}
         else (match decimal_integer_value spelling with
           |Ok digits->Integer{negative=false;digits;span}
           |Error message->fail_at ~code:"P0023" span message)
-    | {kind=Character_literal raw;span}->Character(decode_character raw span,span)
-    | {kind=Word "true";span}->Boolean(true,span)
-    | {kind=Word "false";span}->Boolean(false,span)
-    | {kind=Word ("f32"|"f64" as name);span} when accept_symbol "."<>None ->
+    |{kind=Character_literal raw;span}->Character(decode_character raw span,span)
+    |{kind=Word "true";span}->Boolean(true,span)
+    |{kind=Word "false";span}->Boolean(false,span)
+    |{kind=Word ("f32"|"f64" as name);span} when accept_symbol "."<>None ->
         let typ=if name="f32" then F32 else F64 in
         (match take() with
          |{kind=Word ("NAN"|"INFINITY" as member);_}->Float_constant(typ,member,span)
          |token->fail_at ~code:"P0021" token.span "expected NAN or INFINITY after floating-point type")
-    | {kind=Word name;span} when not(List.mem name reserved)->
+    |{kind=Word name;span} when not(List.mem name reserved)->
         if accept_symbol "("<>None then
           let rec arguments acc=match kind() with
-            | Symbol ")"->List.rev acc
-            | Eof->fail ~code:"P0012" "expected ')' after call arguments"
-            | _->let arg=expression() in (match kind() with Symbol ","->ignore(take());arguments(arg::acc)|Symbol ")"->List.rev(arg::acc)|_->fail ~code:"P0013" "expected ',' or ')' after call argument")
+            |Symbol ")"->List.rev acc
+            |Eof->fail ~code:"P0012" "expected ')' after call arguments"
+            |_ ->let arg=parse_expression 0 in
+                (match kind() with Symbol ","->ignore(take());arguments(arg::acc)|Symbol ")"->List.rev(arg::acc)|_->fail ~code:"P0013" "expected ',' or ')' after call argument")
           in
           let args=arguments [] in let close=expect_symbol ")" in Call(name,args,cover span close.span)
         else Name(name,span)
-    | token->fail_at ~code:"P0014" token.span (Printf.sprintf "expected a value, parameter name, or function call; found %s" (Opal_token.describe token.kind))
+    |token->fail_at ~code:"P0014" token.span (Printf.sprintf "expected a value, parameter name, or function call; found %s" (Opal_token.describe token.kind))
+  and parse_tail left minimum =
+    match infix(kind()) with
+    |Some(operator,precedence) when precedence>=minimum->
+        let token=take() in
+        if is_relational operator && (match left with Binary{operator=previous;_}->is_relational previous|_->false) then
+          fail_at ~code:"P0033" token.span "relational operators cannot be chained; combine comparisons explicitly with 'and'"
+        else
+          let right=parse_expression(precedence+1) in
+          let combined=Binary{left;operator;right;operator_span=token.span;span=cover(expression_span left)(expression_span right)} in
+          parse_tail combined minimum
+    |None when (match kind() with Symbol("++"|"--")->true|_->false)->
+        let token=take() in fail_at ~code:"P0031" token.span (Printf.sprintf "'%s' increment operators are not part of Opal" (match token.kind with Symbol s->s|_->""))
+    |None when (match kind() with Symbol("&&"|"||")->true|_->false)->
+        let token=take() in fail_at ~code:"P0032" token.span (Printf.sprintf "logical operators use 'and' and 'or', not '%s'" (match token.kind with Symbol s->s|_->""))
+    |None when kind()=Symbol "!"->fail ~code:"P0032" "logical negation uses 'not'; '!' is reserved for function effect permission"
+    |_->left
+  and expression_span = function
+    |Integer x->x.span|Float x->x.span|Boolean(_,s)|Character(_,s)|Unary_negate(_,s)|Unary(_,_,s)|Grouped(_,s)|Name(_,s)|Call(_,_,s)|Float_constant(_,_,s)->s
+    |Binary node->node.span
   in
-  let expression_span = function
-    | Integer x->x.span|Float x->x.span|Boolean(_,s)|Character(_,s)|Unary_negate(_,s)|Name(_,s)|Call(_,_,s)|Float_constant(_,_,s)->s
+  let expression ()=
+    let parsed=parse_expression 0 in
+    let rec validate_regions expression =
+      let arithmetic=ref false and bitwise=ref false and logical_and=ref false and logical_or=ref false in
+      let mask_operators=ref [] and mixed_span=ref None and logic_span=ref None and mask_span=ref None in
+      let mark_span (destination:Opal_span.t option ref) (span:Opal_span.t)=
+        match !destination with None->destination:=Some span|Some current when span.start_pos.offset>current.start_pos.offset->destination:=Some span|Some _->() in
+      let rec collect = function
+        |Grouped(inner,_)->validate_regions inner
+        |Call(_,arguments,_)->List.iter validate_regions arguments
+        |Unary_negate(operand,span)->arithmetic:=true;collect operand;ignore span
+        |Unary(Bitwise_not,operand,_)->bitwise:=true;collect operand
+        |Unary(Logical_not,operand,_)->collect operand
+        |Binary node->
+            (match node.operator with
+             |Add|Subtract|Multiply|Divide|Remainder->arithmetic:=true
+             |Shift_left|Shift_right->bitwise:=true
+             |Bitwise_and|Bitwise_xor|Bitwise_or->bitwise:=true;mask_operators:=node.operator::!mask_operators;mark_span mask_span node.operator_span
+             |Logical_and->logical_and:=true;mark_span logic_span node.operator_span
+             |Logical_or->logical_or:=true;mark_span logic_span node.operator_span
+             |Equal|Not_equal|Less_than|Less_equal|Greater_than|Greater_equal->());
+            if node.operator=Bitwise_and || node.operator=Bitwise_xor || node.operator=Bitwise_or then mark_span mixed_span node.operator_span;
+            collect node.left;collect node.right
+        |_ ->()
+      in
+      collect expression;
+      if !arithmetic && !bitwise then (
+        let span=Option.value ~default:(expression_span expression) !mixed_span in
+        report_at ~code:"P0034" span "arithmetic and bitwise operators cannot be mixed without explicit parentheses");
+      if !logical_and && !logical_or then (
+        let span=Option.value ~default:(expression_span expression) !logic_span in
+        report_at ~code:"P0035" span "'and' and 'or' cannot be mixed without explicit parentheses");
+      let distinct_mask_operators=List.mem Bitwise_and !mask_operators && List.mem Bitwise_xor !mask_operators ||
+        List.mem Bitwise_and !mask_operators && List.mem Bitwise_or !mask_operators ||
+        List.mem Bitwise_xor !mask_operators && List.mem Bitwise_or !mask_operators in
+      if distinct_mask_operators then (
+        let span=Option.value ~default:(expression_span expression) !mask_span in
+        report_at ~code:"P0036" span "different bitwise operators require explicit parentheses")
+    in
+    validate_regions parsed;
+    parsed
   in
   let starts_statement () =
     match kind() with

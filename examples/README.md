@@ -6,12 +6,16 @@ These `.op` examples use only syntax currently implemented by the compiler.
 
 `primitive-types.op` builds functions using the initial primitive types and literals. Its `main` calls a zero-sized `void` function through a `void` parameter, then exits with status `42`.
 
+`operators.op` covers arithmetic, shifts, bitwise operations, comparisons, and logical short-circuit syntax. Running it should exit with status `42`.
+
 ```sh
 dune exec opc -- check examples/hello.op
 dune exec opc -- check examples/orthogonality.op
 dune exec opc -- run examples/orthogonality.op
 dune exec opc -- check examples/primitive-types.op
 dune exec opc -- run examples/primitive-types.op
+dune exec opc -- check examples/operators.op
+dune exec opc -- run examples/operators.op
 dune exec opc -- emit-llvm examples/exit_code.op
 dune exec opc -- build -o /tmp/opal-exit-code examples/exit_code.op
 dune exec opc -- run examples/exit_code.op

@@ -50,8 +50,14 @@ let analyze ?(pointer_bits=Sys.word_size) (program : Opal_ast.program) =
         |Some typ when typ<>Unsigned 8->report ~span:f.name_span "main must return u8"
         |Some _->()
         |None->constrain f.name_span "inferred return type of main" (Opal_types.Variable info.return_type) (Opal_types.Integer_type(Unsigned 8))));
-  let literals=ref [] and float_variables=ref [] and unary_constraints=ref [] and runtime_integer_negations=ref [] and void_returns=ref [] in
+  let literals=ref [] and float_variables=ref [] and unary_constraints=ref [] and void_returns=ref [] in
+  let operator_constraints=ref [] and unary_operator_constraints=ref [] in
   let expression_types=Expression_table.create 128 in
+  let expression_span = function
+    |Integer literal->literal.span|Float literal->literal.span|Boolean(_,span)|Character(_,span)|Unary_negate(_,span)
+    |Unary(_,_,span)|Grouped(_,span)|Name(_,span)|Call(_,_,span)|Float_constant(_,_,span)->span
+    |Binary node->node.span
+  in
   let rec expression caller environment expr =
     let inferred=match expr with
     |Integer literal->let variable=fresh() in literals:=(variable,literal)::!literals;Opal_types.Variable variable
@@ -75,8 +81,27 @@ let analyze ?(pointer_bits=Sys.word_size) (program : Opal_ast.program) =
     |Unary_negate(operand,span)->
         let actual=expression caller environment operand in
         unary_constraints:=(actual,span)::!unary_constraints;
-        runtime_integer_negations:=(actual,span)::!runtime_integer_negations;
         actual
+    |Grouped(operand,_)->expression caller environment operand
+    |Unary(operator,operand,span)->
+        let actual=expression caller environment operand in
+        let result=match operator with
+          |Logical_not->constrain ~code:"T0010" span "operator 'not'" actual (Opal_types.Integer_type Bool); Opal_types.Integer_type Bool
+          |Bitwise_not->unary_operator_constraints:=(operator,actual,span)::!unary_operator_constraints;actual
+        in result
+    |Binary node->
+        let left=expression caller environment node.left and right=expression caller environment node.right in
+        operator_constraints:=(node.operator,left,right,node.left,node.right,node.operator_span)::!operator_constraints;
+        (match node.operator with
+         |Logical_and|Logical_or->
+             constrain ~code:"T0010" node.operator_span "logical operator left operand" left (Opal_types.Integer_type Bool);
+             constrain ~code:"T0010" node.operator_span "logical operator right operand" right (Opal_types.Integer_type Bool);
+             Opal_types.Integer_type Bool
+         |Equal|Not_equal|Less_than|Less_equal|Greater_than|Greater_equal->
+             constrain ~code:"T0011" node.operator_span "comparison operands" left right;
+             Opal_types.Integer_type Bool
+         |Shift_left|Shift_right->left
+         |_->constrain ~code:"T0011" node.operator_span "operator operands" left right;left)
     |Name(name,span)->(match Hashtbl.find_opt environment name with
         |Some variable->Opal_types.Variable variable
         |None->report ~code:"S0010" ~span (Printf.sprintf "unknown parameter or value '%s'" name);Opal_types.Integer_type(Signed 32))
@@ -88,7 +113,7 @@ let analyze ?(pointer_bits=Sys.word_size) (program : Opal_ast.program) =
              if List.length args<>Array.length callee.parameter_types then
                report ~code:"S0012" ~span (Printf.sprintf "function '%s' expects %d argument%s but received %d" name (Array.length callee.parameter_types) (if Array.length callee.parameter_types=1 then "" else "s") (List.length args));
              List.iteri(fun i actual->if i<Array.length callee.parameter_types then
-               let arg_span=match List.nth args i with Integer x->x.span|Float x->x.span|Boolean(_,s)|Character(_,s)|Unary_negate(_,s)|Name(_,s)|Call(_,_,s)|Float_constant(_,_,s)->s in
+               let arg_span=expression_span(List.nth args i) in
                constrain ~code:"S0013" arg_span (Printf.sprintf "argument %d to '%s'" (i+1) name) actual (Opal_types.Variable callee.parameter_types.(i)))argument_types;
              if caller.declaration.permission=Pure && callee.declaration.permission=General_effects then
                report ~code:"E0001" ~span (Printf.sprintf "pure function '%s' cannot call effectful function '%s'" caller.declaration.name name);
@@ -146,14 +171,103 @@ let analyze ?(pointer_bits=Sys.word_size) (program : Opal_ast.program) =
     |Some(Signed _|Isize|F32|F64)->()
     |Some typ->report ~code:"T0002" ~span ("unary '-' requires a signed integer or float, found "^Opal_integer.type_to_string typ)
     |None->())!unary_constraints;
-  List.iter(fun(term,span)->match Opal_types.resolve term with
-    |Some(Signed _|Isize)->report ~code:"T0004" ~span "runtime integer negation is deferred until integer overflow behavior is specified"
-    |_->())!runtime_integer_negations;
-  List.iter(fun(term,span)->if Opal_types.resolve term=Some Void then
-    report ~code:"S0026" ~span "a void function must use 'return' without an expression")!void_returns;
+  let is_integer = function Signed _|Unsigned _|Isize|Usize->true|_->false in
+  let is_float = function F32|F64->true|_->false in
+  let resolved_type term=Opal_types.resolve term in
   let effective_integer_type = function
     |Isize->Some(Signed pointer_bits)|Usize->Some(Unsigned pointer_bits)
     |((Signed _|Unsigned _) as t)->Some t|_->None in
+  List.iter(fun(operator,left,right,_left_expr,right_expr,span)->match resolved_type left,resolved_type right with
+    |Some l,Some r when l=r ->
+        let valid=match operator with
+        |Add|Subtract|Multiply|Divide->is_integer l||is_float l
+        |Remainder->is_integer l
+        |Shift_left|Shift_right->is_integer l && ((match r with Unsigned _|Usize->true|_->false) || (match right_expr with Integer literal->not literal.negative|_->false))
+        |Bitwise_and|Bitwise_xor|Bitwise_or->is_integer l
+        |Equal|Not_equal->is_integer l||is_float l||l=Bool||l=Char
+        |Less_than|Less_equal|Greater_than|Greater_equal->is_integer l||is_float l||l=Char
+        |Logical_and|Logical_or->l=Bool
+        in if not valid then report ~code:"T0012" ~span (Printf.sprintf "operator is not defined for %s operands" (Opal_integer.type_to_string l))
+    |Some l,Some r when (match operator with Shift_left|Shift_right->true|_->false) ->
+        if not(is_integer l && ((match r with Unsigned _|Usize->true|_->false) || (match right_expr with Integer literal->not literal.negative|_->false))) then
+          report ~code:"T0012" ~span "shift requires an integer left operand and an unsigned integer shift count"
+    |Some _,Some _->()
+    |_->())!operator_constraints;
+  List.iter(fun(operator,operand,span)->match resolved_type operand with
+    |Some typ when operator=Bitwise_not && not(is_integer typ)->report ~code:"T0012" ~span "bitwise '~' requires an integer operand"
+    |_->())!unary_operator_constraints;
+  let rec integer_constant = function
+    |Integer literal->Some(literal.negative,Opal_integer.literal_value literal)
+    |Grouped(inner,_)->integer_constant inner
+    |Unary_negate(inner,_)->Option.map(fun(negative,value)->(not negative && value<>"0",value))(integer_constant inner)
+    |Binary node->(match integer_constant node.left,integer_constant node.right with
+      |Some a,Some b->(try Some(match node.operator with
+        |Add->Opal_integer.signed_add a b|Subtract->Opal_integer.signed_sub a b|Multiply->Opal_integer.signed_multiply a b
+        |Divide->fst(Opal_integer.signed_divide a b)|Remainder->snd(Opal_integer.signed_divide a b)
+        |_->raise Exit)with _->None)
+      |_->None)
+    |_->None in
+  let rec float_constant = function
+    |Float literal->(try Some(float_of_string(String.concat ""(String.split_on_char '_' literal.spelling)))with _->None)
+    |Grouped(inner,_)->float_constant inner
+    |Unary_negate(inner,_)->Option.map (~-.) (float_constant inner)
+    |Binary node->(match float_constant node.left,float_constant node.right with
+      |Some a,Some b->(match node.operator with Add->Some(a+.b)|Subtract->Some(a-.b)|Multiply->Some(a*.b)|Divide->Some(a/.b)|_->None)
+      |_->None)
+    |Float_constant(_typ,name,_)->Some(if name="INFINITY" then infinity else nan)
+    |_->None in
+  let decimal_is_exact spelling =
+    let s=String.concat ""(String.split_on_char '_' spelling) in
+    if String.length s>=2 && String.sub s 0 2="0x" then true else
+    let mantissa,exponent=match String.index_opt s 'e' with Some i->String.sub s 0 i,(try int_of_string(String.sub s (i+1)(String.length s-i-1))with _->0)|None->(match String.index_opt s 'E' with Some i->String.sub s 0 i,(try int_of_string(String.sub s (i+1)(String.length s-i-1))with _->0)|None->s,0) in
+    let digits,scale=match String.index_opt mantissa '.' with Some i->String.sub mantissa 0 i ^ String.sub mantissa (i+1)(String.length mantissa-i-1),String.length mantissa-i-1-exponent|None->mantissa, -exponent in
+    if String.for_all(fun c->c='0')digits || scale<=0 then true else
+    let rec divide_fives value remaining =
+      if remaining=0 then true else
+      let n=ref 0 and result=Bytes.make(String.length value)'0' in
+      for i=0 to String.length value-1 do let v= !n*10+Char.code value.[i]-48 in Bytes.set result i(Char.chr(48+v/5));n:=v mod 5 done;
+      if !n<>0 then false else divide_fives (Opal_integer.normalize(Bytes.to_string result)) (remaining-1)
+    in divide_fives digits scale in
+  let rec inspect_constants expression =
+    (match expression with
+     |Binary node ->
+         inspect_constants node.left;inspect_constants node.right;
+         (match node.operator,Opal_types.resolve(Option.value ~default:(Opal_types.Integer_type(Signed 32))(Expression_table.find_opt expression_types node.left)),Opal_types.resolve(Option.value ~default:(Opal_types.Integer_type(Signed 32))(Expression_table.find_opt expression_types node.right)) with
+          |(Divide|Remainder),_,_ when (match integer_constant node.right with Some(_,d)->d="0"|_->false) ->
+              report ~code:"C0001" ~span:node.operator_span "division or remainder by a compile-time zero is not allowed"
+          |Divide,Some(F32|F64),Some(F32|F64) when (match float_constant node.right with Some f->f=0.|None->false) ->
+              report ~code:"C0001" ~span:node.operator_span "floating-point division by a compile-time zero is not allowed"
+          |_->());
+         (match node.operator,integer_constant node.left,integer_constant node.right,Expression_table.find_opt expression_types node.left with
+          |(Divide|Remainder),Some(true,left),Some(true,right),Some left_type when right="1" ->
+              (match Opal_types.resolve left_type with
+               |Some typ->(match effective_integer_type typ with
+                 |Some(Signed width) when left=Opal_integer.power_of_two(width-1)->report ~code:"C0003" ~span:node.operator_span "signed minimum divided or reduced by -1 overflows its result type"
+                 |_->())|None->())
+          |_->());
+         (match integer_constant expression,Expression_table.find_opt expression_types expression with
+          |Some(negative,digits),Some term->(match Opal_types.resolve term with
+             |Some typ->(match effective_integer_type typ with
+               |Some effective when not(Opal_integer.literal_fits effective {negative;digits;span=node.span})->report ~code:"I0002" ~span:node.span (Printf.sprintf "constant expression result %s does not fit %s" (if negative then "-"^digits else digits) (Opal_integer.type_to_string typ))
+               |_->())|None->())|_->());
+         (match node.operator,integer_constant node.right,Expression_table.find_opt expression_types node.left with
+          |(Shift_left|Shift_right),Some(false,count),Some left_type->
+              (match Opal_types.resolve left_type with
+               |Some typ->let width=match effective_integer_type typ with Some(Signed n|Unsigned n)->n|_->0 in
+                   if width>0 && Opal_integer.compare count(string_of_int width)>=0 then report ~code:"C0002" ~span:node.operator_span (Printf.sprintf "constant shift amount %s must be smaller than the operand width (%d bits)" count width)
+               |None->())
+          |_->());
+         (match node.operator with Equal|Not_equal ->
+            let risky expr=match expr with
+              |Float literal -> (try float_of_string(String.concat ""(String.split_on_char '_' literal.spelling))<>0. && not(decimal_is_exact literal.spelling) with _->false)
+              |Binary{operator=(Add|Subtract|Multiply|Divide);_}->true|_->false in
+            if risky node.left||risky node.right then warn ~code:"F0002" ~span:node.operator_span "exact equality comparison may be affected by floating-point rounding"
+          |_->())
+     |Grouped(inner,_)->inspect_constants inner|Unary(_,inner,_)|Unary_negate(inner,_)->inspect_constants inner
+     |Call(_,args,_)->List.iter inspect_constants args|_->()) in
+  List.iter(fun info->List.iter(function Return(Some expr,_)|Expression(expr,_)->inspect_constants expr|Block(body,_)->ignore body|_->())info.declaration.body)infos;
+  List.iter(fun(term,span)->if Opal_types.resolve term=Some Void then
+    report ~code:"S0026" ~span "a void function must use 'return' without an expression")!void_returns;
   List.iter(fun(variable,literal)->match Opal_types.resolve(Opal_types.Variable variable)with
     |Some typ->(match effective_integer_type typ with
        |Some effective when not(Opal_integer.literal_fits effective literal)->
@@ -183,6 +297,9 @@ let analyze ?(pointer_bits=Sys.word_size) (program : Opal_ast.program) =
       |Boolean(value,span)->Typed_boolean(value,span)
       |Character(scalar,span)->Typed_character(scalar,span)
       |Unary_negate(operand,span)->Typed_unary_negate(typed_expression operand,typ,span)
+      |Unary(operator,operand,span)->Typed_unary(operator,typed_expression operand,typ,span)
+      |Binary node->Typed_binary(typed_expression node.left,node.operator,typed_expression node.right,typ,node.span)
+      |Grouped(operand,_)->typed_expression operand
       |Name(name,span)->Typed_parameter(name,typ,span)
       |Call(name,args,span)->Typed_call(name,List.map typed_expression args,typ,span)
       |Float_constant(typ,name,span)->Typed_float_constant(typ,name,span)

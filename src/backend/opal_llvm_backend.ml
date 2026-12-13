@@ -9,11 +9,18 @@ let llvm_name name = "%opal.arg." ^ name
 let float_constant typ spelling =
   if typ=Opal_ir.F32 then Opal_float.llvm_constant_f32 spelling else Opal_float.llvm_constant_f64 spelling
 
-let emit_for_target target (module_ : Opal_ir.module_) =
+let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
   match Opal_ir.verify module_ with
   | Error errors -> Error (String.concat "; " errors)
   | Ok () ->
     let out = Buffer.create 1024 in
+    let current_block=ref "entry" and block_id=ref 0 in
+    let fresh_block prefix=let id= !block_id in incr block_id;prefix^string_of_int id in
+    let emit_trap_if buffer condition = if runtime_checks then begin
+      let trap=fresh_block "opal.trap." and continue=fresh_block "opal.cont." in
+      Buffer.add_string buffer (Printf.sprintf "  br i1 %s, label %%%s, label %%%s\n%s:\n  call void @llvm.trap()\n  unreachable\n%s:\n" condition trap continue trap continue);
+      current_block:=continue
+    end in
     Buffer.add_string out "; Opal LLVM backend output\n";
     (match target with
      | Opal_target.Hosted -> ()
@@ -23,6 +30,7 @@ let emit_for_target target (module_ : Opal_ir.module_) =
      | Riscv64_qemu_virt -> Buffer.add_string out "target triple = \"riscv64-unknown-none-elf\"\n"
      | Armv7_qemu_virt -> Buffer.add_string out "target triple = \"armv7a-none-eabi\"\n"
      | Aarch64_qemu_virt -> Buffer.add_string out "target triple = \"aarch64-unknown-none-elf\"\n");
+    if runtime_checks then Buffer.add_string out "declare void @llvm.trap()\n";
     let rec expressions buffer temp functions expression =
       let fresh () = let id = !temp in incr temp; "%opal.tmp." ^ string_of_int id in
       match expression with
@@ -36,8 +44,110 @@ let emit_for_target target (module_ : Opal_ir.module_) =
           let dst=fresh() in
           (match typ with
            | Opal_ir.F32|Opal_ir.F64 -> Buffer.add_string buffer (Printf.sprintf "  %s = fneg %s %s\n" dst (llvm_type target typ) (String.sub value (String.index value ' '+1) (String.length value-String.index value ' '-1)))
+           | (Opal_ir.Signed _|Opal_ir.Isize) when runtime_checks ->
+               let width=match typ with Opal_ir.Signed n->n|_->Opal_target.pointer_bits target in
+               let narrow=llvm_type target typ and wide="i"^string_of_int(width*2) in
+               let raw=String.sub value (String.index value ' '+1) (String.length value-String.index value ' '-1) in
+               let extended=fresh() and negated=fresh() and reduced=fresh() and restored=fresh() and overflow=fresh() in
+               Buffer.add_string buffer (Printf.sprintf "  %s = sext %s %s to %s\n  %s = sub %s 0, %s\n  %s = trunc %s %s to %s\n  %s = sext %s %s to %s\n  %s = icmp ne %s %s, %s\n"
+                 extended narrow raw wide negated wide extended reduced wide negated narrow restored narrow reduced wide overflow wide restored negated);
+               emit_trap_if buffer overflow;Buffer.add_string buffer (Printf.sprintf "  %s = trunc %s %s to %s\n" dst wide negated narrow)
            | _ -> Buffer.add_string buffer (Printf.sprintf "  %s = sub %s 0, %s\n" dst (llvm_type target typ) (String.sub value (String.index value ' '+1) (String.length value-String.index value ' '-1))));
           llvm_type target typ ^ " " ^ dst
+      | Opal_ir.Unary {operator;operand;typ;_} ->
+          let value=expressions buffer temp functions operand in
+          let raw=String.sub value (String.index value ' '+1) (String.length value-String.index value ' '-1) in
+          let dst=fresh() in
+          (match operator with
+           | Opal_ir.Bitwise_not -> Buffer.add_string buffer (Printf.sprintf "  %s = xor %s %s, -1\n" dst (llvm_type target typ) raw)
+           | Opal_ir.Logical_not -> Buffer.add_string buffer (Printf.sprintf "  %s = xor i1 %s, true\n" dst raw));
+          llvm_type target typ ^ " " ^ dst
+      | Opal_ir.Binary {left;operator;right;typ;_} when operator<>Opal_ir.Logical_and && operator<>Opal_ir.Logical_or ->
+          let lhs=expressions buffer temp functions left in
+          let rhs=expressions buffer temp functions right in
+          let raw v=String.sub v (String.index v ' '+1) (String.length v-String.index v ' '-1) in
+          let operand_type=llvm_type target (Opal_ir.expression_type left) in
+          let dst=fresh() in
+          let floating=match Opal_ir.expression_type left with Opal_ir.F32|Opal_ir.F64->true|_->false in
+          let signed=match Opal_ir.expression_type left with Opal_ir.Signed _|Opal_ir.Isize->true|_->false in
+          let opcode=match operator with
+          | Add->if floating then "fadd" else "add" | Subtract->if floating then "fsub" else "sub"
+          | Multiply->if floating then "fmul" else "mul" | Divide->if floating then "fdiv" else if signed then "sdiv" else "udiv"
+          | Remainder->if signed then "srem" else "urem" | Shift_left->"shl" | Shift_right->if signed then "ashr" else "lshr"
+          | Bitwise_and->"and"|Bitwise_xor->"xor"|Bitwise_or->"or"
+          | Equal|Not_equal|Less_than|Less_equal|Greater_than|Greater_equal->"icmp"
+          | Logical_and|Logical_or->assert false in
+          let (result_type,opname,operand_type)=match operator with
+          | Equal|Not_equal|Less_than|Less_equal|Greater_than|Greater_equal ->
+              let pred=match operator with
+              |Equal->if floating then "oeq" else "eq"|Not_equal->if floating then "une" else "ne"
+              |Less_than->if floating then "olt" else if signed then "slt" else "ult"
+              |Less_equal->if floating then "ole" else if signed then "sle" else "ule"
+              |Greater_than->if floating then "ogt" else if signed then "sgt" else "ugt"
+              |Greater_equal->if floating then "oge" else if signed then "sge" else "uge"|_->assert false in
+              "i1",(if floating then "fcmp "^pred else "icmp "^pred),operand_type
+          |_ -> llvm_type target typ,opcode,operand_type in
+          (match operator with
+           |Divide|Remainder when runtime_checks && not floating ->
+               let zero=fresh() in Buffer.add_string buffer (Printf.sprintf "  %s = icmp eq %s %s, 0\n" zero operand_type (raw rhs));
+               let signed_integer=match Opal_ir.expression_type left with Opal_ir.Signed _|Opal_ir.Isize->true|_->false in
+               if signed_integer then begin
+                 let width=match Opal_ir.expression_type left with Opal_ir.Signed n->n|_->Opal_target.pointer_bits target in
+                 let minimum="-"^Opal_integer.power_of_two(width-1) in
+                 let is_min=fresh() and is_neg_one=fresh() and overflow=fresh() and invalid=fresh() in
+                 Buffer.add_string buffer (Printf.sprintf "  %s = icmp eq %s %s, %s\n  %s = icmp eq %s %s, -1\n  %s = and i1 %s, %s\n  %s = or i1 %s, %s\n"
+                   is_min operand_type (raw lhs) minimum is_neg_one operand_type (raw rhs) overflow is_min is_neg_one invalid zero overflow);
+                 emit_trap_if buffer invalid
+               end else emit_trap_if buffer zero
+           |Shift_left|Shift_right ->
+               let width=match Opal_ir.expression_type left with Signed n|Unsigned n->n|Isize|Usize->Opal_target.pointer_bits target|_->assert false in
+               let shift_type=llvm_type target (Opal_ir.expression_type right) in
+               let count=raw rhs in
+               let too_large=fresh() in
+               Buffer.add_string buffer (Printf.sprintf "  %s = icmp uge %s %s, %d\n" too_large shift_type count width);
+               emit_trap_if buffer too_large;
+               let shift_count=if shift_type=operand_type then count else
+                 let cast=fresh() in
+                 let source_width=try int_of_string(String.sub shift_type 1 (String.length shift_type-1)) with _->width in
+                 let target_width=width in
+                 let cast_op=if source_width>target_width then "trunc" else "zext" in
+                 Buffer.add_string buffer (Printf.sprintf "  %s = %s %s %s to %s\n" cast cast_op shift_type count operand_type);cast in
+               let computed=fresh() in
+               Buffer.add_string buffer (Printf.sprintf "  %s = %s %s %s, %s\n" computed opname operand_type (raw lhs) shift_count);
+               let fallback=if operator=Shift_right && signed then
+                 let sign=fresh() in Buffer.add_string buffer (Printf.sprintf "  %s = ashr %s %s, %d\n" sign operand_type (raw lhs) (width-1));sign
+                 else "0" in
+               Buffer.add_string buffer (Printf.sprintf "  %s = select i1 %s, %s %s, %s %s\n" dst too_large operand_type fallback operand_type computed)
+           |(Add|Subtract|Multiply) when runtime_checks && not floating ->
+               let width=match Opal_ir.expression_type left with Signed n|Unsigned n->n|Isize|Usize->Opal_target.pointer_bits target|_->assert false in
+               let wide="i"^string_of_int(width*2) in
+               let signed_integer=match Opal_ir.expression_type left with Signed _|Isize->true|_->false in
+               let extend=if signed_integer then "sext" else "zext" in
+               let lhs_w=fresh() and rhs_w=fresh() and result_w=fresh() and narrow=fresh() and restored=fresh() and overflow=fresh() in
+               Buffer.add_string buffer (Printf.sprintf "  %s = %s %s %s to %s\n  %s = %s %s %s to %s\n  %s = %s %s %s, %s\n  %s = trunc %s %s to %s\n  %s = %s %s %s to %s\n  %s = icmp ne %s %s, %s\n"
+                 lhs_w extend operand_type (raw lhs) wide rhs_w extend operand_type (raw rhs) wide result_w opname wide lhs_w rhs_w narrow wide result_w operand_type restored extend operand_type narrow wide overflow wide restored result_w);
+               emit_trap_if buffer overflow;
+               Buffer.add_string buffer (Printf.sprintf "  %s = trunc %s %s to %s\n" dst wide result_w operand_type)
+           |_->Buffer.add_string buffer (Printf.sprintf "  %s = %s %s %s, %s\n" dst opname operand_type (raw lhs) (raw rhs)));
+          result_type ^ " " ^ dst
+      | Opal_ir.Binary {left;operator=(Opal_ir.Logical_and|Opal_ir.Logical_or as operator);right;_} ->
+          let lhs=expressions buffer temp functions left in
+          let lhs_raw=String.sub lhs (String.index lhs ' '+1) (String.length lhs-String.index lhs ' '-1) in
+          let lhs_block= !current_block and rhs_block=fresh_block "opal.logic.rhs." and merge_block=fresh_block "opal.logic.merge." in
+          let short_value=if operator=Opal_ir.Logical_and then "false" else "true" in
+          let (yes,no)=if operator=Opal_ir.Logical_and then rhs_block,merge_block else merge_block,rhs_block in
+          Buffer.add_string buffer (Printf.sprintf "  br i1 %s, label %%%s, label %%%s\n" lhs_raw yes no);
+          Buffer.add_string buffer (rhs_block^":\n");current_block:=rhs_block;
+          let rhs=expressions buffer temp functions right in
+          let rhs_raw=String.sub rhs (String.index rhs ' '+1) (String.length rhs-String.index rhs ' '-1) in
+          let rhs_end= !current_block in
+          Buffer.add_string buffer (Printf.sprintf "  br label %%%s\n%s:\n" merge_block merge_block);
+          current_block:=merge_block;
+          let dst=fresh() in
+          let short_predecessor=if operator=Opal_ir.Logical_and then lhs_block else lhs_block in
+          Buffer.add_string buffer (Printf.sprintf "  %s = phi i1 [ %s, %%%s ], [ %s, %%%s ]\n" dst short_value short_predecessor rhs_raw rhs_end);
+          "i1 "^dst
+      | Opal_ir.Binary _ -> assert false
       | Opal_ir.Parameter {name;typ;_} -> if typ=Opal_ir.Void then "" else llvm_type target typ ^ " " ^ llvm_name name
       | Opal_ir.Call {callee;arguments;typ;_} ->
           let target_fn=List.find_opt(fun (fn:Opal_ir.function_)->fn.name=callee)functions in
@@ -51,6 +161,7 @@ let emit_for_target target (module_ : Opal_ir.module_) =
             llvm_type target typ ^ " " ^ dst
     in
     List.iter (fun (fn : Opal_ir.function_) ->
+      current_block:="entry";block_id:=0;
       let params = fn.parameters |> List.filter(fun p->p.Opal_ir.typ<>Opal_ir.Void) |> List.map (fun p -> llvm_type target p.Opal_ir.typ ^ " " ^ llvm_name p.name) |> String.concat ", " in
       Buffer.add_string out (Printf.sprintf "define %s %s(%s) {\nentry:\n" (llvm_type target fn.result) (symbol fn.name) params);
       let terminated = ref false and temp = ref 0 in
@@ -79,6 +190,6 @@ let emit_for_target target (module_ : Opal_ir.module_) =
 
 let emit module_ = emit_for_target Opal_target.Hosted module_
 
-let backend_for target = {Opal_backend.name="llvm-" ^ Opal_target.to_string target;
-  emit=(fun module_ -> match emit_for_target target module_ with Ok text -> Ok (Opal_backend.Llvm_ir text) | Error message -> Error message)}
+let backend_for ?(runtime_checks=true) target = {Opal_backend.name="llvm-" ^ Opal_target.to_string target;
+  emit=(fun module_ -> match emit_for_target ~runtime_checks target module_ with Ok text -> Ok (Opal_backend.Llvm_ir text) | Error message -> Error message)}
 let backend = backend_for Opal_target.Hosted

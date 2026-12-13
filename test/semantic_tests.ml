@@ -96,8 +96,8 @@ let ()=
     "floating literal overflow for f32 was not rejected";
   check (has_code "T0003" (primitive "fn wrong_type(): u8 { return 3.14 } fn! main() { return 0 }" ).diagnostics)
     "floating literal was accepted with an integer type";
-  check (has_code "T0004" (primitive "fn negate(value: i32): i32 { return -value } fn! main() { return 0 }" ).diagnostics)
-    "runtime integer negation was accepted before its overflow behavior was specified";
+  check (not(errors (primitive "fn negate(value: i32): i32 { return -value } fn! main() { return 0 }" ).diagnostics))
+    "runtime integer negation was rejected despite the checked backend implementation";
   ignore(check_primitive "fn identity(value: bool): bool { return value } fn rocket(): char { return '\\u{1F680}' } fn! main() { return 0 }");
   List.iter(fun source->check(errors(primitive ("fn! main() { return "^source^" }" )).diagnostics) ("invalid character literal was accepted: "^source))
     ["''";"'ab'";"'\\q'";"'\\x41'";"'\\u{D800}'";"'\\u{110000}'";"'\\077'"];

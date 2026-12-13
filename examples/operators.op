@@ -1,0 +1,15 @@
+fn calculate(a: u8, b: u8): u8 {
+    return ((a << 3) + (b * 2)) ^ 0
+}
+
+fn is_less(a: i32, b: i32): bool {
+    return a < b
+}
+
+fn both(a: bool, b: bool): bool {
+    return a and b
+}
+
+fn! main() {
+    return calculate(5, 1)
+}

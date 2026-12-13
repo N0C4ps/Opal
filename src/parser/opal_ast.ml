@@ -4,8 +4,18 @@ type integer_type = primitive_type
 type parameter = { name : string; typ : primitive_type option; span : Opal_span.t }
 type integer_literal = { negative : bool; digits : string; span : Opal_span.t }
 type float_literal = { spelling : string; hexadecimal : bool; span : Opal_span.t }
+type unary_operator = Bitwise_not | Logical_not
+type binary_operator =
+  | Add | Subtract | Multiply | Divide | Remainder
+  | Shift_left | Shift_right | Bitwise_and | Bitwise_xor | Bitwise_or
+  | Equal | Not_equal | Less_than | Less_equal | Greater_than | Greater_equal
+  | Logical_and | Logical_or
 type expression = Integer of integer_literal | Float of float_literal | Boolean of bool * Opal_span.t
   | Character of int * Opal_span.t | Unary_negate of expression * Opal_span.t
+  | Unary of unary_operator * expression * Opal_span.t
+  | Binary of { left : expression; operator : binary_operator; right : expression;
+                operator_span : Opal_span.t; span : Opal_span.t }
+  | Grouped of expression * Opal_span.t
   | Name of string * Opal_span.t | Call of string * expression list * Opal_span.t
   | Float_constant of primitive_type * string * Opal_span.t
 type statement = Block of statement list * Opal_span.t | Return of expression option * Opal_span.t
@@ -27,6 +37,8 @@ type typed_expression =
   | Typed_float of float_literal * primitive_type
   | Typed_boolean of bool * Opal_span.t | Typed_character of int * Opal_span.t
   | Typed_unary_negate of typed_expression * primitive_type * Opal_span.t
+  | Typed_unary of unary_operator * typed_expression * primitive_type * Opal_span.t
+  | Typed_binary of typed_expression * binary_operator * typed_expression * primitive_type * Opal_span.t
   | Typed_parameter of string * primitive_type * Opal_span.t
   | Typed_call of string * typed_expression list * primitive_type * Opal_span.t
   | Typed_float_constant of primitive_type * string * Opal_span.t

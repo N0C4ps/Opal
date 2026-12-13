@@ -14,6 +14,16 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Typed_boolean (value,span) -> Opal_ir.Boolean_constant {value;span}
     | Opal_ast.Typed_character (scalar,span) -> Opal_ir.Character_constant {scalar;span}
     | Opal_ast.Typed_unary_negate (operand,typ,span) -> Opal_ir.Unary_negate {operand=expression operand;typ=integer_type typ;span}
+    | Opal_ast.Typed_unary (operator,operand,typ,span) ->
+        let operator=match operator with Opal_ast.Bitwise_not->Opal_ir.Bitwise_not|Logical_not->Logical_not in
+        Opal_ir.Unary {operator;operand=expression operand;typ=integer_type typ;span}
+    | Opal_ast.Typed_binary (left,operator,right,typ,span) ->
+        let operator=match operator with
+        |Opal_ast.Add->Opal_ir.Add|Subtract->Subtract|Multiply->Multiply|Divide->Divide|Remainder->Remainder
+        |Shift_left->Shift_left|Shift_right->Shift_right|Bitwise_and->Bitwise_and|Bitwise_xor->Bitwise_xor|Bitwise_or->Bitwise_or
+        |Equal->Equal|Not_equal->Not_equal|Less_than->Less_than|Less_equal->Less_equal|Greater_than->Greater_than|Greater_equal->Greater_equal
+        |Logical_and->Logical_and|Logical_or->Logical_or in
+        Opal_ir.Binary {left=expression left;operator;right=expression right;typ=integer_type typ;span}
     | Opal_ast.Typed_parameter (name, typ, span) -> Opal_ir.Parameter {name;typ=integer_type typ;span}
     | Opal_ast.Typed_call (callee, arguments, typ, span) ->
         Opal_ir.Call {callee;arguments=List.map expression arguments;typ=integer_type typ;span}

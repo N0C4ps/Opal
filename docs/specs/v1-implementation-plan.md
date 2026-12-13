@@ -7,7 +7,7 @@ Este plano agrupa a primeira versão em cinco etapas. Cada etapa tem objetivos v
 - Funções puras (`fn`) e funções com permissão geral para efeitos (`fn!`).
 - Declarações de função, parâmetros, tipo de retorno explícito ou inferido, blocos, escopos e `return`.
 - Tipos inteiros fixos `i8`–`i128` e `u8`–`u128`, além de `isize`/`usize` por alvo.
-- Tipos primitivos `f32`, `f64`, `bool`, `char` Unicode e `void`.
+- Tipos primitivos `f32`, `f64`, `bool`, `char` Unicode e `void`, com expressões e operadores conforme [expressions-and-operators.md](expressions-and-operators.md).
 - Literais inteiros decimais, hexadecimais, binários e octais; literais float decimais/hexadecimais; escapes básicos e Unicode para `char`.
 - `main` como função de entrada `fn!`, com retorno `u8`, explícito ou inferido.
 - Código de saída no ambiente hospedado e entrega do retorno de `main` ao handler de alvo no bare metal.
@@ -15,7 +15,7 @@ Este plano agrupa a primeira versão em cinco etapas. Cada etapa tem objetivos v
 - Nomes ASCII e padrão GEMlang para nomenclatura, warnings de estilo e `opc --strict`.
 - Backend LLVM inicial, IR independente de LLVM e geração/linkagem de executáveis nativos.
 
-Módulos, sobrecarga, strings (incluindo raw strings), operações aritméticas gerais, arrays, memória dinâmica e ferramentas completas de documentação/LSP ficam fora deste recorte.
+Módulos, sobrecarga, strings (incluindo raw strings), arrays, memória dinâmica e ferramentas completas de documentação/LSP ficam fora deste recorte.
 
 ## Etapa 1 — Implementar o frontend já especificado
 
@@ -29,7 +29,7 @@ Se um detalhe puramente mecânico do parser exigir uma escolha não registrada, 
 
 ## Etapa 2 — Escopos, tipos, inferência e efeitos
 
-**Status:** análise semântica implementada para o recorte atual, incluindo inferência, efeitos, limites de inteiros, arredondamento de literais float, validação de escalares `char`, separação de `bool`, retornos `void` e largura `isize`/`usize` por alvo. O AST ainda não inclui declarações locais, então a análise de escopo cobre parâmetros e blocos aninhados.
+**Status:** análise semântica implementada para o recorte atual, incluindo inferência, efeitos, limites de inteiros, arredondamento de literais float, validação de escalares `char`, separação de `bool`, retornos `void`, operadores, dobra de constantes e largura `isize`/`usize` por alvo. O AST ainda não inclui declarações locais, então a análise de escopo cobre parâmetros e blocos aninhados.
 
 Adicionar a tabela global de funções, unicidade de nomes e análise dos escopos locais. Resolver tipos conhecidos globalmente, validar argumentos e retornos, aplicar o contrato especial de `main`, rejeitar overflow comprovável em compilação e verificar a fronteira pura/efeituosa (`fn`/`fn!`). Emitir warnings de estilo e promovê-los a erros com `--strict`.
 
@@ -37,7 +37,7 @@ Adicionar a tabela global de funções, unicidade de nomes e análise dos escopo
 
 ## Etapa 3 — IR própria, LLVM e contratos de alvo
 
-**Status:** IR independente tipada, lowering e verificação estrutural independente de backend implementados para os tipos primitivos atuais. A prova local compila e executa os perfis bare metal com funções de todas as famílias primitivas; o workflow GitHub Actions mantém jobs separados para Linux/Windows via Wine, macOS e os seis perfis QEMU. WebAssembly permanece fora do escopo.
+**Status:** IR independente tipada, lowering e verificação estrutural implementados para tipos primitivos e operadores. LLVM já gera operações, comparações, shifts com resultado definido fora da largura e curto-circuito real. Checks de runtime são padrão, com `--no-runtime-checks` independente de `-O0`–`-O3`; falta executar a matriz de compatibilidade completa com provas específicas de operadores. O workflow GitHub Actions mantém jobs separados para Linux/Windows via Wine, macOS e os seis perfis QEMU. WebAssembly permanece fora do escopo.
 
 Definir uma IR que modele as operações e os efeitos da Opal, sem usar tipos de LLVM na sua representação pública. Implementar AST → IR, verificação da IR e um backend LLVM substituível. Integrar o linker e gerar executáveis.
 
@@ -62,3 +62,39 @@ Usar a Opal em programas pequenos e variados, procurando casos em que a linguage
 ## Infraestrutura já iniciada
 
 O projeto já tem módulos separados, um motor de diagnósticos com spans, notes e warnings, `--strict`, reconhecimento lexical de comentários, parser e análise semântica de funções, tipos inteiros, inferência global, efeitos, escopos de parâmetros e nomes. A AST tipada é convertida para uma IR própria antes de passar pelo backend LLVM.
+
+## Próxima etapa — Expressões e operadores
+
+A sintaxe e as regras dos operadores estão registradas em [expressions-and-operators.md](expressions-and-operators.md). A implementação será feita em quatro etapas incrementais; cada etapa adiciona regressões antes de avançar para a seguinte.
+
+### 1. Lexer, parser e AST de expressões
+
+Adicionar tokens e nós de AST para os operadores aritméticos, relacionais, lógicos e bit a bit. Implementar agrupamento por parênteses e a tabela fechada de precedência/associatividade. O parser deve rejeitar operadores proibidos (`+` unário, `++`, `--`), encadeamento relacional e misturas que exigem parênteses. Preservar spans para apontar o operador ou agrupamento inválido.
+
+Chamada já existe na gramática. Índices `[]` e acesso a campo/método `.` permanecem reservados para etapas futuras, junto com arrays e tipos que os usem.
+
+**Critério de saída:** testes de parse para cada operador isolado e combinações válidas; rejeições para todas as misturas sem parênteses, precedências incorretas e operandos ausentes; ASTs comprovam associatividade e agrupamento exatamente conforme a tabela.
+
+### 2. Tipagem, inferência e avaliação em compilação
+
+Expandir a AST tipada e a análise semântica com os contratos por operador: tipos idênticos nos operandos, matriz de comparação por tipo, booleanos estritos, restrições de shifts, negação válida e adaptações contextuais de literais. Diagnosticar comparações encadeadas, `%` em floats e operações entre tipos incompatíveis.
+
+Adicionar avaliação de expressões constantes para rejeitar overflow inteiro conhecido, divisor constante zero e deslocamentos constantes fora da largura. Para floats, detectar divisão por qualquer expressão constante cujo valor seja zero. Emitir o warning cirúrgico de igualdade float apenas nos casos descritos na spec. A regra para constantes nomeadas será integrada à infraestrutura de constantes quando ela existir; a sintaxe de declaração de constantes ainda não faz parte do frontend.
+
+**Critério de saída:** matriz de testes válidos/inválidos por tipo e operador; limites para cada largura até `i128`/`u128` e por alvo para `isize`/`usize`; casos de NaN e zeros com sinal; dobra de constantes; mensagens e spans estáveis; warnings exatos sem avisos nos casos excluídos.
+
+### 3. IR independente e lowering
+
+Estender a IR própria com operações aritméticas, comparações, operadores bit a bit, shifts e negação. Atualizar o verificador da IR para validar tipos e regras de largura sem depender de LLVM.
+
+Representar curto-circuito como fluxo condicional na IR: `and` não avalia o lado direito quando o esquerdo é falso; `or` não avalia o lado direito quando o esquerdo é verdadeiro. A representação deve preservar avaliação da esquerda para a direita e permitir outros backends no futuro.
+
+**Critério de saída:** testes diretos da IR, testes AST→IR para cada operador e testes estruturais demonstrando que o lado direito de `and`/`or` fica em um bloco condicional, sem execução antecipada.
+
+### 4. LLVM, runtime checks, CLI e provas por alvo
+
+Emitir LLVM para todos os operadores e preservar a semântica da Opal, incluindo predicados IEEE 754, comparação de `char` por escalar Unicode, complemento de dois, shifts determinísticos fora da largura em otimização máxima e curto-circuito real. Implementar falhas controladas em builds de depuração/verificação para overflow inteiro, divisão inteira por zero e shift de runtime fora da largura. Float em runtime permanece IEEE 754; divisor float provado zero é rejeitado antes do codegen.
+
+Definir como a CLI seleciona builds com checks e builds de otimização máxima, sem confundir automaticamente otimização LLVM com a semântica de runtime. Integrar traps/falhas controladas aos alvos hospedados e bare-metal. Criar exemplos `.op` que retornem `bool` ou usem o código de saída de `main` para provar os resultados, sem depender de `if` ou impressão.
+
+**Critério de saída:** `dune build @all`, `dune runtest --force`, execução de programas de prova e validação dos alvos Linux ELF, Windows PE/COFF via Wine, macOS e os seis perfis bare-metal no CI. Testes devem cobrir os dois modos de runtime, resultados de exit code, falhas controladas e casos de curto-circuito observáveis.
