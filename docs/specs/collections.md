@@ -1,6 +1,6 @@
 # Estruturas de dados fundamentais e coleções iniciais
 
-**Status:** rascunho aberto. Nada abaixo está decidido nem implementado; este documento existe para registrar as decisões sobre as primeiras coleções antes de qualquer código. Cada seção marcada como **Decisão pendente** espera a definição do autor.
+**Status:** rascunho aberto. Só o escopo da seção 1 está decidido; nada está implementado e as demais seções ainda são perguntas; este documento existe para registrar as decisões sobre as primeiras coleções antes de qualquer código. As especificações detalhadas de cada coleção serão acrescentadas pelo autor.
 
 ## Ponto de partida
 
@@ -14,20 +14,20 @@ Restrições já estabelecidas que a especificação deve respeitar:
 - Os critérios de [FILOSOFIA.md](../../FILOSOFIA.md) valem para qualquer escolha: ortogonalidade, explicitude equilibrada, padronização, segurança (sem buffer overflow nem ausência de valor silenciosa), abstração sem custo e previsibilidade.
 - Os seis perfis bare metal não têm alocador: toda coleção inicial precisa funcionar sem ele.
 
-## Decisões pendentes
+## Decisões
 
 ### 1. Quais coleções entram agora
 
-Marque ou substitua:
+**Decisão:** as coleções iniciais são exatamente quatro, todas de valor, sem alocação dinâmica:
 
-- [ ] Tupla (`(T1, T2, ...)`, posicional)
-- [ ] Estrutura nomeada (`struct`, campos nomeados)
-- [ ] Array de tamanho fixo (`[T; N]`)
-- [ ] Fatia (visão de leitura/escrita sobre parte de um array, sem posse)
-- [ ] Enumeração (`enum`), com ou sem dados associados
-- [ ] Outras:
+- **Tuplas.**
+- **Arrays de tamanho fixo.**
+- **Slices (visões contíguas).**
+- **Bitsets estáticos.**
 
-Para cada uma: o nome da construção e a ordem de implementação.
+Cada uma terá sua própria seção de especificação detalhada, escrita pelo autor, abaixo. A ordem de implementação será definida depois que as quatro estiverem especificadas.
+
+**Fora do escopo desta etapa:** listas dinâmicas, `Vec`, mapas de hash e demais coleções que dependem de alocação. Elas pertencem à biblioteca padrão, que virá depois, já com alocação e o modelo de memória. `struct` e `enum` também não fazem parte desta lista.
 
 ### 2. Sintaxe
 
@@ -82,3 +82,23 @@ Seguindo o padrão das etapas anteriores:
 6. Exemplos `.op` e provas nos seis perfis bare metal, Linux, Windows e macOS.
 
 **Critério de saída:** a preencher junto com as decisões, no formato das outras especificações.
+
+## Especificação por coleção
+
+Cada coleção abaixo será detalhada pelo autor e deve responder às seções 2 a 7 para o seu caso.
+
+### Tuplas
+
+*A especificar.*
+
+### Arrays de tamanho fixo
+
+*A especificar.*
+
+### Slices (visões contíguas)
+
+*A especificar.*
+
+### Bitsets estáticos
+
+*A especificar.*
