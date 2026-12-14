@@ -87,12 +87,13 @@ let source_for path expected =
         fn remainder(left: i32): i32 { return left %% 8 }\n\
         fn unsigned_quotient(left: u32): u32 { return left / 2 }\n\
         fn arithmetic_probe(): bool { var total: i32 = 85 total /= 5 total %%= 5 return \
-        quotient(-85) == -17 and remainder(85) == 5 and unsigned_quotient(85) == 42 and \
-        total == 2 }\n\
+        quotient(-85) == -17 and remainder(85) == 5 and unsigned_quotient(85) == 42 and total == 2 \
+        }\n\
         const LOOP_CHECK: bool = loop_sum() == 43\n\
         fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
-        true } break give false } if found and conversion_probe() and arithmetic_probe() and nested_probe() { var output: \
-        u8 = 0 while output < %d { output += 1 } return output } return 1 }\n"
+        true } break give false } if found and conversion_probe() and arithmetic_probe() and \
+        nested_probe() { var output: u8 = 0 while output < %d { output += 1 } return output } \
+        return 1 }\n"
        expected)
 
 let test_binaries opc root source target inspect =

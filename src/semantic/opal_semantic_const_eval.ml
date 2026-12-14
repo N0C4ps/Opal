@@ -64,8 +64,7 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
       let evaluate_condition condition =
         Opal_semantic_condition_eval.evaluate
           ~lookup:(function
-            | Name (name, _) -> Option.bind (Hashtbl.find_opt !active_values name) ( ! )
-            | _ -> None)
+            | Name (name, _) -> Option.bind (Hashtbl.find_opt !active_values name) ( ! ) | _ -> None)
           ~integer:(fun expr ->
             match fold_integer_constant (substitute expr) with
             | Integer literal -> Some (literal.negative, Opal_integer.literal_value literal)
