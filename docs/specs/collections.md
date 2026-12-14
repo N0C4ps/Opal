@@ -193,7 +193,7 @@ Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA
 
 ### Arrays de tamanho fixo
 
-**Status:** especificação do autor registrada; nada implementado.
+**Status:** especificação do autor registrada e confirmada; nada implementado.
 
 #### Tipo e tamanho
 
@@ -254,14 +254,14 @@ fn! main() : u8 {
 
 #### Decisões complementares derivadas da linguagem
 
-Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA.md) e das regras já em vigor, e valem até o autor alterá-las.
+Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA.md) e das regras já em vigor, e o autor as confirmou, inclusive a de manter a checagem de limites sob `--no-runtime-checks`. Valem até serem alteradas.
 
 - **Só `repeat`:** a repetição existe apenas como `[valor repeat N]`. `repeat` passa a ser palavra reservada. `valor` é uma expressão completa (`[a + b repeat 3]`), e `N` é constante `usize`. `N = 0` ainda avalia `valor` uma vez, por determinismo.
 - **Tipos dos elementos:** literais abstratos assumem o tipo exigido pelo contexto (a anotação, ou o primeiro elemento tipado). Sem nenhum dos dois, assumem `i32`/`f64`, como hoje. `[1, 2.0]` e `[x, y]` com tipos diferentes são erros; sem conversão implícita.
 - **Elementos de qualquer tipo:** tuplas, arrays aninhados e `void` são elementos válidos. `[N]void` ocupa 0 bytes e `.len` continua `N`. `[3][3]f64` é um array de 3 elementos do tipo `[3]f64`; `m[1][2]` e `m[i][j] = x` funcionam, e `mut m[i]` passa uma linha.
 - **Inicialização definida:** um array nunca é lido sem ter sido inteiramente inicializado. `val a: [4]i32` sem inicializador só é inicializado pela atribuição do array inteiro; `a[0] = 1` sobre ele é erro. Não existe memória não inicializada observável; `[0 repeat 256]` é a forma de reservar um buffer.
 - **Índices:** além de `usize`, tipos que não são `usize` exigem conversão explícita (`i to usize`, `wrap to`, `saturate to`). `to` só serve quando a conversão é sem perda (`u8 to usize`). `try to usize` só existirá com os tipos de resultado. Um literal negativo como índice é erro.
-- **A checagem de limites não é removida por `--no-runtime-checks`:** esse flag continua removendo os traps de overflow inteiro, divisão por zero e shift, mas a verificação de `i < N` permanece, salvo quando provada desnecessária. Motivo: sem ela o acesso vira comportamento indefinido e o critério 9 deixa de valer; a eliminação por prova já cobre o caso de desempenho. **Esta é a decisão que mais pede sua confirmação.**
+- **A checagem de limites não é removida por `--no-runtime-checks`:** esse flag continua removendo os traps de overflow inteiro, divisão por zero e shift, mas a verificação de `i < N` permanece, salvo quando provada desnecessária. Motivo: sem ela o acesso vira comportamento indefinido e o critério 9 deixa de valer; a eliminação por prova já cobre o caso de desempenho.
 - **Ordem de avaliação:** `arr[i]` avalia `arr` e depois `i`, da esquerda para a direita. Em `arr[i] = v`, os operandos do alvo (array e índice) são avaliados primeiro, depois `v`, e só então ocorrem a checagem e a gravação. Em `arr[i] op= v` o alvo é avaliado uma única vez.
 - **Aliasing em chamadas:** valem as regras das tuplas e a passagem por referência somente leitura precisa ser invisível. `f(mut a, a)` e `f(mut a, a[0])` são erros. `mut a[i]` e `mut a[j]` na mesma chamada só são permitidos quando os dois índices são constantes e distintos; com índice dinâmico não é possível provar que são elementos diferentes, então é erro.
 - **Iteração direta é somente leitura sobre o array:** dentro de `for item in arr`, atribuir a `arr` ou a seus elementos, ou passar `mut` dele, é erro de compilação. Assim a iteração percorre os valores do início ao fim sem cópia nem surpresa. Para modificar, usa-se `for i in 0..arr.len { arr[i] = ... }`.
