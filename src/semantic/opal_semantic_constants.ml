@@ -164,10 +164,7 @@ let expand_known_constants (ctx : Opal_semantic_context.t) =
           Assign { assignment with assignment_value = aux seen assignment.assignment_value }
       | Define_pattern declaration ->
           Define_pattern
-            {
-              declaration with
-              pattern_initializer = aux seen declaration.pattern_initializer;
-            }
+            { declaration with pattern_initializer = aux seen declaration.pattern_initializer }
       | Assign_place assignment ->
           Assign_place { assignment with place_value = aux seen assignment.place_value }
       | Assign_tuple assignment ->

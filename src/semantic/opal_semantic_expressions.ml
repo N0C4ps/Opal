@@ -103,7 +103,8 @@ let install (ctx : Opal_semantic_context.t) =
                   Opal_types.Variable (fresh ())
               | None ->
                   report ~code:"S0055" ~span
-                    (Printf.sprintf "cannot access '.%d' on a value whose type is not known yet" index)
+                    (Printf.sprintf "cannot access '.%d' on a value whose type is not known yet"
+                       index)
                     ~notes:[ "add a type annotation to the value" ];
                   Opal_types.Variable (fresh ())))
       | Convert (policy, operand, target_type, span) ->
@@ -415,11 +416,11 @@ let install (ctx : Opal_semantic_context.t) =
                 | Define_pattern declaration -> referenced_locals declaration.pattern_initializer
                 | Assign_place assignment ->
                     (match Opal_semantic_syntax.place_path assignment.place with
-                    | Some (name, _, _) -> (
-                        match Hashtbl.find_opt environment name with
-                        | Some local -> [ local.local_id ]
-                        | None -> [])
-                    | None -> [])
+                      | Some (name, _, _) -> (
+                          match Hashtbl.find_opt environment name with
+                          | Some local -> [ local.local_id ]
+                          | None -> [])
+                      | None -> [])
                     @ referenced_locals assignment.place_value
                 | Assign_tuple assignment -> referenced_locals assignment.tuple_value
                 | Block (body, _) | Loop_statement { loop_body = body; _ } ->
@@ -444,8 +445,7 @@ let install (ctx : Opal_semantic_context.t) =
                   List.iteri
                     (fun earlier (_, _, _, other, other_path) ->
                       if
-                        earlier < position
-                        && other.local_id = binding.local_id
+                        earlier < position && other.local_id = binding.local_id
                         && overlaps path other_path
                       then
                         report ~code:"S0043" ~span:local_span
@@ -462,7 +462,8 @@ let install (ctx : Opal_semantic_context.t) =
                         match Opal_semantic_syntax.place_path value with
                         | Some (read_name, _, read_path) -> (
                             match Hashtbl.find_opt environment read_name with
-                            | Some read -> read.local_id = binding.local_id && overlaps path read_path
+                            | Some read ->
+                                read.local_id = binding.local_id && overlaps path read_path
                             | None -> false)
                         | None -> List.mem binding.local_id (referenced_locals value)
                       in

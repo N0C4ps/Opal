@@ -202,8 +202,7 @@ type typed_expression =
   | Typed_character of int * Opal_span.t
   | Typed_unary_negate of typed_expression * value_type * Opal_span.t
   | Typed_unary of unary_operator * typed_expression * value_type * Opal_span.t
-  | Typed_binary of
-      typed_expression * binary_operator * typed_expression * value_type * Opal_span.t
+  | Typed_binary of typed_expression * binary_operator * typed_expression * value_type * Opal_span.t
   | Typed_parameter of string * value_type * Opal_span.t
   | Typed_local of int * string * value_type * Opal_span.t
   | Typed_call of string * typed_call_argument list * value_type * Opal_span.t

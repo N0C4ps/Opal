@@ -24,9 +24,8 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
   | Opal_ir.Binary
       { left; operator = (Opal_ir.Logical_and | Opal_ir.Logical_or) as operator; right; _ } ->
       Some (short_circuit st operator left right)
-  | Opal_ir.Binary
-      { left; operator = (Opal_ir.Equal | Opal_ir.Not_equal) as operator; right; _ }
-    when (match Opal_ir.expression_type left with Opal_ir.Tuple _ -> true | _ -> false) ->
+  | Opal_ir.Binary { left; operator = (Opal_ir.Equal | Opal_ir.Not_equal) as operator; right; _ }
+    when match Opal_ir.expression_type left with Opal_ir.Tuple _ -> true | _ -> false ->
       let lhs = value_of (expression st left) in
       let rhs = value_of (expression st right) in
       let equal = value_equality st (Opal_ir.expression_type left) lhs rhs in
@@ -51,7 +50,7 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
       let dst = State.fresh st in
       load st.out ~dst (llvm_type target typ) slot;
       Some (operand (llvm_type target typ) dst)
-  | Opal_ir.Tuple_construct { elements; typ; _ } -> (
+  | Opal_ir.Tuple_construct { elements; typ; _ } ->
       (* Elements are evaluated left to right; void elements take no field. *)
       let values = List.map (fun element -> expression st element) elements in
       let aggregate = ref (operand (llvm_type target typ) "undef") in
@@ -64,7 +63,7 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
               aggregate := operand !aggregate.ty dst
           | _ -> ())
         values;
-      Some !aggregate)
+      Some !aggregate
   | Opal_ir.Tuple_element { tuple; index; typ; _ } -> (
       let source = expression st tuple in
       match (source, field_index (tuple_elements (Opal_ir.expression_type tuple)) index) with
@@ -134,9 +133,7 @@ and place_pointer st (e : Opal_ir.expression) : string option =
         Option.map (fun (id, path) -> (id, path @ [ index ])) (root tuple)
     | _ -> None
   in
-  match root e with
-  | None -> None
-  | Some (id, path) -> element_address st id path
+  match root e with None -> None | Some (id, path) -> element_address st id path
 
 and element_address st id path =
   let slot = State.slot_of st id in
@@ -447,8 +444,7 @@ and statements st items =
             let current =
               List.fold_left
                 (fun (tuple, elements) index ->
-                  ( Opal_ir.Tuple_element
-                      { tuple; index; typ = List.nth elements index; span },
+                  ( Opal_ir.Tuple_element { tuple; index; typ = List.nth elements index; span },
                     match List.nth elements index with Opal_ir.Tuple inner -> inner | _ -> [] ))
                 ( Opal_ir.Local_variable
                     { id; name = ""; typ = Hashtbl.find st.local_types id; span },
@@ -537,11 +533,10 @@ let emit_function (st : State.t) (fn : Opal_ir.function_) =
   State.start_function st;
   List.iter
     (fun (parameter : Opal_ir.parameter) ->
-      if parameter.mutable_parameter then
-        begin
-          Hashtbl.replace st.local_slots parameter.local_id (argument_name parameter.name ^ ".addr");
-          Hashtbl.replace st.local_types parameter.local_id parameter.typ
-        end)
+      if parameter.mutable_parameter then begin
+        Hashtbl.replace st.local_slots parameter.local_id (argument_name parameter.name ^ ".addr");
+        Hashtbl.replace st.local_types parameter.local_id parameter.typ
+      end)
     fn.parameters;
   let parameters =
     fn.parameters

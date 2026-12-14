@@ -61,13 +61,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
           | Logical_or -> Logical_or
         in
         Opal_ir.Binary
-          {
-            left = expression left;
-            operator;
-            right = expression right;
-            typ = value_type typ;
-            span;
-          }
+          { left = expression left; operator; right = expression right; typ = value_type typ; span }
     | Opal_ast.Typed_parameter (name, typ, span) ->
         Opal_ir.Parameter { name; typ = value_type typ; span }
     | Opal_ast.Typed_local (id, name, typ, span) ->

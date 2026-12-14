@@ -109,8 +109,7 @@ let check (ctx : Opal_semantic_context.t) =
         | Define declaration ->
             Option.fold ~none:[] ~some:calls_in_expression declaration.binding_initializer
         | Assign assignment -> calls_in_expression assignment.assignment_value
-        | Define_pattern declaration ->
-            calls_in_expression declaration.pattern_initializer
+        | Define_pattern declaration -> calls_in_expression declaration.pattern_initializer
         | Assign_place assignment -> calls_in_expression assignment.place_value
         | Assign_tuple assignment -> calls_in_expression assignment.tuple_value
         | If_statement conditional ->

@@ -84,8 +84,10 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     | Loop_expression loop -> Typed_loop_expression (typed_loop loop)
     | Grouped (operand, _) -> typed_expression operand
     | Mut_argument (operand, _) -> typed_expression operand
-    | Tuple_expression (elements, span) -> Typed_tuple (List.map typed_expression elements, typ, span)
-    | Tuple_access (inner, index, span) -> Typed_tuple_element (typed_expression inner, index, typ, span)
+    | Tuple_expression (elements, span) ->
+        Typed_tuple (List.map typed_expression elements, typ, span)
+    | Tuple_access (inner, index, span) ->
+        Typed_tuple_element (typed_expression inner, index, typ, span)
     | Name (name, span) -> (
         match Expression_table.find_opt constant_references expr with
         | Some value -> fold_constant (typed_expression value)
@@ -253,9 +255,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                 };
             ]
         | Define_pattern d ->
-            let temporary =
-              Hashtbl.find local_index ("_tuple", d.pattern_span, false)
-            in
+            let temporary = Hashtbl.find local_index ("_tuple", d.pattern_span, false) in
             let temporary_type = resolved_type temporary.local_type in
             let rec bindings pattern path =
               match pattern with

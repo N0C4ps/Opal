@@ -98,8 +98,8 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                 Option.map
                   (fun updated ->
                     Tuple_expression
-                      (List.mapi (fun i element -> if i = index then updated else element) elements,
-                       tuple_span))
+                      ( List.mapi (fun i element -> if i = index then updated else element) elements,
+                        tuple_span ))
                   (assign_element (Some (List.nth elements index)) rest operator rhs span)
             | _ -> None)
       in
@@ -265,7 +265,9 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                         ~default:(substitute assignment.place_value)
                         (evaluate_expression local_values assignment.place_value)
                     in
-                    target := assign_element !target path assignment.place_operator rhs assignment.place_span
+                    target :=
+                      assign_element !target path assignment.place_operator rhs
+                        assignment.place_span
                 | None -> ())
             | None -> ());
             evaluate_statements local_values rest

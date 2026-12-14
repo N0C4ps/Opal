@@ -63,8 +63,8 @@ let install (ctx : Opal_semantic_context.t) =
       root path
   in
   (* Shared by [x = v], [t.0 = v], [t.0 += v] and the writes of a tuple assignment. *)
-  let assign_to ~check_type ~binding ~path ~place_type ~place ~operator ~rhs ~value
-      ~root_span ~span =
+  let assign_to ~check_type ~binding ~path ~place_type ~place ~operator ~rhs ~value ~root_span ~span
+      =
     Hashtbl.replace assignment_targets root_span.Opal_span.start_pos.offset binding;
     (match operator with
     | Divide_assign | Remainder_assign ->
@@ -385,9 +385,8 @@ let install (ctx : Opal_semantic_context.t) =
             | Some binding ->
                 assign_to ~check_type:true ~binding ~path:[] ~place_type:binding.local_type
                   ~place:(Name (binding.local_name, assignment.assignment_name_span))
-                  ~operator:assignment.assignment_operator ~rhs
-                  ~value:assignment.assignment_value ~root_span:assignment.assignment_name_span
-                  ~span:assignment.assignment_span)
+                  ~operator:assignment.assignment_operator ~rhs ~value:assignment.assignment_value
+                  ~root_span:assignment.assignment_name_span ~span:assignment.assignment_span)
         | Assign_place assignment -> (
             match Opal_semantic_syntax.place_path assignment.place with
             | None -> ()
@@ -423,7 +422,8 @@ let install (ctx : Opal_semantic_context.t) =
               | Target_discard _ -> (Opal_types.Variable (fresh ()), fun () -> ())
               | Target_tuple (parts, _) ->
                   let resolved = List.map resolve parts in
-                  (Opal_types.Tuple_term (List.map fst resolved), fun () -> List.iter (fun (_, write) -> write ()) resolved)
+                  ( Opal_types.Tuple_term (List.map fst resolved),
+                    fun () -> List.iter (fun (_, write) -> write ()) resolved )
               | Target_place place -> (
                   match Opal_semantic_syntax.place_path place with
                   | None -> (Opal_types.Variable (fresh ()), fun () -> ())
@@ -440,11 +440,13 @@ let install (ctx : Opal_semantic_context.t) =
                               (fun (id, other) -> id = binding.local_id && overlaps path other)
                               !claimed
                           then
-                            report ~code:"S0058" ~span:(Opal_semantic_syntax.expression_span place)
+                            report ~code:"S0058"
+                              ~span:(Opal_semantic_syntax.expression_span place)
                               "this target is assigned more than once in the same assignment";
                           claimed := (binding.local_id, path) :: !claimed;
                           let place_type =
-                            place_type ~span:(Opal_semantic_syntax.expression_span place)
+                            place_type
+                              ~span:(Opal_semantic_syntax.expression_span place)
                               binding.local_type path
                           in
                           Expression_table.replace expression_types place place_type;
@@ -453,9 +455,9 @@ let install (ctx : Opal_semantic_context.t) =
                               if path <> [] then
                                 emit_flow
                                   (Opal_flow.Read { id = binding.local_id; name; span = name_span });
-                              assign_to ~check_type:false ~binding ~path ~place_type ~place ~operator:Set ~rhs:place_type
-                                ~value:assignment.tuple_value ~root_span:name_span
-                                ~span:assignment.tuple_span )))
+                              assign_to ~check_type:false ~binding ~path ~place_type ~place
+                                ~operator:Set ~rhs:place_type ~value:assignment.tuple_value
+                                ~root_span:name_span ~span:assignment.tuple_span )))
             in
             let shape, write = resolve assignment.tuple_targets in
             constrain ~code:"V0008" assignment.tuple_span "tuple assignment" rhs shape;

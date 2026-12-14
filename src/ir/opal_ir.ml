@@ -50,12 +50,7 @@ type assignment_operator =
 type conversion_policy = Safe_conversion | Wrap_conversion | Saturate_conversion | Bits_conversion
 
 type expression =
-  | Integer_constant of {
-      negative : bool;
-      digits : string;
-      typ : value_type;
-      span : Opal_span.t;
-    }
+  | Integer_constant of { negative : bool; digits : string; typ : value_type; span : Opal_span.t }
   | Float_constant of { spelling : string; typ : value_type; span : Opal_span.t }
   | Boolean_constant of { value : bool; span : Opal_span.t }
   | Character_constant of { scalar : int; span : Opal_span.t }
@@ -638,9 +633,12 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
                     error (Printf.sprintf "IR element assignment requires var '%s'" name);
                   if not local.local_initialized then
                     error (Printf.sprintf "IR element assignment to uninitialized local '%s'" name);
-                  if expression_type value <> typ && operator <> Shift_left_assign
-                     && operator <> Shift_right_assign
-                  then error (Printf.sprintf "IR element assignment operand type mismatch for '%s'" name)
+                  if
+                    expression_type value <> typ
+                    && operator <> Shift_left_assign && operator <> Shift_right_assign
+                  then
+                    error
+                      (Printf.sprintf "IR element assignment operand type mismatch for '%s'" name)
               | Some local ->
                   if local.local_type <> typ then
                     error (Printf.sprintf "IR assignment type mismatch for local '%s'" name);

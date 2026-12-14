@@ -141,7 +141,13 @@ let lex ~file source =
           (* After a member dot a number is only an index, so [t.0.1] is t . 0 . 1 and never the
              float literal 0.1. *)
           let start = position () and begin_at = !i in
-          while !i < n && (match source.[!i] with '0' .. '9' | '_' | 'a' .. 'z' | 'A' .. 'Z' -> true | _ -> false) do
+          while
+            !i < n
+            &&
+            match source.[!i] with
+            | '0' .. '9' | '_' | 'a' .. 'z' | 'A' .. 'Z' -> true
+            | _ -> false
+          do
             ignore (advance ())
           done;
           emit start (Number (String.sub source begin_at (!i - begin_at)));

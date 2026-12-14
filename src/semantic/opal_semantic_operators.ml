@@ -6,7 +6,9 @@ open Opal_semantic_context
 let rec supports_equality = function
   | Opal_ast.Tuple elements -> List.for_all supports_equality elements
   | Opal_ast.Void -> true
-  | typ -> Opal_semantic_type_rules.(is_integer typ || is_float typ) || typ = Opal_ast.Bool || typ = Opal_ast.Char
+  | typ ->
+      Opal_semantic_type_rules.(is_integer typ || is_float typ)
+      || typ = Opal_ast.Bool || typ = Opal_ast.Char
 
 let check_operators (ctx : Opal_semantic_context.t) =
   let { report; operator_constraints; unary_operator_constraints; _ } = ctx in

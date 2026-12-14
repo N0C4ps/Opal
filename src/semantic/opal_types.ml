@@ -29,7 +29,8 @@ let root_id variable = (root variable).id
 
 (* A known tuple type is the same thing as a tuple of known element types. *)
 let rec normalize = function
-  | Primitive (Opal_ast.Tuple elements) -> Tuple_term (List.map (fun t -> normalize (Primitive t)) elements)
+  | Primitive (Opal_ast.Tuple elements) ->
+      Tuple_term (List.map (fun t -> normalize (Primitive t)) elements)
   | term -> term
 
 let rec resolve term =
@@ -37,7 +38,8 @@ let rec resolve term =
   | Primitive t -> Some t
   | Tuple_term elements ->
       let resolved = List.map resolve elements in
-      if List.for_all Option.is_some resolved then Some (Opal_ast.Tuple (List.map Option.get resolved))
+      if List.for_all Option.is_some resolved then
+        Some (Opal_ast.Tuple (List.map Option.get resolved))
       else None
   | Variable v -> Option.bind (root v).binding resolve
 
@@ -63,8 +65,7 @@ let rec unify left right =
       if List.length a <> List.length b then Some (approximate left, approximate right)
       else
         List.fold_left2
-          (fun conflict x y ->
-            match conflict with Some _ -> conflict | None -> unify x y)
+          (fun conflict x y -> match conflict with Some _ -> conflict | None -> unify x y)
           None a b
   | Variable v, other | other, Variable v -> (
       let r = root v in
