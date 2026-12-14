@@ -85,6 +85,13 @@ let x86_startup =
    .globl _start\n\
    _start:\n\
   \  cli\n\
+  \  mov %cr0, %eax\n\
+  \  and $0xFFFFFFFB, %eax\n\
+  \  or $2, %eax\n\
+  \  mov %eax, %cr0\n\
+  \  mov %cr4, %eax\n\
+  \  or $0x600, %eax\n\
+  \  mov %eax, %cr4\n\
   \  mov $opal_stack_top, %esp\n\
   \  call opal_entry\n\
    1: hlt\n\
@@ -204,6 +211,8 @@ let target_profile = function
                "--target=i686-unknown-none-elf";
                "-m32";
                "-march=i686";
+               "-msse2";
+               "-mfpmath=sse";
                "-nostdlib";
                "-fno-pic";
                "-fno-pie";

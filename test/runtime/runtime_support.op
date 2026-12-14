@@ -54,10 +54,10 @@ fn! float_checks(): u8 {
     if sub32(1.5, 2.25) != -0.75 { return 21 }
     if mul32(1.5, 3.0) != 4.5 { return 22 }
     if div32f(1.0, 4.0) != 0.25 { return 23 }
-    if add64(0.5, 0.25) != 0.75 { return 24 }
+    if add64(0.1, 0.2) != 0.30000000000000004 { return 24 }
     if sub64(1.0, 0.75) != 0.25 { return 25 }
     if mul64(1.5, 1.5) != 2.25 { return 26 }
-    if div64f(3.0, 8.0) != 0.375 { return 27 }
+    if div64f(1.0, 3.0) != 0.3333333333333333 { return 27 }
     if not less32(1.0, 2.0) { return 28 }
     if less64(2.0, 1.0) { return 29 }
     if equal64(f64.NAN, f64.NAN) { return 30 }
