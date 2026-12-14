@@ -1,0 +1,6 @@
+fn! main() {
+    debug_print("Enter an i32: ")
+    val value = debug_read_i32()
+    debug_print("received {}\n", value)
+    return 0
+}

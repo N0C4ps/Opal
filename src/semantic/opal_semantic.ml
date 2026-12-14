@@ -43,6 +43,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
   List.iter(fun info->
     let f=info.declaration in
     if f.name="debug_print" then report ~code:"S0004" ~span:f.name_span "'debug_print' is a compiler intrinsic and cannot be declared as a function";
+    if f.name="debug_read_i32" then report ~code:"S0004" ~span:f.name_span "'debug_read_i32' is a compiler intrinsic and cannot be declared as a function";
     if Hashtbl.mem signatures f.name then report ~code:"S0002" ~span:f.name_span (Printf.sprintf "duplicate function name '%s'; function overloading is not supported" f.name)
     else Hashtbl.add signatures f.name info;
     let lower c=c>='a'&&c<='z' and digit c=c>='0'&&c<='9' in
@@ -83,7 +84,9 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
   let checking_unreachable_branch=ref false in
   let local_references=Expression_table.create 128 in
   let constant_references=Expression_table.create 32 in
+  let conversion_constant_references=Expression_table.create 32 in
   let debug_print_calls=Expression_table.create 16 in
+  let conversions=ref [] in
   let all_locals=ref [] in
   let assignment_targets=Hashtbl.create 32 in
   let current_flow_events=ref [] in
@@ -105,7 +108,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
     |Integer literal->literal.span|Float literal->literal.span|Boolean(_,span)|Character(_,span)|Unary_negate(_,span)
     |Format_string(_,span)
     |Unary(_,_,span)|Grouped(_,span)|Name(_,span)|Call(_,_,span)|Float_constant(_,_,span)->span
-    |If_expression conditional->conditional.conditional_span|Loop_expression loop->loop.loop_span
+    |If_expression conditional->conditional.conditional_span|Loop_expression loop->loop.loop_span|Convert(_,_,_,span)->span
     |Binary node->node.span
   in
   let rec fold_integer_constant expr =
@@ -128,9 +131,10 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
   let rec compile_time_argument environment = function
     |Integer _|Float _|Boolean _|Character _|Float_constant _->true
     |Format_string _->false
-    |Name(name,_)->(match Hashtbl.find_opt environment name with Some binding->binding.local_kind=Constant|None->Hashtbl.mem global_constants name)
+    |Name(name,_)->(match Hashtbl.find_opt environment name with Some binding->binding.local_kind=Constant || (binding.local_kind=Immutable && binding.constant_value<>None)|None->Hashtbl.mem global_constants name)
     |Grouped(inner,_)|Unary_negate(inner,_)|Unary(_,inner,_)->compile_time_argument environment inner
     |Binary node->compile_time_argument environment node.left && compile_time_argument environment node.right
+    |Convert(_,operand,_,_)->compile_time_argument environment operand
     |If_expression conditional->List.for_all(fun branch->Option.fold ~none:true ~some:(compile_time_argument environment)branch.branch_condition && Option.fold ~none:true ~some:(compile_time_argument environment)branch.branch_result)conditional.conditional_branches
     |Loop_expression loop->(match loop.loop_kind with Infinite_loop->true|_->false) && List.for_all(compile_time_statement environment)loop.loop_body
     |Call(name,args,_)->(match Hashtbl.find_opt signatures name with Some target->target.declaration.permission=Pure && List.for_all(compile_time_argument environment)args|None->false)
@@ -151,6 +155,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
             |_->Hashtbl.find_opt global_constants name in
           (match binding with Some ({constant_value=Some value;_} as local) when not(List.memq local seen)->aux(local::seen)value|_->expr)
       |Grouped(value,span)->Grouped(aux seen value,span)
+      |Convert(policy,value,typ,span)->Convert(policy,aux seen value,typ,span)
       |Unary_negate(value,span)->Unary_negate(aux seen value,span)
       |Unary(op,value,span)->Unary(op,aux seen value,span)
       |Binary node->Binary{node with left=aux seen node.left;right=aux seen node.right}
@@ -210,6 +215,12 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
         unary_constraints:=(actual,span)::!unary_constraints;
         actual
     |Grouped(operand,_)->expression caller environment operand
+    |Convert(policy,operand,target_type,span)->
+        let source_type=expression caller environment operand in
+        conversions:=(policy,source_type,operand,target_type,span)::!conversions;
+        if policy=Try_conversion then report ~code:"T0020" ~span "'try to' is reserved for fallible conversions and awaits Opal's result/error types";
+        if target_type=Void then report ~code:"T0021" ~span "conversion to or from void is not defined";
+        Opal_types.Integer_type target_type
     |Unary(operator,operand,span)->
         let actual=expression caller environment operand in
         let result=match operator with
@@ -243,7 +254,8 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
                     binding.constant_state<-2
                   end;
                   Expression_table.replace constant_references expr value
-              |None->());
+              |None->())
+            else if binding.local_kind=Immutable then Option.iter(fun value->Expression_table.replace conversion_constant_references expr value)binding.constant_value;
             Expression_table.replace local_references expr binding;
             binding.local_type
         |None->(match Hashtbl.find_opt global_constants name with
@@ -261,6 +273,15 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
                |None->());
               binding.local_type
           |None->report ~code:"S0010" ~span (Printf.sprintf "unknown parameter or value '%s'" name);Opal_types.Integer_type(Signed 32)))
+    |Call("debug_read_i32",[],span)->
+        if caller.declaration.permission=Pure && not !checking_unreachable_branch then report ~code:"E0001" ~span "pure functions cannot call effectful debug_read_i32; declare the caller with 'fn!'";
+        if !constant_depth>0 && not !checking_unreachable_branch then report ~code:"V0013" ~span "debug_read_i32 cannot run during compile-time constant evaluation";
+        (match target with Opal_target.Hosted->()|_ when !checking_unreachable_branch->()|_->report ~code:"E0002" ~span "debug_read_i32 is available only for hosted targets");
+        Opal_types.Integer_type(Signed 32)
+    |Call("debug_read_i32",_args,span)->
+        List.iter(fun arg->ignore(expression caller environment arg))_args;
+        report ~code:"S0037" ~span "debug_read_i32 expects no arguments";
+        Opal_types.Integer_type(Signed 32)
     |Call("debug_print",args,span) as call->
         if caller.declaration.permission=Pure && not !checking_unreachable_branch then report ~code:"E0001" ~span "pure functions cannot call effectful debug_print; declare the caller with 'fn!'";
         if !constant_depth>0 && not !checking_unreachable_branch then report ~code:"V0013" ~span "debug_print cannot run during compile-time constant evaluation";
@@ -609,6 +630,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
            |Call(n,args,_)->"call:"^n^"("^String.concat ","(List.map expr_key args)^")"
            |If_expression c->"if("^String.concat ";"(List.map branch_key c.conditional_branches)^")"
            |Loop_expression _->"loop-expression"
+           |Convert(policy,e,t,_)->"convert:"^(match policy with Safe_conversion->"to"|Wrap_conversion->"wrap"|Saturate_conversion->"saturate"|Bits_conversion->"bits"|Try_conversion->"try")^":"^expr_key e^":"^Opal_integer.type_to_string t
          and branch_key b=(match b.branch_condition with None->"else"|Some e->expr_key e)^"{"^body_key b.branch_body^"}"^(Option.fold ~none:"" ~some:(fun e->"give:"^expr_key e)b.branch_result)
          and stmt_key = function
            |Return(None,_)->"return"|Return(Some e,_)->"return:"^expr_key e
@@ -841,7 +863,8 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
           let initialized=init_term<>None in
           let binding={local_id=fresh_local_id();local_name=declaration.binding_name;local_kind=declaration.binding_kind;local_type=typ;
             initialized;assigned=false;used=false;local_span=declaration.binding_name_span;is_parameter=false;
-            constant_value=(if declaration.binding_kind=Constant then initial_value else None);constant_state=(if declaration.binding_kind=Constant then 2 else 0)} in
+            constant_value=(if declaration.binding_kind=Constant || declaration.binding_kind=Immutable && Option.fold ~none:false ~some:(compile_time_argument environment)initial_value then initial_value else None);
+            constant_state=(if declaration.binding_kind=Constant || declaration.binding_kind=Immutable && Option.fold ~none:false ~some:(compile_time_argument environment)initial_value then 2 else 0)} in
           all_locals:=binding::!all_locals;
           if binding.local_kind<>Constant then emit_flow(Opal_flow.Declare{id=binding.local_id;
             kind=(if binding.local_kind=Mutable then Opal_flow.Var else Opal_flow.Val);initialized;span=declaration.binding_span});
@@ -1031,7 +1054,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
         |Divide->fst(Opal_integer.signed_divide a b)|Remainder->snd(Opal_integer.signed_divide a b)
         |_->raise Exit)with _->None)
       |_->None)
-    |(Name _|Call _) as expression->Option.bind(Expression_table.find_opt constant_references expression)integer_constant
+    |(Name _|Call _) as expression->Option.bind (match Expression_table.find_opt constant_references expression with Some x->Some x|None->Expression_table.find_opt conversion_constant_references expression) integer_constant
     |_->None in
   let rec float_constant = function
     |(Float _|Binary _|Grouped _|Unary_negate _|Name _|Call _) as expression ->
@@ -1054,10 +1077,100 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
             |Binary node->(match float_constant node.left,float_constant node.right with
                 |Some left,Some right->precise_binary node.operator left right
                 |_->None)
-            |(Name _|Call _) as expr->Option.bind(Expression_table.find_opt constant_references expr)float_constant
+            |(Name _|Call _) as expr->Option.bind (match Expression_table.find_opt constant_references expr with Some x->Some x|None->Expression_table.find_opt conversion_constant_references expr) float_constant
             |_->None))
     |Float_constant(_,name,_)->if name="INFINITY" then Some infinity else if name="NAN" then Some nan else if name="NEG_INFINITY" then Some neg_infinity else None
     |_->None in
+  let effective_type = function Isize->Signed pointer_bits|Usize->Unsigned pointer_bits|typ->typ in
+  let integer_width = function Signed n|Unsigned n->Some n|Isize|Usize->Some pointer_bits|_->None in
+  let type_width = function F32->Some 32|F64->Some 64|typ->integer_width typ in
+  let float_precision = function F32->24|F64->53|_->0 in
+  let integer_bounds typ = match effective_integer_type(effective_type typ) with
+    |Some typ->let low,high=Opal_integer.bounds typ in low,high
+    |None->assert false in
+  let type_safe_conversion source destination =
+    let source=effective_type source and destination=effective_type destination in
+    if source=destination then true else
+    match integer_width source,integer_width destination with
+    |Some _,Some _->
+        let sl,sh=integer_bounds source and dl,dh=integer_bounds destination in
+        let compare_signed a b=
+          let negative x=String.length x>0&&x.[0]='-' in
+          let magnitude x=if negative x then String.sub x 1(String.length x-1)else x in
+          if negative a<>negative b then if negative a then -1 else 1 else
+          let order=Opal_integer.compare(magnitude a)(magnitude b)in if negative a then -order else order in
+        compare_signed sl dl>=0 && compare_signed sh dh<=0
+    |_,Some _ when source=Bool->true
+    |_,Some _ when source=Char && (destination=Signed 32 || destination=Unsigned 32)->true
+    |Some sw,None when is_float destination -> sw<=float_precision destination
+    |None,Some _ when is_float source -> false
+    |None,None when source=F32 && destination=F64 -> true
+    |_,None when source=Bool && is_float destination -> true
+    |_,None when source=Char && (destination=F32 || destination=F64) -> true
+    |_->false in
+  let rec constant_integer_value = function
+    |Integer literal->Some(literal.negative,Opal_integer.literal_value literal)
+    |Character(scalar,_)->Some(false,string_of_int scalar)
+    |Boolean(value,_)->Some(false,if value then "1" else "0")
+    |Grouped(inner,_)->constant_integer_value inner
+    |Unary_negate(inner,_)->Option.map(fun(negative,digits)->not negative && digits<>"0",digits)(constant_integer_value inner)
+    |Convert((Safe_conversion|Wrap_conversion|Saturate_conversion),inner,_,_)->constant_integer_value inner
+    |Binary _ as expression->integer_constant expression
+    |(Name _|Call _) as expression->Option.bind (match Expression_table.find_opt constant_references expression with Some x->Some x|None->Expression_table.find_opt conversion_constant_references expression) constant_integer_value
+    |_->None in
+  let exact_integer_float (negative,digits) destination =
+    try
+      let spelling=(if negative then "-" else "")^digits in
+      let value=float_of_string spelling in
+      let value=if destination=F32 then Int32.float_of_bits(Opal_float.f32_bits(Printf.sprintf "%.17g" value)) else value in
+      Float.is_finite value && Printf.sprintf "%.0f" value=spelling
+    with _->false in
+  let constant_conversion_is_safe source operand destination =
+    let source=effective_type source and destination=effective_type destination in
+    match constant_integer_value operand with
+    |Some(negative,digits)->
+        (match effective_integer_type destination with
+         |Some integer->Opal_integer.literal_fits integer {negative;digits;span=expression_span operand}
+         |None when is_float destination->exact_integer_float (negative,digits) destination
+         |None when destination=Char->not negative && Opal_integer.compare digits "1114111"<=0 && not(Opal_integer.compare digits "55296">=0 && Opal_integer.compare digits "57343"<=0)
+         |None when destination=Bool->digits="0"||not negative && digits="1"
+         |_->false)
+    |None->(match float_constant operand with
+      |Some value when is_float source && is_float destination->
+          if Float.is_nan value then false else
+          let converted=if destination=F32 then Int32.float_of_bits(Opal_float.f32_bits(Printf.sprintf "%.17g" value)) else value in
+          converted=value
+      |Some value when is_float source->
+          if not(Float.is_finite value) then false else
+          (match effective_integer_type destination with
+           |Some integer->
+               let truncated=Float.trunc value in
+               if truncated<>value then false else
+               let negative=truncated<0. in
+               let digits=Printf.sprintf "%.0f" (abs_float truncated) in
+               Opal_integer.literal_fits integer {negative;digits;span=expression_span operand}
+           |None when destination=Bool->value=0.||value=1.
+           |None when destination=Char->Float.trunc value=value && value>=0. && value<=1114111. && not(value>=55296.&&value<=57343.)
+           |_->false)
+      |Some _->false|None->false) in
+  List.iter(fun(policy,source_term,operand,target_type,span)->match resolved_type source_term with
+    |None->()
+    |Some source->
+        let numeric typ=is_integer typ||is_float typ in
+        let valid=match policy with
+          |Safe_conversion->
+              let by_type=type_safe_conversion source target_type in
+              if by_type then true else
+              let constant=constant_integer_value operand<>None||float_constant operand<>None in
+              if constant && constant_conversion_is_safe source operand target_type then true
+              else if constant then (report ~code:"T0026" ~span (Printf.sprintf "constant value cannot be converted from %s to %s without losing information" (Opal_integer.type_to_string source) (Opal_integer.type_to_string target_type));false)
+              else (report ~code:"T0022" ~span (Printf.sprintf "conversion from %s to %s is not guaranteed to preserve the value; use an explicit boundary policy" (Opal_integer.type_to_string source) (Opal_integer.type_to_string target_type));false)
+          |Wrap_conversion->if is_integer source && is_integer target_type then true else (report ~code:"T0023" ~span "'wrap to' requires integer source and destination types";false)
+          |Saturate_conversion->if numeric source && numeric target_type then true else (report ~code:"T0024" ~span "'saturate to' requires numeric source and destination types";false)
+          |Bits_conversion->if numeric source && numeric target_type && type_width source=type_width target_type then true else (report ~code:"T0025" ~span "'bits to' requires numeric types with the same bit width";false)
+          |Try_conversion->false in
+        ignore valid
+  )!conversions;
   List.iter(fun(operator,value,span,target_type)->
     let is_zero=match Opal_types.resolve target_type with
       |Some(F32|F64)->(match float_constant value with Some f->f=0.|None->false)
@@ -1113,6 +1226,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
             if risky node.left||risky node.right then warn ~code:"F0002" ~span:node.operator_span "exact equality comparison may be affected by floating-point rounding"
           |_->())
      |Grouped(inner,_)->inspect_constants inner|Unary(_,inner,_)|Unary_negate(inner,_)->inspect_constants inner
+     |Convert(_,inner,_,_)->inspect_constants inner
      |Call(_,args,_)->List.iter inspect_constants args|_->()) in
   let rec inspect_statement = function
     |Return(Some expr,_)|Expression(expr,_)->inspect_constants expr
@@ -1199,6 +1313,82 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
                (match eff with Signed _|Unsigned _ ->let result=Opal_integer.fixed_not eff (literal.negative,Opal_integer.literal_value literal) in
                   Typed_integer({result with span},typ)|_->Typed_unary(operator,operand,typ,span))
            |_->Typed_unary(operator,operand,typ,span))
+      |Typed_convert(policy,operand,target_type,span)->
+          let operand=fold_constant operand in
+          let target=effective_type target_type in
+          let literal negative digits=Typed_integer({negative=negative&&digits<>"0";digits=Opal_integer.normalize digits;span},target_type) in
+          let signed_value text=String.length text>0&&text.[0]='-',if String.length text>0&&text.[0]='-' then String.sub text 1(String.length text-1)else text in
+          let integer_bounds typ=match typ with Signed _|Unsigned _->Opal_integer.bounds typ|_->assert false in
+          let clamp_integer (negative,digits) destination=
+            let low,high=integer_bounds destination in
+            let low_value=signed_value low and high_value=signed_value high in
+            if compare_int (negative,digits) low_value<0 then low_value
+            else if compare_int (negative,digits) high_value>0 then high_value
+            else negative,digits in
+          let bits_for_integer typ value=Opal_integer.to_fixed_bits (effective_type typ) value in
+          let bits_as_integer destination bits=let value=Opal_integer.of_fixed_bits (effective_type destination) bits in Typed_integer({value with span},target_type) in
+          let source_integer=int_value operand in
+          let source_float=Option.bind (match operand with Typed_float(_,t)|Typed_float_constant(t,_,_)->Some t|_->None) (fun typ->float_value typ operand) in
+          let exact_integer_as_float (negative,digits) typ =
+            let spelling=(if negative then "-" else "")^digits in
+            let value=try float_of_string spelling with _->infinity in
+            let value=if typ=F32 then Int32.float_of_bits(Int32.bits_of_float value) else value in
+            if not(Float.is_finite value) || Printf.sprintf "%.0f" value<>spelling then None else Some(make_float typ value span) in
+          let target_integer=match target with Signed _|Unsigned _->true|_->false in
+          let result=match policy,operand with
+            |Bits_conversion,Typed_integer(_,source_type) when target_integer->Some(bits_as_integer target_type (bits_for_integer source_type (Option.get source_integer)))
+            |Bits_conversion,Typed_float(literal,source_type) when target_integer->
+                let bits=if source_type=F32 then let value=Opal_float.f32_bits literal.spelling in
+                    String.init 32(fun i->if Int32.logand value(Int32.shift_left 1l(31-i))=0l then '0' else '1')
+                  else let value=Opal_float.f64_bits literal.spelling in String.init 64(fun i->if Int64.logand value(Int64.shift_left 1L(63-i))=0L then '0' else '1') in
+                Some(bits_as_integer target_type bits)
+            |(Safe_conversion|Saturate_conversion),Typed_integer(_,_) when target_integer->
+                Option.map(fun value->let value=if policy=Saturate_conversion then clamp_integer value target else value in literal(fst value)(snd value))source_integer
+            |(Safe_conversion|Saturate_conversion),Typed_integer(_,_) when is_float target->
+                Option.bind source_integer(fun value->if policy=Safe_conversion then exact_integer_as_float value target else
+                  let spelling=(if fst value then "-" else "")^snd value in
+                  let v=try float_of_string spelling with _->if fst value then neg_infinity else infinity in
+                  let v=if target=F32 then Int32.float_of_bits(Int32.bits_of_float v) else v in
+                  if Float.is_infinite v then let max=if target=F32 then Int32.float_of_bits 0x7f7fffffl else Int64.float_of_bits 0x7fefffffffffffffL in Some(make_float target (if v<0. then -.max else max) span) else Some(make_float target v span))
+            |(Safe_conversion|Saturate_conversion),Typed_float(_,_) when target_integer->
+                Option.bind source_float(fun value->
+                  let low,high=integer_bounds target in let low_value=signed_value low and high_value=signed_value high in
+                  if policy=Safe_conversion then
+                    if not(Float.is_finite value)||Float.trunc value<>value then None else
+                    let negative=value<0. in let digits=Printf.sprintf "%.0f"(abs_float value) in
+                    let converted=negative,digits in if compare_int converted low_value<0||compare_int converted high_value>0 then None else Some(literal negative digits)
+                  else if Float.is_nan value then Some(literal false "0")
+                  else if value=infinity then Some(literal(fst high_value)(snd high_value))
+                  else if value=neg_infinity then Some(literal(fst low_value)(snd low_value))
+                  else let truncated=Float.trunc value in let converted=(truncated<0.),Printf.sprintf "%.0f"(abs_float truncated) in
+                    let converted=if compare_int converted low_value<0 then low_value else if compare_int converted high_value>0 then high_value else converted in
+                    Some(literal(fst converted)(snd converted)))
+            |(Safe_conversion|Saturate_conversion),Typed_float(_,_) when is_float target->
+                Option.map(fun value->
+                  let max_f32=Int32.float_of_bits 0x7f7fffffl in
+                  let value=if policy=Safe_conversion then value else if Float.is_nan value then 0.
+                    else if value=infinity then (if target=F32 then Int32.float_of_bits 0x7f7fffffl else Int64.float_of_bits 0x7fefffffffffffffL)
+                    else if value=neg_infinity then (if target=F32 then Int32.float_of_bits 0xff7fffffl else Int64.float_of_bits 0xffeffffffffffffL)
+                    else if target=F32 && value>max_f32 then max_f32
+                    else if target=F32 && value < -.max_f32 then -.max_f32
+                    else value in make_float target value span)source_float
+            |(Safe_conversion|Saturate_conversion),Typed_float_constant(source_type,name,_) when target_integer || is_float target->
+                let value=if name="NAN" then nan else if name="INFINITY" then infinity else if name="NEG_INFINITY" then neg_infinity else nan in
+                (match policy with
+                 |Safe_conversion when is_float target && (source_type=target || source_type=F32&&target=F64)->Some(make_float target value span)
+                 |Saturate_conversion when target_integer->
+                    let low,high=integer_bounds target in let bound=if value=neg_infinity then low else if value=infinity then high else "0" in let negative,digits=signed_value bound in Some(literal negative digits)
+                 |Saturate_conversion when is_float target->
+                    let result=if Float.is_nan value then 0. else if value=neg_infinity then (if target=F32 then Int32.float_of_bits 0xff7fffffl else Int64.float_of_bits 0xffeffffffffffffL) else if value=infinity then (if target=F32 then Int32.float_of_bits 0x7f7fffffl else Int64.float_of_bits 0x7fefffffffffffffL) else value in Some(make_float target result span)
+                 |_->None)
+            |Safe_conversion,Typed_character(scalar,_) when target_integer->Some(literal false(string_of_int scalar))
+            |Safe_conversion,Typed_boolean(value,_) when target_integer->Some(literal false(if value then "1" else "0"))
+            |Safe_conversion,Typed_integer(_,_) when target=Bool->Option.map(fun(negative,digits)->Typed_boolean(not negative&&digits<>"0",span))source_integer
+            |Safe_conversion,Typed_integer(_,_) when target=Char->Option.bind source_integer(fun(negative,digits)->if negative then None else try Some(Typed_character(int_of_string digits,span))with _->None)
+            |Safe_conversion,Typed_boolean(value,_) when is_float target->Some(make_float target (if value then 1. else 0.) span)
+            |Safe_conversion,Typed_character(value,_) when is_float target->Some(make_float target (float_of_int value) span)
+            |_->None in
+          Option.value ~default:(Typed_convert(policy,operand,target_type,span))result
       |Typed_binary(left,operator,right,typ,span)->
           let left=fold_constant left in
           (match operator,left with
@@ -1263,6 +1453,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
                Typed_unary_negate(typed_operand,typ,span))
       |Unary(operator,operand,span)->Typed_unary(operator,typed_expression operand,typ,span)
       |Binary node->Typed_binary(typed_expression node.left,node.operator,typed_expression node.right,typ,node.span)
+      |Convert(policy,operand,target,span)->Typed_convert(policy,typed_expression operand,target,span)
       |If_expression conditional->
           (match Conditional_table.find_opt reachable_conditional_branches conditional with
            |Some [{branch_body=[];branch_result=Some value;branch_condition=None;_}]->fold_constant(typed_expression value)
@@ -1278,6 +1469,8 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
       |Call("debug_print",_args,span)->(match Expression_table.find_opt debug_print_calls expr with
           |Some(template,args,_pieces)->Typed_debug_print(template,List.map typed_expression args,span)
           |None->Typed_debug_print("",[],span))
+      |Call("debug_read_i32",[],span)->Typed_debug_read_i32 span
+      |Call("debug_read_i32",_,span)->Typed_debug_read_i32 span
       |Call(name,args,span)->(match Expression_table.find_opt constant_references expr with
           |Some value->fold_constant(typed_expression value)
           |None->Typed_call(name,List.map typed_expression args,typ,span))

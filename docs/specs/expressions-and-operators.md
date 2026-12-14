@@ -12,15 +12,18 @@ Os níveis estão listados da maior para a menor precedência. Alguns operadores
 | --- | --- | --- | --- | --- |
 | 1 | Pós-fixos e acesso | `()` chamada, `[]` índice, `.` campo/método | esquerda para direita | Avaliação estrita da esquerda para a direita. `[]` e `.` ainda não estão implementados. |
 | 2 | Unários | `-`, `~`, `not` | direita para esquerda | Aplicam-se imediatamente ao operando à direita. `+` unário não existe. |
-| 3 | Multiplicativos | `*`, `/`, `%` | esquerda para direita | `%` é proibido para `f32` e `f64`. |
-| 4 | Aditivos | `+`, `-` binários | esquerda para direita | Os operandos precisam ter o mesmo tipo. Misturar aritmética e bit a bit exige parênteses. |
-| 5 | Deslocamento | `<<`, `>>` | esquerda para direita | A quantidade deve ser unsigned (`u*`, `usize`) ou literal inteiro não negativo; não precisa ter a largura do valor deslocado. Misturar aritmética e bit a bit exige parênteses. |
-| 6 | Bit a bit | `&`, `^`, `|` | esquerda para direita | Misturar operadores diferentes entre `&`, `^` e `|` exige parênteses. Misturar aritmética e bit a bit também exige parênteses. |
-| 7 | Relacionais | `==`, `!=`, `<`, `<=`, `>`, `>=` | não associativos | Encadeamento como `a < b < c` é erro de compilação. |
-| 8 | AND lógico | `and` | esquerda para direita | Exige `bool`; curto-circuito garantido. |
-| 9 | OR lógico | `or` | esquerda para direita | Exige `bool`; curto-circuito garantido; misturar com `and` exige parênteses. |
+| 3 | Conversão | `to`, `wrap to`, `saturate to`, `bits to`, `try to` | esquerda para direita | A conversão tem precedência menor que unários e maior que multiplicativos. |
+| 4 | Multiplicativos | `*`, `/`, `%` | esquerda para direita | `%` é proibido para `f32` e `f64`. |
+| 5 | Aditivos | `+`, `-` binários | esquerda para direita | Os operandos precisam ter o mesmo tipo. Misturar aritmética e bit a bit exige parênteses. |
+| 6 | Deslocamento | `<<`, `>>` | esquerda para direita | A quantidade deve ser unsigned (`u*`, `usize`) ou literal inteiro não negativo; não precisa ter a largura do valor deslocado. Misturar aritmética e bit a bit exige parênteses. |
+| 7 | Bit a bit | `&`, `^`, `|` | esquerda para direita | Misturar operadores diferentes entre `&`, `^` e `|` exige parênteses. Misturar aritmética e bit a bit também exige parênteses. |
+| 8 | Relacionais | `==`, `!=`, `<`, `<=`, `>`, `>=` | não associativos | Encadeamento como `a < b < c` é erro de compilação. |
+| 9 | AND lógico | `and` | esquerda para direita | Exige `bool`; curto-circuito garantido. |
+| 10 | OR lógico | `or` | esquerda para direita | Exige `bool`; curto-circuito garantido; misturar com `and` exige parênteses. |
 
 Parênteses explícitos são permitidos para agrupar expressões. Como `not` está no nível unário, `not a < b` aplica `not` imediatamente a `a` e não nega a comparação; para isso, escreva `not (a < b)`.
+
+Os operadores de conversão ficam abaixo dos unários e acima dos multiplicativos. Assim, uma expressão como `x * y to i64` aplica a conversão a `y` antes da multiplicação; para converter o produto inteiro, escreva `(x * y) to i64`. Do mesmo modo, unários são aplicados antes da conversão: `-x to i64` converte o resultado de `-x`.
 
 ## Operadores relacionais
 

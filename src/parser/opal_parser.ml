@@ -23,6 +23,7 @@ let parse (tokens : Opal_token.t list) =
   let parse_conditional_ref : (unit -> Opal_ast.conditional) ref = ref (fun()->assert false) in
   let parse_loop_ref : ((string * Opal_span.t) option -> Opal_ast.loop) ref = ref (fun _->assert false) in
   let expect_symbol s=match accept_symbol s with Some t->t|None->fail ~code:"P0002" (Printf.sprintf "expected '%s', found %s" s (Opal_token.describe(kind()))) in
+  let expect_word s=match kind() with Word found when found=s->take()|_->fail ~code:"P0002" (Printf.sprintf "expected '%s', found %s" s (Opal_token.describe(kind()))) in
   let reserved=["fn";"return";"const";"val";"var";"if";"else";"give";"and";"or";"not";"loop";"while";"for";"in";"step";"break";"continue";"i8";"i16";"i32";"i64";"i128";"u8";"u16";"u32";"u64";"u128";"isize";"usize";"f32";"f64";"bool";"char";"void";"true";"false"] in
   let identifier ()=match take() with
     | {kind=Word name;_} when not(List.mem name reserved)->name
@@ -198,6 +199,18 @@ let parse (tokens : Opal_token.t list) =
           let right=parse_expression(precedence+1) in
           let combined=Binary{left;operator;right;operator_span=token.span;span=cover(expression_span left)(expression_span right)} in
           parse_tail combined minimum
+    |None when (match kind() with Word("to"|"wrap"|"saturate"|"bits"|"try")->true|_->false) && 85>=minimum ->
+        let operator=take() in
+        let policy=match operator.kind with
+          |Word "to"->Safe_conversion
+          |Word "wrap"->ignore(expect_word "to");Wrap_conversion
+          |Word "saturate"->ignore(expect_word "to");Saturate_conversion
+          |Word "bits"->ignore(expect_word "to");Bits_conversion
+          |Word "try"->ignore(expect_word "to");Try_conversion
+          |_->assert false in
+        let target=primitive_type() in
+        let combined=Convert(policy,left,target,cover(expression_span left)(a.(!index-1).span)) in
+        parse_tail combined minimum
     |None when (match kind() with Symbol("++"|"--")->true|_->false)->
         let token=take() in fail_at ~code:"P0031" token.span (Printf.sprintf "'%s' increment operators are not part of Opal" (match token.kind with Symbol s->s|_->""))
     |None when (match kind() with Symbol("&&"|"||")->true|_->false)->
@@ -208,6 +221,7 @@ let parse (tokens : Opal_token.t list) =
     |Integer x->x.span|Float x->x.span|Boolean(_,s)|Character(_,s)|Unary_negate(_,s)|Unary(_,_,s)|Grouped(_,s)|Format_string(_,s)|Name(_,s)|Call(_,_,s)|Float_constant(_,_,s)->s
     |If_expression conditional->conditional.conditional_span
     |Loop_expression loop->loop.loop_span
+    |Convert(_,_,_,span)->span
     |Binary node->node.span
   in
   let expression ()=
@@ -223,6 +237,7 @@ let parse (tokens : Opal_token.t list) =
         |Unary_negate(operand,span)->arithmetic:=true;collect operand;ignore span
         |Unary(Bitwise_not,operand,_)->bitwise:=true;collect operand
         |Unary(Logical_not,operand,_)->collect operand
+        |Convert(_,operand,_,_)->collect operand
         |Binary node->
             (match node.operator with
              |Add|Subtract|Multiply|Divide|Remainder->arithmetic:=true

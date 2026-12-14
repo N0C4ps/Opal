@@ -1,0 +1,15 @@
+fn clamp_to_signed_byte(value: u64): i8 {
+    return value saturate to i8
+}
+
+fn! main() {
+    val original: i16 = 300
+    val widened = original to i64
+    val wrapped = -1 wrap to u8
+    val clamped = 300 saturate to u8
+    val float_bits = (1.0 to f32) bits to u32
+
+    debug_print("widened = {}, wrapped = {}, clamped = {}, f32 bits = {}\n", widened, wrapped, clamped, float_bits)
+    debug_print("i8 saturation = {}, NaN saturation = {}\n", clamp_to_signed_byte(200), f64.NAN saturate to i32)
+    return 0
+}

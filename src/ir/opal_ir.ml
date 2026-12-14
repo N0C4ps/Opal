@@ -8,6 +8,7 @@ type binary_operator = Add | Subtract | Multiply | Divide | Remainder | Shift_le
   | Greater_than | Greater_equal | Logical_and | Logical_or
 type assignment_operator = Set | Add_assign | Subtract_assign | Multiply_assign | Divide_assign | Remainder_assign
   | Bitwise_and_assign | Bitwise_or_assign | Bitwise_xor_assign | Shift_left_assign | Shift_right_assign
+type conversion_policy = Safe_conversion | Wrap_conversion | Saturate_conversion | Bits_conversion
 
 type expression =
   | Integer_constant of { negative : bool; digits : string; typ : integer_type; span : Opal_span.t }
@@ -21,6 +22,8 @@ type expression =
   | Local_variable of { id : int; name : string; typ : integer_type; span : Opal_span.t }
   | Call of { callee : string; arguments : expression list; typ : integer_type; span : Opal_span.t }
   | Debug_print of { format : string; arguments : expression list; span : Opal_span.t }
+  | Debug_read_i32 of Opal_span.t
+  | Convert of { policy : conversion_policy; operand : expression; target_type : integer_type; span : Opal_span.t }
   | Conditional of conditional | Loop_expression of loop
 and conditional_branch = { condition : expression option; body : statement list; result : expression option; span : Opal_span.t }
 and conditional = { branches : conditional_branch list; typ : integer_type; is_expression : bool; conditional_span : Opal_span.t }
@@ -47,7 +50,8 @@ type active_loop = { active_loop : loop; active_has_break : bool ref }
 let expression_type = function
   | Integer_constant {typ;_} | Float_constant {typ;_} | Parameter {typ;_} | Local_variable {typ;_} | Call {typ;_}
   | Unary_negate {typ;_} | Unary {typ;_} | Binary {typ;_} -> typ
-  | Debug_print _ -> Void
+  | Debug_print _ -> Void | Debug_read_i32 _ -> Signed 32
+  | Convert {target_type;_}->target_type
   | Conditional {typ;_}->typ
   | Loop_expression loop->loop.result_type
   | Boolean_constant _ -> Bool | Character_constant _ -> Char
@@ -64,6 +68,8 @@ let verify ?(pointer_bits=Sys.word_size) (module_ : module_) =
   let valid_integer = function Signed (8|16|32|64|128)|Unsigned (8|16|32|64|128)|Isize|Usize->true|_->false in
   let valid_float = function F32|F64->true|_->false in
   let valid_type = function Void->true|typ->valid_integer typ||valid_float typ||typ=Bool||typ=Char in
+  let numeric_width = function Signed n|Unsigned n->Some n|Isize|Usize->Some pointer_bits|F32->Some 32|F64->Some 64|_->None in
+  let numeric typ=valid_integer typ||valid_float typ in
   let rec constant_integer = function
     |Integer_constant{negative;digits;_}->Some(negative,digits)
     |Unary_negate{operand;_}->Option.map(fun(negative,digits)->(not negative && digits<>"0",digits))(constant_integer operand)
@@ -162,6 +168,17 @@ let verify ?(pointer_bits=Sys.word_size) (module_ : module_) =
           |Isize|Usize|F32|F64|Bool|Char->()
           |typ->error("debug_print has unsupported value type "^value_type_name typ))arguments;
         ignore span
+    | Debug_read_i32 _ -> if fn.permission=Pure then error "pure IR function calls debug_read_i32"
+    | Convert {operand;target_type;policy;_}->
+        verify_expr fn parameters locals operand;
+        if target_type=Void then error "IR conversion targets void";
+        let source_type=expression_type operand in
+        if source_type=Void || not(valid_type source_type) then error "IR conversion has an invalid source type";
+        (match policy with
+         |Wrap_conversion when not(valid_integer source_type&&valid_integer target_type)->error "wrap conversion requires integer types"
+         |Bits_conversion when not(numeric source_type&&numeric target_type&&numeric_width source_type=numeric_width target_type)->error "bits conversion requires same-width numeric types"
+         |Saturate_conversion when not(numeric source_type&&numeric target_type)->error "saturate conversion requires numeric types"
+         |_->())
     | Conditional {branches;typ;conditional_span;is_expression} ->
         if not is_expression then error "if statement is represented as an expression";
         if not(valid_type typ) then error "conditional expression has an invalid result type";

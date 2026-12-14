@@ -30,6 +30,10 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
         Opal_ir.Call {callee;arguments=List.map expression arguments;typ=integer_type typ;span}
     | Opal_ast.Typed_debug_print (format,arguments,span) ->
         Opal_ir.Debug_print {format;arguments=List.map expression arguments;span}
+    | Opal_ast.Typed_debug_read_i32 span -> Opal_ir.Debug_read_i32 span
+    | Opal_ast.Typed_convert(policy,operand,target,span) ->
+        let policy=match policy with Opal_ast.Safe_conversion->Opal_ir.Safe_conversion|Wrap_conversion->Wrap_conversion|Saturate_conversion->Saturate_conversion|Bits_conversion->Bits_conversion|Try_conversion->Opal_ir.Safe_conversion in
+        Opal_ir.Convert{policy;operand=expression operand;target_type=integer_type target;span}
     | Opal_ast.Typed_float_constant (typ,name,span) -> Opal_ir.Float_constant {spelling=name;typ=integer_type typ;span}
     | Opal_ast.Typed_if_expression conditional -> Opal_ir.Conditional(conditional_node conditional)
     | Opal_ast.Typed_loop_expression loop -> Opal_ir.Loop_expression(loop_node loop)

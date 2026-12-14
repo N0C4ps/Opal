@@ -9,13 +9,20 @@ let llvm_name name = "%opal.arg." ^ name
 let float_constant typ spelling =
   if typ=Opal_ir.F32 then Opal_float.llvm_constant_f32 spelling else Opal_float.llvm_constant_f64 spelling
 
+let type_width target = function
+  |Opal_ir.Signed n|Opal_ir.Unsigned n->n|Opal_ir.Isize|Opal_ir.Usize->Opal_target.pointer_bits target
+  |Opal_ir.F32->32|Opal_ir.F64->64|Opal_ir.Bool->1|Opal_ir.Char->32|Opal_ir.Void->0
+let integer_type = function Opal_ir.Signed _|Opal_ir.Unsigned _|Opal_ir.Isize|Opal_ir.Usize->true|_->false
+let float_type = function Opal_ir.F32|Opal_ir.F64->true|_->false
+let signed_type = function Opal_ir.Signed _|Opal_ir.Isize->true|_->false
+
 type loop_codegen_context = { target_loop_id : int; target_continue : string; target_exit : string;
   target_is_expression : bool; target_result_type : Opal_ir.integer_type; mutable target_values : (string * string) list;
   mutable target_has_exit : bool }
 
 let rec expression_has_debug = function
-  |Opal_ir.Debug_print _->true
-  |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}->expression_has_debug operand
+  |Opal_ir.Debug_print _|Opal_ir.Debug_read_i32 _->true
+  |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}|Opal_ir.Convert{operand;_}->expression_has_debug operand
   |Opal_ir.Binary{left;right;_}->expression_has_debug left||expression_has_debug right
   |Opal_ir.Call{arguments;_}->List.exists expression_has_debug arguments
   |Opal_ir.Conditional{branches;_}->List.exists(fun branch->Option.fold ~none:false ~some:expression_has_debug branch.Opal_ir.condition || List.exists statement_has_debug branch.body || Option.fold ~none:false ~some:expression_has_debug branch.result)branches
@@ -34,6 +41,27 @@ and loop_body_has_debug loop =
   (match loop.Opal_ir.kind with Opal_ir.While_loop condition->expression_has_debug condition|For_loop range->expression_has_debug range.start_value||expression_has_debug range.end_value||expression_has_debug range.step_value|Infinite_loop->false)
   ||List.exists statement_has_debug loop.loop_body
 
+let rec expression_has_debug_read = function
+  |Opal_ir.Debug_read_i32 _->true
+  |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}|Opal_ir.Convert{operand;_}->expression_has_debug_read operand
+  |Opal_ir.Binary{left;right;_}->expression_has_debug_read left||expression_has_debug_read right
+  |Opal_ir.Call{arguments;_}|Opal_ir.Debug_print{arguments;_}->List.exists expression_has_debug_read arguments
+  |Opal_ir.Conditional c->List.exists(fun b->Option.fold ~none:false ~some:expression_has_debug_read b.Opal_ir.condition||Option.fold ~none:false ~some:expression_has_debug_read b.result||List.exists statement_has_debug_read b.body)c.branches
+  |Opal_ir.Loop_expression l->loop_has_debug_read l
+  |_->false
+and statement_has_debug_read = function
+  |Opal_ir.Return(Some e,_)|Opal_ir.Expression(e,_)->expression_has_debug_read e
+  |Opal_ir.Block(xs,_) ->List.exists statement_has_debug_read xs
+  |Opal_ir.Define_local{initial_value;_}->Option.fold ~none:false ~some:expression_has_debug_read initial_value
+  |Opal_ir.Assign_local{value;_}->expression_has_debug_read value
+  |Opal_ir.If c->List.exists(fun b->Option.fold ~none:false ~some:expression_has_debug_read b.Opal_ir.condition||List.exists statement_has_debug_read b.body)c.branches
+  |Opal_ir.Loop l->loop_has_debug_read l
+  |Opal_ir.Break{value;_}->Option.fold ~none:false ~some:expression_has_debug_read value
+  |_->false
+and loop_has_debug_read l =
+  (match l.Opal_ir.kind with Opal_ir.While_loop e->expression_has_debug_read e|Opal_ir.For_loop r->expression_has_debug_read r.start_value||expression_has_debug_read r.end_value||expression_has_debug_read r.step_value|_->false)
+  ||List.exists statement_has_debug_read l.loop_body
+
 let llvm_c_string text =
   let b=Buffer.create(String.length text*3) in
   String.iter(fun c->Buffer.add_string b (Printf.sprintf "\\%02X" (Char.code c)))text;
@@ -43,9 +71,10 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
   match Opal_ir.verify ~pointer_bits:(Opal_target.pointer_bits target) module_ with
   | Error errors -> Error (String.concat "; " errors)
   | Ok () when target<>Opal_target.Hosted && List.exists(fun fn->List.exists statement_has_debug fn.Opal_ir.body)module_ ->
-      Error "debug_print is available only for hosted targets"
+      Error "debug I/O intrinsics are available only for hosted targets"
   | Ok () ->
     let out = Buffer.create 1024 in
+    let has_debug_read=List.exists(fun fn->List.exists statement_has_debug_read fn.Opal_ir.body)module_ in
     let debug_formats=Hashtbl.create 8 and debug_format_order=ref [] in
     let register_debug_format text=match Hashtbl.find_opt debug_formats text with
       |Some name->name
@@ -112,13 +141,23 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
      | Aarch64_qemu_virt -> Buffer.add_string out "target triple = \"aarch64-unknown-none-elf\"\n");
     let has_for_loop =
       let rec expr = function Opal_ir.Conditional c->List.exists(fun (b:Opal_ir.conditional_branch)->List.exists stmt b.Opal_ir.body || Option.fold ~none:false ~some:expr b.result)c.branches
+        |Opal_ir.Convert{operand;_}|Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}->expr operand
+        |Opal_ir.Binary{left;right;_}->expr left||expr right|Opal_ir.Call{arguments;_}|Opal_ir.Debug_print{arguments;_}->List.exists expr arguments
         |Loop_expression l->is_for l || List.exists stmt l.loop_body|_->false
       and stmt = function Opal_ir.Loop l->is_for l || List.exists stmt l.loop_body|Opal_ir.If (c:Opal_ir.conditional)->List.exists(fun (b:Opal_ir.conditional_branch)->List.exists stmt b.Opal_ir.body)c.branches
         |Opal_ir.Block(xs,_)->List.exists stmt xs|Opal_ir.Define_local{initial_value;_}->Option.fold ~none:false ~some:expr initial_value
         |Opal_ir.Expression(e,_)|Opal_ir.Return(Some e,_)->expr e|Opal_ir.Break{value;_}->Option.fold ~none:false ~some:expr value|_->false
       and is_for l=match l.Opal_ir.kind with Opal_ir.For_loop _->true|_->false in
       List.exists(fun f->List.exists stmt f.Opal_ir.body)module_ in
-    if runtime_checks || has_for_loop then Buffer.add_string out "declare void @llvm.trap()\n";
+    if runtime_checks || has_for_loop || has_debug_read then Buffer.add_string out "declare void @llvm.trap()\n";
+    if has_debug_read then begin
+      Buffer.add_string out "declare i32 @scanf(ptr, ...)\ndeclare i64 @strtoll(ptr, ptr, i32)\ndeclare i64 @strlen(ptr)\n@.opal.debug.read.format = private unnamed_addr constant [5 x i8] c\"%12s\\00\", align 1\n";
+      Buffer.add_string out "define internal i32 @opal.debug.read.i32() {\nentry:\n  %buf = alloca [13 x i8], align 1\n  %end.slot = alloca ptr, align 8\n  %bufptr = getelementptr inbounds [13 x i8], ptr %buf, i64 0, i64 0\n  store i8 0, ptr %bufptr, align 1\n  %fmt = getelementptr inbounds [5 x i8], ptr @.opal.debug.read.format, i64 0, i64 0\n  %count = call i32 (ptr, ...) @scanf(ptr %fmt, ptr %bufptr)\n  %got = icmp eq i32 %count, 1\n  %len = call i64 @strlen(ptr %bufptr)\n  %short = icmp ule i64 %len, 11\n  %parsed = call i64 @strtoll(ptr %bufptr, ptr %end.slot, i32 10)\n  %end = load ptr, ptr %end.slot, align 8\n  %expected.end = getelementptr inbounds i8, ptr %bufptr, i64 %len\n  %complete = icmp eq ptr %end, %expected.end\n  %above.min = icmp sge i64 %parsed, -2147483648\n  %below.max = icmp sle i64 %parsed, 2147483647\n  %range = and i1 %above.min, %below.max\n  %parsed.ok = and i1 %short, %complete\n  %valid = and i1 %got, %parsed.ok\n  %valid.range = and i1 %valid, %range\n  br i1 %valid.range, label %read.ok, label %read.error\nread.error:\n  call void @llvm.trap()\n  unreachable\nread.ok:\n  %value = trunc i64 %parsed to i32\n  ret i32 %value\n}\n";
+    end;
+    List.iter(fun width->List.iter(fun suffix->
+      let typ="i"^string_of_int width in
+      Buffer.add_string out(Printf.sprintf "declare %s @llvm.fptosi.sat.%s.%s(%s)\n" typ typ suffix (if suffix="f32" then "float" else "double"));
+      Buffer.add_string out(Printf.sprintf "declare %s @llvm.fptoui.sat.%s.%s(%s)\n" typ typ suffix (if suffix="f32" then "float" else "double"))) ["f32";"f64"]) [8;16;32;64;128];
     if !debug_format_order<>[] then begin
       Buffer.add_string out "declare i32 @printf(ptr, ...)\n";
       List.iter(fun text->let name=Hashtbl.find debug_formats text in
@@ -284,6 +323,77 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
             |_->failwith "unsupported debug_print argument type")arguments in
           let params="ptr "^fmt_ptr^(if rendered=[] then "" else ", "^String.concat ", " rendered) in
           Buffer.add_string buffer(Printf.sprintf "  call i32 (ptr, ...) @printf(%s)\n" params);""
+      | Opal_ir.Debug_read_i32 _ ->
+          let dst=fresh() in Buffer.add_string buffer(Printf.sprintf "  %s = call i32 @opal.debug.read.i32()\n" dst);"i32 "^dst
+      | Opal_ir.Convert {policy;operand;target_type;_} ->
+          let source_type=Opal_ir.expression_type operand in
+          let source_value=expressions buffer temp functions operand in
+          let raw value=String.sub value (String.index value ' '+1) (String.length value-String.index value ' '-1) in
+          let source=raw source_value and source_llvm=llvm_type target source_type and destination_llvm=llvm_type target target_type in
+          let source_width=type_width target source_type and destination_width=type_width target target_type in
+          let dst=fresh() in
+          let emit_simple opcode from_type value to_type=Buffer.add_string buffer(Printf.sprintf "  %s = %s %s %s to %s\n" dst opcode from_type value to_type) in
+          let cast_numeric ()=
+            if source_llvm=destination_llvm then source else
+            if integer_type source_type && integer_type target_type || source_type=Opal_ir.Char && integer_type target_type || integer_type source_type && target_type=Opal_ir.Char then
+              (let opcode=if source_width>destination_width then "trunc" else if signed_type source_type then "sext" else "zext" in emit_simple opcode source_llvm source destination_llvm;dst)
+            else if (source_type=Opal_ir.Bool || source_type=Opal_ir.Char) && integer_type target_type then (emit_simple "zext" source_llvm source destination_llvm;dst)
+            else if integer_type source_type && target_type=Opal_ir.Bool then
+              (Buffer.add_string buffer(Printf.sprintf "  %s = icmp ne %s %s, 0\n" dst source_llvm source);dst)
+            else if float_type source_type && target_type=Opal_ir.Bool then
+              (Buffer.add_string buffer(Printf.sprintf "  %s = fcmp one %s %s, 0.0\n" dst source_llvm source);dst)
+            else if integer_type source_type || source_type=Opal_ir.Char || source_type=Opal_ir.Bool then
+              (emit_simple (if signed_type source_type then "sitofp" else "uitofp") source_llvm source destination_llvm;dst)
+            else if float_type source_type && float_type target_type then
+              (emit_simple (if source_width<destination_width then "fpext" else "fptrunc") source_llvm source destination_llvm;dst)
+            else if float_type source_type && integer_type target_type || float_type source_type && target_type=Opal_ir.Char then
+              (emit_simple (if signed_type target_type then "fptosi" else "fptoui") source_llvm source destination_llvm;dst)
+            else failwith "unsupported numeric conversion in LLVM backend" in
+          let source_value_for_policy = match policy with
+            |Opal_ir.Safe_conversion|Wrap_conversion|Bits_conversion->
+                if policy=Bits_conversion && (float_type source_type || float_type target_type) then begin
+                  if source_type=target_type then source else (emit_simple "bitcast" source_llvm source destination_llvm;dst)
+                end else cast_numeric()
+            |Saturate_conversion->
+                if integer_type source_type && integer_type target_type then begin
+                  let wide="i256" and extended=fresh() and low=fresh() and high=fresh() and low_clamped=fresh() and result=fresh() in
+                  let extension=if signed_type source_type then "sext" else "zext" in
+                  Buffer.add_string buffer(Printf.sprintf "  %s = %s %s %s to %s\n" extended extension source_llvm source wide);
+                  let low_value,high_value=match target_type with
+                    |Opal_ir.Signed _|Opal_ir.Isize->let bits=destination_width in "-"^Opal_integer.power_of_two(bits-1),Opal_integer.subtract_one(Opal_integer.power_of_two(bits-1))
+                    |_->"0",Opal_integer.subtract_one(Opal_integer.power_of_two destination_width) in
+                  Buffer.add_string buffer(Printf.sprintf "  %s = icmp slt %s %s, %s\n  %s = icmp sgt %s %s, %s\n" low wide extended low_value high wide extended high_value);
+                  Buffer.add_string buffer(Printf.sprintf "  %s = select i1 %s, %s %s, %s %s\n  %s = select i1 %s, %s %s, %s %s\n  %s = trunc %s %s to %s\n" low_clamped low wide low_value wide extended result high wide high_value wide low_clamped dst wide result destination_llvm);dst
+                end else if float_type source_type && integer_type target_type then begin
+                  let intrinsic=Printf.sprintf "@llvm.fpto%s.sat.i%d.%s" (if signed_type target_type then "si" else "ui") destination_width destination_llvm in
+                  Buffer.add_string buffer(Printf.sprintf "  %s = call %s %s(%s %s)\n" dst destination_llvm intrinsic source_llvm source);dst
+                end else if float_type source_type && float_type target_type then begin
+                  let converted=if source_type=target_type then source else (emit_simple (if source_width<destination_width then "fpext" else "fptrunc") source_llvm source destination_llvm;dst) in
+                  let value=if converted=dst then dst else converted in
+                  let nan=fresh() and positive_infinity=fresh() and negative_infinity_test=fresh() and positive_clamp=fresh() and infinity_clamp=fresh() and clamped_nan=fresh() in
+                  let max_const=if target_type=Opal_ir.F32 then float_constant Opal_ir.F32 "3.40282346638528859811704183484516925440e38" else float_constant Opal_ir.F64 "1.797693134862315708145274237317043567981e308" in
+                  let negative_max=if target_type=Opal_ir.F32 then float_constant Opal_ir.F32 "-3.40282346638528859811704183484516925440e38" else float_constant Opal_ir.F64 "-1.797693134862315708145274237317043567981e308" in
+                  let infinity=if target_type=Opal_ir.F32 then Printf.sprintf "0x%016LX" (Int64.bits_of_float(Int32.float_of_bits 0x7f800000l)) else "0x7FF0000000000000" in
+                  let negative_infinity_const=if target_type=Opal_ir.F32 then Printf.sprintf "0x%016LX" (Int64.bits_of_float(Int32.float_of_bits 0xff800000l)) else "0xFFF0000000000000" in
+                  Buffer.add_string buffer(Printf.sprintf "  %s = fcmp uno %s %s, %s\n" nan destination_llvm value value);
+                  Buffer.add_string buffer(Printf.sprintf "  %s = fcmp oeq %s %s, %s\n" positive_infinity destination_llvm value infinity);
+                  Buffer.add_string buffer(Printf.sprintf "  %s = fcmp oeq %s %s, %s\n" negative_infinity_test destination_llvm value negative_infinity_const);
+                  Buffer.add_string buffer(Printf.sprintf "  %s = select i1 %s, %s %s, %s %s\n" positive_clamp positive_infinity destination_llvm max_const destination_llvm value);
+                  Buffer.add_string buffer(Printf.sprintf "  %s = select i1 %s, %s %s, %s %s\n" infinity_clamp negative_infinity_test destination_llvm negative_max destination_llvm positive_clamp);
+                  Buffer.add_string buffer(Printf.sprintf "  %s = select i1 %s, %s 0.0, %s %s\n" clamped_nan nan destination_llvm destination_llvm infinity_clamp);clamped_nan
+                end else if integer_type source_type && float_type target_type then begin
+                  let converted=fresh() in
+                  Buffer.add_string buffer(Printf.sprintf "  %s = %s %s %s to %s\n" converted (if signed_type source_type then "sitofp" else "uitofp") source_llvm source destination_llvm);
+                  let positive_infinity=fresh() and negative_infinity_test=fresh() and positive_clamp=fresh() and infinity_clamp=fresh() in
+                  let max_const=if target_type=Opal_ir.F32 then float_constant Opal_ir.F32 "3.40282346638528859811704183484516925440e38" else float_constant Opal_ir.F64 "1.797693134862315708145274237317043567981e308" in
+                  let negative_max=if target_type=Opal_ir.F32 then float_constant Opal_ir.F32 "-3.40282346638528859811704183484516925440e38" else float_constant Opal_ir.F64 "-1.797693134862315708145274237317043567981e308" in
+                  let infinity=if target_type=Opal_ir.F32 then Printf.sprintf "0x%016LX" (Int64.bits_of_float(Int32.float_of_bits 0x7f800000l)) else "0x7FF0000000000000" in
+                  let negative_infinity=if target_type=Opal_ir.F32 then Printf.sprintf "0x%016LX" (Int64.bits_of_float(Int32.float_of_bits 0xff800000l)) else "0xFFF0000000000000" in
+                  Buffer.add_string buffer(Printf.sprintf "  %s = fcmp oeq %s %s, %s\n  %s = fcmp oeq %s %s, %s\n" positive_infinity destination_llvm converted infinity negative_infinity_test destination_llvm converted negative_infinity);
+                  Buffer.add_string buffer(Printf.sprintf "  %s = select i1 %s, %s %s, %s %s\n  %s = select i1 %s, %s %s, %s %s\n" positive_clamp positive_infinity destination_llvm max_const destination_llvm converted infinity_clamp negative_infinity_test destination_llvm negative_max destination_llvm positive_clamp);infinity_clamp
+                end else cast_numeric()
+            in
+          destination_llvm^" "^source_value_for_policy
       | Opal_ir.Conditional conditional -> (!emit_conditional_expression) buffer temp functions conditional
       | Opal_ir.Loop_expression loop -> (!emit_loop_expression) buffer temp functions loop
     in
@@ -299,6 +409,8 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
         |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}->collect_expr operand
         |Opal_ir.Binary{left;right;_}->collect_expr left;collect_expr right
         |Opal_ir.Call{arguments;_}|Opal_ir.Debug_print{arguments;_}->List.iter collect_expr arguments
+        |Opal_ir.Convert{operand;_}->collect_expr operand
+        |Opal_ir.Debug_read_i32 _->()
         |_->()
       and collect_stmt = function
         |Opal_ir.Define_local{id;typ;initial_value;_}->if typ<>Opal_ir.Void then Hashtbl.replace local_types id typ;Option.iter collect_expr initial_value

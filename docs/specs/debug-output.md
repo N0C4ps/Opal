@@ -1,4 +1,4 @@
-# Saída de manutenção
+# I/O de depuração para manutenção
 
 `debug_print` é um intrínseco temporário do compilador para inspecionar valores enquanto a linguagem e o compilador são desenvolvidos. Não faz parte da biblioteca padrão nem define a futura API de I/O da Opal.
 
@@ -25,3 +25,18 @@ O intrínseco só pode ser chamado em funções `fn!` e só está disponível no
 - `i128`, `u128`, `void` e valores string não são formatáveis nesta primeira versão.
 
 O intrínseco é impuro por definição: chamá-lo de uma função `fn` pura é erro de compilação. O compilador o baixa diretamente para o `printf` do runtime C do alvo hospedado; nenhum módulo de I/O da Opal é adicionado.
+
+## Entrada temporária
+
+`debug_read_i32()` lê um token decimal de `stdin` e devolve um `i32`. Ele existe para testar entrada dependente do usuário durante o desenvolvimento, sem definir a futura API de I/O da Opal:
+
+```opal
+fn! main() {
+    debug_print("Digite um número: ")
+    val answer = debug_read_i32()
+    debug_print("Você digitou {}\n", answer)
+    return 0
+}
+```
+
+A leitura é um efeito: só pode ocorrer em `fn!` e apenas em alvos hospedados. O token precisa ser um inteiro decimal válido dentro do intervalo de `i32`; EOF, texto inválido e valores fora do intervalo causam uma falha controlada. A leitura usa o runtime C do alvo e não está disponível em bare metal.

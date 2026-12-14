@@ -17,12 +17,14 @@ let () =
     let source=Filename.concat root "program.op" in
     let stdout=Filename.concat root "stdout.txt" and stderr=Filename.concat root "stderr.txt" in
     let output=Filename.concat root "native-program" in
-    let run args =
+    let run ?input args =
       let out=open_out_bin stdout and err=open_out_bin stderr in close_out out;close_out err;
       let out_fd=Unix.openfile stdout [Unix.O_WRONLY;Unix.O_TRUNC] 0o600 in
       let err_fd=Unix.openfile stderr [Unix.O_WRONLY;Unix.O_TRUNC] 0o600 in
       let argv=Array.of_list (opc::args) in
-      let pid=Unix.create_process opc argv Unix.stdin out_fd err_fd in
+      let in_fd=Option.fold ~none:Unix.stdin ~some:(fun path->Unix.openfile path [Unix.O_RDONLY] 0o600) input in
+      let pid=Unix.create_process opc argv in_fd out_fd err_fd in
+      (match input with Some _->Unix.close in_fd|None->());
       Unix.close out_fd;Unix.close err_fd;
       let _,status=Unix.waitpid [] pid in
       let code=match status with Unix.WEXITED n->n|Unix.WSIGNALED n->128+n|Unix.WSTOPPED n->128+n in
@@ -61,6 +63,29 @@ let () =
     let code,out,err=run ["run";source] in
     require (code=0 && out="{value} = 42, bool = true, char = 65, float = 2.5 100%\n")
       ("debug_print did not format hosted primitive values correctly: "^out^err);
+    let input_file=Filename.concat root "stdin.txt" in
+    write input_file "42\n";
+    write source "fn! main() { val input = debug_read_i32() debug_print(\"read {}\\n\", input) return 0 }\n";
+    let code,out,err=run ~input:input_file ["run";source] in
+    require (code=0 && out="read 42\n") ("debug_read_i32 did not read a hosted i32 token: "^out^err);
+    write input_file "-2147483648\n";
+    let code,out,err=run ~input:input_file ["run";source] in
+    require (code=0 && out="read -2147483648\n") ("debug_read_i32 rejected the i32 minimum: "^out^err);
+    write input_file "not-an-integer\n";
+    let code,_,_=run ~input:input_file ["run";source] in
+    require (code<>0) "debug_read_i32 did not trap on invalid input";
+    write input_file "2147483648\n";
+    let code,_,_=run ~input:input_file ["run";source] in
+    require (code<>0) "debug_read_i32 did not trap on an out-of-range value";
+    write input_file "";
+    let code,_,_=run ~input:input_file ["run";source] in
+    require (code<>0) "debug_read_i32 did not trap on end of input";
+    write source "fn clamp_signed(value: u64): i8 { return value saturate to i8 }\nfn clamp_unsigned(value: i32): u8 { return value saturate to u8 }\nfn! main() { val wide: i16 = 400 val widened = wide to i64 val wrapped = -1 wrap to u8 val raw = (1.0 to f32) bits to u32 debug_print(\"{} {} {} {} {}\\n\", widened, clamp_signed(200), clamp_unsigned(-2), wrapped, raw) return 0 }\n";
+    let code,out,err=run ["run";source] in
+    require (code=0 && out="400 127 0 255 1065353216\n") ("numeric conversions produced incorrect results: "^out^err);
+    write source "fn clamp(value: f64): i32 { return value saturate to i32 }\nfn! main() { debug_print(\"{} {} {} {}\\n\", clamp(3.9), clamp(-3.9), f64.INFINITY saturate to i32, f64.NAN saturate to i32) return 0 }\n";
+    let code,out,err=run ["run";source] in
+    require (code=0 && out="3 -3 2147483647 0\n") ("float saturation did not truncate/clamp/normalize IEEE values: "^out^err);
     write source "fn! next(): bool { debug_print(\"check\\n\") return false }\nfn! main() { if next() { debug_print(\"first\\n\") } else if next() { debug_print(\"second\\n\") } else { debug_print(\"last\\n\") } return 0 }\n";
     let code,out,err=run ["run";source] in
     require (code=0 && out="check\ncheck\nlast\n")

@@ -13,6 +13,7 @@ type binary_operator =
   | Shift_left | Shift_right | Bitwise_and | Bitwise_xor | Bitwise_or
   | Equal | Not_equal | Less_than | Less_equal | Greater_than | Greater_equal
   | Logical_and | Logical_or
+type conversion_policy = Safe_conversion | Wrap_conversion | Saturate_conversion | Bits_conversion | Try_conversion
 type expression = Integer of integer_literal | Float of float_literal | Boolean of bool * Opal_span.t
   | Character of int * Opal_span.t | Unary_negate of expression * Opal_span.t
   | Unary of unary_operator * expression * Opal_span.t
@@ -21,6 +22,7 @@ type expression = Integer of integer_literal | Float of float_literal | Boolean 
   | Grouped of expression * Opal_span.t | Format_string of string * Opal_span.t
   | Name of string * Opal_span.t | Call of string * expression list * Opal_span.t
   | If_expression of conditional | Loop_expression of loop
+  | Convert of conversion_policy * expression * primitive_type * Opal_span.t
   | Float_constant of primitive_type * string * Opal_span.t
 and binding_decl = { binding_kind : binding_kind; binding_name : string; binding_name_span : Opal_span.t;
   binding_type : primitive_type option; binding_initializer : expression option; binding_span : Opal_span.t }
@@ -63,6 +65,8 @@ type typed_expression =
   | Typed_local of int * string * primitive_type * Opal_span.t
   | Typed_call of string * typed_expression list * primitive_type * Opal_span.t
   | Typed_debug_print of string * typed_expression list * Opal_span.t
+  | Typed_debug_read_i32 of Opal_span.t
+  | Typed_convert of conversion_policy * typed_expression * primitive_type * Opal_span.t
   | Typed_float_constant of primitive_type * string * Opal_span.t
   | Typed_if_expression of typed_conditional | Typed_loop_expression of typed_loop
 and typed_conditional_branch = {

@@ -68,6 +68,28 @@ let ()=
     "debug_print accepted a NUL that would truncate the host C format string";
   check (has_code "S0004" (diagnostics "fn debug_print(): void { return } fn! main() { return 0 }"))
     "user function was allowed to collide with the debug_print intrinsic";
+  check (has_code "E0001" (diagnostics "fn read(): i32 { return debug_read_i32() } fn! main() { return 0 }"))
+    "pure function was allowed to call debug_read_i32";
+  check (has_code "E0002" (Opal_compiler.compile_source ~target:Opal_target.Riscv64_qemu_virt ~file:"baremetal.op" "fn! main() { val input = debug_read_i32() return 0 }" ).diagnostics)
+    "bare-metal target accepted hosted debug_read_i32";
+  check (has_code "S0037" (diagnostics "fn! main() { val input = debug_read_i32(1) return 0 }"))
+    "debug_read_i32 accepted arguments";
+  check (not(errors(diagnostics "fn widen(value: i16): i64 { return value to i64 } fn! main() { return 0 }")))
+    "safe integer widening was rejected";
+  check (not(errors(diagnostics "fn! main() { val value: i32 = 100 val small = value to u8 return small }")))
+    "a compile-time-proven narrowing conversion was rejected";
+  check (has_code "T0022" (diagnostics "fn narrow(value: i64): u8 { return value to u8 } fn! main() { return 0 }"))
+    "a runtime narrowing conversion was allowed through safe 'to'";
+  check (has_code "T0026" (diagnostics "fn! main() { val value: i32 = 300 val small = value to u8 return 0 }"))
+    "a constant lossy conversion did not report a compile-time error";
+  check (not(errors(diagnostics "fn! main() { val wrapped = -1 wrap to u8 val bits = (1.0 to f32) bits to u32 val clamped = 300 saturate to u8 return 0 }")))
+    "valid wrap, same-width bit reinterpretation, or saturation was rejected";
+  check (has_code "T0023" (diagnostics "fn! main() { val invalid = 1.0 wrap to u8 return 0 }"))
+    "wrap conversion accepted a non-integer source";
+  check (has_code "T0025" (diagnostics "fn! main() { val invalid = 1.0 bits to u8 return 0 }"))
+    "bits conversion accepted different widths";
+  check (has_code "T0020" (diagnostics "fn! main() { val pending = 1 try to u8 return 0 }"))
+    "try conversion was implemented before result/error types exist";
   check (has_code "S0031" (diagnostics "fn! main() { debug_print(\"bad escape: \\q\") return 0 }"))
     "debug_print silently accepted an unknown string escape";
   check (has_code "S0032" (diagnostics "fn! main() { debug_print(\"unclosed {\") return 0 }"))

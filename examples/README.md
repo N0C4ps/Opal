@@ -12,6 +12,10 @@ These `.op` examples use only syntax currently implemented by the compiler.
 
 `debug_output.op` demonstrates the hosted-only `debug_print` compiler intrinsic for development diagnostics. It prints a formatted line and exits with status `0`; the intrinsic is unavailable on bare-metal targets.
 
+`debug_input.op` demonstrates the hosted-only `debug_read_i32()` compiler intrinsic. It reads one decimal `i32` token from standard input and echoes it; invalid or out-of-range input traps.
+
+`conversions.op` demonstrates safe widening, modular wrap, numeric saturation, bit reinterpretation, and float NaN saturation.
+
 `conditionals.op` demonstrates `if`/`else if`/`else` as both a statement and an expression, with explicit `give` results. It prints `Passed with grade B` and exits with status `0`.
 
 `conditional_effects.op` demonstrates top-to-bottom condition evaluation with observable `fn!` effects. It prints checks for stages 1 and 2, then the selected branch, and exits with status `0`.
@@ -31,6 +35,8 @@ dune exec opc -- run examples/variables.op
 dune exec opc -- check examples/constants.op
 dune exec opc -- run examples/constants.op
 dune exec opc -- run examples/debug_output.op
+printf '42\n' | dune exec opc -- run examples/debug_input.op
+dune exec opc -- run examples/conversions.op
 dune exec opc -- check examples/conditionals.op
 dune exec opc -- run examples/conditionals.op
 dune exec opc -- check examples/conditional_effects.op

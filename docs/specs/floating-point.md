@@ -1,6 +1,6 @@
 # Tipos de ponto flutuante
 
-**Status:** formatos, inferência, conversão de literais e operações aritméticas básicas em binary32/binary64 implementados. Conversões entre valores tipados seguem adiadas.
+**Status:** formatos, inferência, conversão de literais e operações aritméticas básicas em binary32/binary64 implementados. Conversões entre valores tipados ainda não estão implementadas; as regras iniciais de `to` estão em [type-conversions.md](type-conversions.md).
 
 A sintaxe de pontos decimais, expoentes, separadores, hex floats e constantes NaN/infinito está descrita em [floating-literals.md](floating-literals.md).
 
@@ -37,10 +37,10 @@ Essa recomendação evita prometer custo uniforme ou desempenho próximo ao hard
 - Modos de arredondamento selecionáveis para operações futuras; literais atualmente arredondam para o mais próximo, empate para o par (roundTiesToEven).
 - Comportamento e observabilidade de NaN, infinito, zero com sinal e valores subnormais.
 - Contração automática em FMA é proibida: operações separadas mantêm arredondamentos IEEE separados. Uma operação explícita de FMA, se necessária, deverá ser especificada separadamente.
-- Semântica de conversões explícitas e overflow para conversões entre inteiros e floats ou entre `f32` e `f64`.
+- Regras exatas de `to` para as combinações de tipos flutuantes e inteiros, inclusive quando uma conversão depende de prova sobre um valor constante; ver [type-conversions.md](type-conversions.md).
 - Precisão exigida da avaliação de constantes em compilação e sua consistência com a execução.
 - Relação entre `f32`/`f64` escalares e os futuros tipos/operações SIMD.
 
 ## Estado da implementação
 
-O lexer/parser, a análise semântica, a AST tipada, a IR e o backend reconhecem literais decimais, hexadecimais, `f32`, `f64` e constantes tipadas NaN/infinito. A conversão de literais usa arredondamento IEEE roundTiesToEven e o backend emite constantes pelos bits exatos. Soma, subtração, multiplicação, divisão, negação e comparações são implementadas. O backend preserva operações separadas sem contração automática em FMA. Conversões entre valores ainda estão adiadas.
+O lexer/parser, a análise semântica, a AST tipada, a IR e o backend reconhecem literais decimais, hexadecimais, `f32`, `f64` e constantes tipadas NaN/infinito. A conversão de literais usa arredondamento IEEE roundTiesToEven e o backend emite constantes pelos bits exatos. Soma, subtração, multiplicação, divisão, negação e comparações são implementadas. O backend preserva operações separadas sem contração automática em FMA. Conversões entre valores tipados ainda estão adiadas.

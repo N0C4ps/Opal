@@ -1,6 +1,6 @@
 # Tipos inteiros e overflow
 
-**Status:** regras de overflow em tempo de compilação definidas; semântica das conversões em tempo de execução ainda em discussão.
+**Status:** overflow comprovável em compilação é erro. As conversões explícitas e suas políticas de fronteira implementadas estão documentadas em [type-conversions.md](type-conversions.md); `try to` aguarda os tipos de erro/resultado.
 
 A sintaxe de bases, separadores e tipagem de literais está especificada em [integer-literals.md](integer-literals.md).
 
@@ -55,11 +55,9 @@ O retorno `256` em `main(): u8` é, portanto, erro de compilação pela mesma re
 
 ## Valor conhecido apenas em execução
 
-Quando o valor só é conhecido durante a execução, a conversão para um tipo menor deve explicitar o que fazer se o valor não couber. Truncar ou fazer wrap acidentalmente não é aceitável.
+Quando o valor pode não caber no destino, uma conversão precisa escolher uma política. Truncar, saturar ou fazer wrap acidentalmente não é aceitável. Opal oferece `wrap to`, `saturate to` e `bits to`; veja [type-conversions.md](type-conversions.md).
 
-Operações como `.wrap()` e `.saturate()` foram citadas como exemplos de políticas explícitas para o futuro. Ainda será necessário definir a sintaxe, os tipos de origem e destino, os limites assinados, e o comportamento exato de cada política. Essas operações ainda não estão implementadas.
-
-Uma conversão explícita entre larguras, por exemplo de `i32` para `i8`, não deve ser confundida com wrap automático. A regra geral de conversões e a relação entre conversão explícita, valores constantes fora de faixa e métodos de overflow precisam de especificação própria. Até essa especificação, o compilador não deve inventar uma conversão silenciosa.
+O operador `to` só aceita conversões que preservem matematicamente o valor, com prova pelo tipo ou por valor constante conhecido. Ele não permite truncamento ou wrap.
 
 ## Verificação de limites
 
@@ -68,5 +66,4 @@ Para cada tipo inteiro, os limites válidos devem ser verificados pelo compilado
 ## Regras ainda em aberto
 
 - O comportamento de uma operação aritmética normal cujo overflow só pode ser descoberto em execução (por exemplo, ao somar valores lidos em tempo de execução).
-- A semântica de uma conversão explícita quando o compilador já sabe que o valor de origem não cabe no tipo destino.
-- A sintaxe e a semântica finais de `wrap()` e `saturate()`.
+- A semântica de `try` para conversões cujo valor pode não caber no destino.
