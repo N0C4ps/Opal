@@ -89,7 +89,7 @@ Cada coleção abaixo será detalhada pelo autor e deve responder às seções 2
 
 ### Tuplas
 
-**Status:** especificação do autor registrada; nada implementado.
+**Status:** especificação do autor registrada e confirmada; nada implementado.
 
 #### Tipo e construção
 
@@ -176,7 +176,7 @@ fn! main() : u8 {
 
 #### Decisões complementares derivadas da linguagem
 
-Estas decisões não vieram do autor; foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA.md) e das regras já em vigor. Valem até serem alteradas.
+Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA.md) e das regras já em vigor, e o autor as confirmou. Valem até serem alteradas.
 
 - **Aridade:** número de nomes diferente do número de elementos na desestruturação é erro de compilação. Não há desestruturação parcial; o descarte é sempre explícito com `_` (explicitude, consistência).
 - **`val` e mutação:** reatribuir uma tupla `val`, ou um de seus elementos, é erro de compilação, como para qualquer `val`. `mut t.0` exige `t` `var`.
@@ -187,7 +187,7 @@ Estas decisões não vieram do autor; foram derivadas dos critérios de [FILOSOF
 - **Igualdade com floats:** `==` e `!=` em tuplas com `f32`/`f64` seguem a semântica IEEE elemento a elemento, então uma tupla com `NaN` nunca é igual a si mesma. O aviso de igualdade exata de floats (`F0002`) vale para cada elemento comparado.
 - **Avisos:** nomes introduzidos em um padrão obedecem aos avisos de variável não usada e de `var` nunca alterada, por nome. Nomes começados por `_` os suprimem, e `_` sozinho nunca declara variável.
 - **Pureza e avaliação em compilação:** tuplas são valores. Uma função `fn` pode recebê-las e devolvê-las, e o avaliador de `const` as suporta com o mesmo orçamento de passos. Efeitos continuam determinados só pelas chamadas.
-- **Acesso aninhado:** `t.0.1` é válido e acessa o elemento 1 da tupla que está na posição 0. O lexer lê o que vem depois de `.` como índice inteiro, nunca como literal de ponto flutuante.
+- **Acesso aninhado:** `t.0.1` é válido e acessa o elemento 1 da tupla que está na posição 0. O lexer lê o que vem depois de `.` como índice inteiro, nunca como literal de ponto flutuante: `t.0.1` é tokenizado de forma determinística como `IDENT("t")`, `DOT`, `INT("0")`, `DOT`, `INT("1")`.
 - **Limites:** a linguagem não impõe limite de elementos nem de profundidade. Limites de implementação, como o tamanho máximo de um valor na pilha, serão definidos em layout e ABI, e excedê-los gera diagnóstico.
 - **`debug_print`:** tuplas não são suportadas por enquanto (`S0034`, como outros tipos não suportados). O programador desestrutura e imprime os elementos. O formato de agregados será definido junto com a formatação de `debug_print`.
 
