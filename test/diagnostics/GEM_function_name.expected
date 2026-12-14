@@ -1,0 +1,9 @@
+ok
+GEM_function_name.op:1:4: warning[GEM0001]: function name 'BadName' does not follow the GEMlang snake_case standard
+  --> GEM_function_name.op:1:4
+   |
+1 | fn BadName(): u8 { return 1 }
+   |    ^^^^^^^
+  = note: function names use lowercase ASCII words separated by single underscores
+opc: 0 errors, 1 warning
+exit: 0

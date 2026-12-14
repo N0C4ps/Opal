@@ -1,0 +1,7 @@
+E0001_pure_calls_effect.op:2:25: error[E0001]: pure function 'quiet' cannot call effectful function 'noisy'
+  --> E0001_pure_calls_effect.op:2:25
+   |
+2 | fn quiet(): u8 { return noisy() }
+   |                         ^^^^^^^
+opc: 1 error, 0 warnings
+exit: 1

@@ -1,0 +1,4 @@
+fn bad(a: bool): u8 {
+    if a { return 1 }
+}
+fn! main(): u8 { return 0 }

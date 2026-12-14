@@ -1,0 +1,7 @@
+T0010_condition_type.op:2:8: error[T0010]: if condition must have type bool; numeric literals do not convert to bool
+  --> T0010_condition_type.op:2:8
+   |
+2 |     if 1 { return 1 }
+   |        ^
+opc: 1 error, 0 warnings
+exit: 1

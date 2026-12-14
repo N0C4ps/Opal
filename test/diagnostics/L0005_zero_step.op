@@ -1,0 +1,4 @@
+fn! main(): u8 {
+    for i in 0..4 step 0 { }
+    return 0
+}

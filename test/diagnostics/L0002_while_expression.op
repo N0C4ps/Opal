@@ -1,0 +1,4 @@
+fn! main(): u8 {
+    val x = while true { break }
+    return 0
+}

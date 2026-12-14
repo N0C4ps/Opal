@@ -1,0 +1,7 @@
+V0001_read_before_init.op:3:12: error[V0001]: 'x' may be read before initialization on some path
+  --> V0001_read_before_init.op:3:12
+   |
+3 |     return x
+   |            ^
+opc: 1 error, 0 warnings
+exit: 1

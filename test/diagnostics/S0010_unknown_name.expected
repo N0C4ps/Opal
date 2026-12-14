@@ -1,0 +1,12 @@
+S0010_unknown_name.op:2:5: error[S0020]: return from 'main': incompatible types u8 and i32
+  --> S0010_unknown_name.op:2:5
+   |
+2 |     return missing
+   |     ^^^^^^^^^^^^^^
+S0010_unknown_name.op:2:12: error[S0010]: unknown parameter or value 'missing'
+  --> S0010_unknown_name.op:2:12
+   |
+2 |     return missing
+   |            ^^^^^^^
+opc: 2 errors, 0 warnings
+exit: 1

@@ -1,0 +1,7 @@
+T0022_lossy_conversion.op:1:32: error[T0022]: conversion from i64 to u8 is not guaranteed to preserve the value; use an explicit boundary policy
+  --> T0022_lossy_conversion.op:1:32
+   |
+1 | fn narrow(a: i64): u8 { return a to u8 }
+   |                                ^^^^^^^
+opc: 1 error, 0 warnings
+exit: 1

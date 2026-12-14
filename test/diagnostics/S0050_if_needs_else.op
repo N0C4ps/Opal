@@ -1,0 +1,4 @@
+fn! main(): u8 {
+    val x = if true { give 1 }
+    return x
+}

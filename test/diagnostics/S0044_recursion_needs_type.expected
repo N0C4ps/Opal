@@ -1,0 +1,12 @@
+S0044_recursion_needs_type.op:1:4: error[S0044]: recursive function 'forever' must declare its return type explicitly
+  --> S0044_recursion_needs_type.op:1:4
+   |
+1 | fn forever(n: u8) { return forever(n) }
+   |    ^^^^^^^
+S0044_recursion_needs_type.op:1:4: error[T0001]: cannot infer return type of function 'forever'; add a return type annotation or constrain it through calls
+  --> S0044_recursion_needs_type.op:1:4
+   |
+1 | fn forever(n: u8) { return forever(n) }
+   |    ^^^^^^^
+opc: 2 errors, 0 warnings
+exit: 1

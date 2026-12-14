@@ -1,0 +1,8 @@
+ok
+W0002_never_reassigned.op:2:9: warning[W0002]: var 'a' is never reassigned; consider val
+  --> W0002_never_reassigned.op:2:9
+   |
+2 |     var a: u8 = 1
+   |         ^
+opc: 0 errors, 1 warning
+exit: 0

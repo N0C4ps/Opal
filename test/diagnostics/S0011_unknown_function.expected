@@ -1,0 +1,12 @@
+S0011_unknown_function.op:2:5: error[S0020]: return from 'main': incompatible types u8 and i32
+  --> S0011_unknown_function.op:2:5
+   |
+2 |     return nowhere()
+   |     ^^^^^^^^^^^^^^^^
+S0011_unknown_function.op:2:12: error[S0011]: call to unknown function 'nowhere'
+  --> S0011_unknown_function.op:2:12
+   |
+2 |     return nowhere()
+   |            ^^^^^^^^^
+opc: 2 errors, 0 warnings
+exit: 1

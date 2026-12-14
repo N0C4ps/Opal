@@ -1,0 +1,12 @@
+T0020_try_reserved.op:2:9: warning[W0001]: 'pending' is never used
+  --> T0020_try_reserved.op:2:9
+   |
+2 |     val pending = 1 try to u8
+   |         ^^^^^^^
+T0020_try_reserved.op:2:19: error[T0020]: 'try to' is reserved for fallible conversions and awaits Opal's result/error types
+  --> T0020_try_reserved.op:2:19
+   |
+2 |     val pending = 1 try to u8
+   |                   ^^^^^^^^^^^
+opc: 1 error, 1 warning
+exit: 1

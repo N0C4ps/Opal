@@ -1,0 +1,7 @@
+S0013_argument_type.op:3:16: error[S0013]: argument 1 to 'one': incompatible types u8 and bool
+  --> S0013_argument_type.op:3:16
+   |
+3 |     return one(true)
+   |                ^^^^
+opc: 1 error, 0 warnings
+exit: 1

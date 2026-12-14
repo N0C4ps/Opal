@@ -1,0 +1,3 @@
+fn same(): u8 { return 1 }
+fn same(): u8 { return 2 }
+fn! main(): u8 { return 0 }

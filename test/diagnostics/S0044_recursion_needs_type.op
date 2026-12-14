@@ -1,0 +1,2 @@
+fn forever(n: u8) { return forever(n) }
+fn! main(): u8 { return 0 }

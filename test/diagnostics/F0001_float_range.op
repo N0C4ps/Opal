@@ -1,0 +1,4 @@
+fn! main(): u8 {
+    val x: f32 = 1.0e50
+    return 0
+}

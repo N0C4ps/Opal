@@ -1,0 +1,6 @@
+fn! main(): u8 {
+    val x: u8
+    x = 1
+    x = 2
+    return x
+}

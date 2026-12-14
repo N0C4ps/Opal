@@ -1,0 +1,4 @@
+fn one(a: u8): u8 { return a }
+fn! main(): u8 {
+    return one(1, 2)
+}

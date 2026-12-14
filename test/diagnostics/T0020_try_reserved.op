@@ -1,0 +1,4 @@
+fn! main(): u8 {
+    val pending = 1 try to u8
+    return 0
+}

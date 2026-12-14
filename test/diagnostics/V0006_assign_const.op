@@ -1,0 +1,5 @@
+const LIMIT: u8 = 1
+fn! main(): u8 {
+    LIMIT = 2
+    return 0
+}

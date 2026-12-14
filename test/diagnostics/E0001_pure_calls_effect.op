@@ -1,0 +1,3 @@
+fn! noisy(): u8 { return 1 }
+fn quiet(): u8 { return noisy() }
+fn! main(): u8 { return 0 }

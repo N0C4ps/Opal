@@ -1,0 +1,7 @@
+T0011_operand_mismatch.op:1:38: error[T0011]: operator operands: incompatible types u8 and i32
+  --> T0011_operand_mismatch.op:1:38
+   |
+1 | fn bad(a: u8, b: i32): u8 { return a + b }
+   |                                      ^
+opc: 1 error, 0 warnings
+exit: 1

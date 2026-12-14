@@ -1,0 +1,4 @@
+fn! main(): u8 {
+    val unused = 1
+    return 0
+}

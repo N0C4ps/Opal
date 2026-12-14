@@ -1,0 +1,7 @@
+S0022_missing_return.op:1:1: error[S0022]: not every path in function 'bad' returns a value
+  --> S0022_missing_return.op:1:1
+   |
+1 | fn bad(a: bool): u8 {
+   | ^^^^^^^^^^^^^^^^^^^^^
+opc: 1 error, 0 warnings
+exit: 1

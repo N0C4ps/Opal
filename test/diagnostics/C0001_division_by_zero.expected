@@ -1,0 +1,7 @@
+C0001_division_by_zero.op:1:32: error[C0001]: division or remainder by a compile-time zero is not allowed
+  --> C0001_division_by_zero.op:1:32
+   |
+1 | fn bad(a: i32): i32 { return a / 0 }
+   |                                ^
+opc: 1 error, 0 warnings
+exit: 1

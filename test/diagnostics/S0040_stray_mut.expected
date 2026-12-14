@@ -1,0 +1,17 @@
+S0040_stray_mut.op:2:9: warning[W0002]: var 'a' is never reassigned; consider val
+  --> S0040_stray_mut.op:2:9
+   |
+2 |     var a: u8 = 1
+   |         ^
+S0040_stray_mut.op:3:9: warning[W0001]: 'b' is never used
+  --> S0040_stray_mut.op:3:9
+   |
+3 |     val b = mut a
+   |         ^
+S0040_stray_mut.op:3:13: error[S0040]: 'mut' is only valid on an argument passed to a mutable parameter
+  --> S0040_stray_mut.op:3:13
+   |
+3 |     val b = mut a
+   |             ^^^^^
+opc: 1 error, 2 warnings
+exit: 1

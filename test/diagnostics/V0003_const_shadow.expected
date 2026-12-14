@@ -1,0 +1,12 @@
+V0003_const_shadow.op:1:7: warning[W0001]: 'LIMIT' is never used
+  --> V0003_const_shadow.op:1:7
+   |
+1 | const LIMIT: u8 = 1
+   |       ^^^^^
+V0003_const_shadow.op:3:11: error[V0003]: const declarations cannot shadow an existing constant name
+  --> V0003_const_shadow.op:3:11
+   |
+3 |     const LIMIT: u8 = 2
+   |           ^^^^^
+opc: 1 error, 1 warning
+exit: 1

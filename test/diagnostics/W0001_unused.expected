@@ -1,0 +1,8 @@
+ok
+W0001_unused.op:2:9: warning[W0001]: 'unused' is never used
+  --> W0001_unused.op:2:9
+   |
+2 |     val unused = 1
+   |         ^^^^^^
+opc: 0 errors, 1 warning
+exit: 0

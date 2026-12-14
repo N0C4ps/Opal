@@ -1,0 +1,1 @@
+fn helper(): u8 { return 1 }

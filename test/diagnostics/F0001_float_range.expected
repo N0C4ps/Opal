@@ -1,0 +1,12 @@
+F0001_float_range.op:2:9: warning[W0001]: 'x' is never used
+  --> F0001_float_range.op:2:9
+   |
+2 |     val x: f32 = 1.0e50
+   |         ^
+F0001_float_range.op:2:18: error[F0001]: floating-point literal is outside the finite range of f32
+  --> F0001_float_range.op:2:18
+   |
+2 |     val x: f32 = 1.0e50
+   |                  ^^^^^^
+opc: 1 error, 1 warning
+exit: 1

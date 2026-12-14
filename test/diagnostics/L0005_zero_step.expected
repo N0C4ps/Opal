@@ -1,0 +1,12 @@
+L0005_zero_step.op:2:9: warning[W0013]: for-loop item 'i' is never used; use '_' to discard it
+  --> L0005_zero_step.op:2:9
+   |
+2 |     for i in 0..4 step 0 { }
+   |         ^
+L0005_zero_step.op:2:24: error[L0005]: for-loop step cannot be zero
+  --> L0005_zero_step.op:2:24
+   |
+2 |     for i in 0..4 step 0 { }
+   |                        ^
+opc: 1 error, 1 warning
+exit: 1

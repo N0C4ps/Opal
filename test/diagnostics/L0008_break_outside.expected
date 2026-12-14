@@ -1,0 +1,12 @@
+L0008_break_outside.op:2:5: error[L0008]: break is only valid inside a loop
+  --> L0008_break_outside.op:2:5
+   |
+2 |     break
+   |     ^^^^^
+L0008_break_outside.op:3:5: warning[W0003]: unreachable statement after an unconditional return
+  --> L0008_break_outside.op:3:5
+   |
+3 |     return 0
+   |     ^^^^^^^^
+opc: 1 error, 1 warning
+exit: 1

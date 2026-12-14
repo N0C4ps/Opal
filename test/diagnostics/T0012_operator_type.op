@@ -1,0 +1,2 @@
+fn bad(a: bool): bool { return a + a }
+fn! main(): u8 { return 0 }

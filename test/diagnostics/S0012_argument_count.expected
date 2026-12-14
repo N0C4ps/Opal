@@ -1,0 +1,7 @@
+S0012_argument_count.op:3:12: error[S0012]: function 'one' expects 1 argument but received 2
+  --> S0012_argument_count.op:3:12
+   |
+3 |     return one(1, 2)
+   |            ^^^^^^^^^
+opc: 1 error, 0 warnings
+exit: 1

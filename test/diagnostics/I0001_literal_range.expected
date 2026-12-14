@@ -1,0 +1,7 @@
+I0001_literal_range.op:2:17: error[I0001]: integer literal 300 does not fit u8 (valid range: 0..255)
+  --> I0001_literal_range.op:2:17
+   |
+2 |     val x: u8 = 300
+   |                 ^^^
+opc: 1 error, 0 warnings
+exit: 1

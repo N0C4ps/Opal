@@ -1,0 +1,7 @@
+S0002_duplicate_function.op:2:4: error[S0002]: duplicate function name 'same' in the same scope; function overloading is not supported
+  --> S0002_duplicate_function.op:2:4
+   |
+2 | fn same(): u8 { return 2 }
+   |    ^^^^
+opc: 1 error, 0 warnings
+exit: 1

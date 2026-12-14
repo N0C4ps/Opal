@@ -1,0 +1,9 @@
+ok
+W0014_discarded_result.op:3:5: warning[W0014]: function result is discarded; bind it or discard it explicitly
+  --> W0014_discarded_result.op:3:5
+   |
+3 |     one()
+   |     ^^^^^
+  = note: write 'val _ = function_call(...)' when discarding the result is intentional
+opc: 0 errors, 1 warning
+exit: 0

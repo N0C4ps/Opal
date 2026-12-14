@@ -1,0 +1,12 @@
+C0003_min_over_minus_one.op:1:23: error[I0002]: constant expression result 128 does not fit i8
+  --> C0003_min_over_minus_one.op:1:23
+   |
+1 | fn bad(): i8 { return -128 / -1 }
+   |                       ^^^^^^^^^
+C0003_min_over_minus_one.op:1:28: error[C0003]: signed minimum divided or reduced by -1 overflows its result type
+  --> C0003_min_over_minus_one.op:1:28
+   |
+1 | fn bad(): i8 { return -128 / -1 }
+   |                            ^
+opc: 2 errors, 0 warnings
+exit: 1

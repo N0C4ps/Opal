@@ -1,0 +1,8 @@
+ok
+W0003_unreachable.op:3:5: warning[W0003]: unreachable statement after an unconditional return
+  --> W0003_unreachable.op:3:5
+   |
+3 |     return 1
+   |     ^^^^^^^^
+opc: 0 errors, 1 warning
+exit: 0

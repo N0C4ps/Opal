@@ -1,0 +1,12 @@
+S0050_if_needs_else.op:2:13: error[S0050]: an if expression requires a final else branch
+  --> S0050_if_needs_else.op:2:13
+   |
+2 |     val x = if true { give 1 }
+   |             ^^^^^^^^^^^^^^^^^^
+S0050_if_needs_else.op:2:16: warning[W0004]: constant boolean condition; use a named const when this is intentional
+  --> S0050_if_needs_else.op:2:16
+   |
+2 |     val x = if true { give 1 }
+   |                ^^^^
+opc: 1 error, 1 warning
+exit: 1

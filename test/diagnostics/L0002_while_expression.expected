@@ -1,0 +1,17 @@
+L0002_while_expression.op:2:13: error[P0014]: expected a value, parameter name, or function call; found word 'while'
+  --> L0002_while_expression.op:2:13
+   |
+2 |     val x = while true { break }
+   |             ^^^^^
+L0002_while_expression.op:2:26: error[L0008]: break is only valid inside a loop
+  --> L0002_while_expression.op:2:26
+   |
+2 |     val x = while true { break }
+   |                          ^^^^^
+L0002_while_expression.op:3:5: warning[W0003]: unreachable statement after an unconditional return
+  --> L0002_while_expression.op:3:5
+   |
+3 |     return 0
+   |     ^^^^^^^^
+opc: 2 errors, 1 warning
+exit: 1
