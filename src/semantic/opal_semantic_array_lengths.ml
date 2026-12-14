@@ -15,15 +15,16 @@ let resolve ~(constants : binding_decl list) (program : program) =
     | Integer { negative = false; digits; _ } -> int_of_string_opt digits
     | Integer { negative = true; digits; _ } -> Option.map (fun n -> -n) (int_of_string_opt digits)
     | Grouped (inner, _) -> evaluate environment visiting span inner
-    | Unary_negate (inner, _) ->
-        Option.map (fun n -> -n) (evaluate environment visiting span inner)
+    | Unary_negate (inner, _) -> Option.map (fun n -> -n) (evaluate environment visiting span inner)
     | Name (name, _) when not (List.mem name visiting) -> (
         match List.assoc_opt name environment with
         | Some { binding_initializer = Some value; _ } ->
             evaluate environment (name :: visiting) span value
         | _ -> None)
     | Binary { left; operator; right; _ } -> (
-        match (evaluate environment visiting span left, evaluate environment visiting span right) with
+        match
+          (evaluate environment visiting span left, evaluate environment visiting span right)
+        with
         | Some a, Some b -> (
             match operator with
             | Add -> Some (a + b)
@@ -36,8 +37,7 @@ let resolve ~(constants : binding_decl list) (program : program) =
     | _ -> None
   in
   let rec length_value environment = function
-    | Length_integer literal ->
-        evaluate environment [] literal.span (Integer literal)
+    | Length_integer literal -> evaluate environment [] literal.span (Integer literal)
     | Length_name (name, span) -> evaluate environment [] span (Name (name, span))
     | Length_binary (left, operator, right, span) ->
         Option.bind (length_value environment left) (fun a ->
@@ -93,7 +93,8 @@ let resolve ~(constants : binding_decl list) (program : program) =
           {
             declaration with
             binding_type = Option.map (map_type environment) declaration.binding_type;
-            binding_initializer = Option.map (map_expression environment) declaration.binding_initializer;
+            binding_initializer =
+              Option.map (map_expression environment) declaration.binding_initializer;
           }
     | Define_pattern declaration ->
         Define_pattern
@@ -106,7 +107,11 @@ let resolve ~(constants : binding_decl list) (program : program) =
     | Return (value, span) -> Return (Option.map (map_expression environment) value, span)
     | Expression (value, span) -> Expression (map_expression environment value, span)
     | Assign assignment ->
-        Assign { assignment with assignment_value = map_expression environment assignment.assignment_value }
+        Assign
+          {
+            assignment with
+            assignment_value = map_expression environment assignment.assignment_value;
+          }
     | Assign_place assignment ->
         Assign_place
           {
@@ -115,12 +120,17 @@ let resolve ~(constants : binding_decl list) (program : program) =
             place_value = map_expression environment assignment.place_value;
           }
     | Assign_tuple assignment ->
-        Assign_tuple { assignment with tuple_value = map_expression environment assignment.tuple_value }
+        Assign_tuple
+          { assignment with tuple_value = map_expression environment assignment.tuple_value }
     | Nested_function declaration -> Nested_function (map_function environment declaration)
     | If_statement conditional -> If_statement (map_conditional environment conditional)
     | Loop_statement loop -> Loop_statement (map_loop environment loop)
     | Break transfer ->
-        Break { transfer with break_value = Option.map (map_expression environment) transfer.break_value }
+        Break
+          {
+            transfer with
+            break_value = Option.map (map_expression environment) transfer.break_value;
+          }
     | Continue _ as statement -> statement
   and map_conditional environment conditional =
     {
@@ -137,10 +147,7 @@ let resolve ~(constants : binding_decl list) (program : program) =
           conditional.conditional_branches;
     }
   and map_loop environment loop =
-    {
-      loop with
-      loop_body = map_statements environment loop.loop_body;
-    }
+    { loop with loop_body = map_statements environment loop.loop_body }
   and map_expression environment expression =
     let again = map_expression environment in
     match expression with
@@ -152,7 +159,8 @@ let resolve ~(constants : binding_decl list) (program : program) =
     | Binary node -> Binary { node with left = again node.left; right = again node.right }
     | Unary_negate (inner, span) -> Unary_negate (again inner, span)
     | Unary (operator, inner, span) -> Unary (operator, again inner, span)
-    | Convert (policy, inner, typ, span) -> Convert (policy, again inner, map_type environment typ, span)
+    | Convert (policy, inner, typ, span) ->
+        Convert (policy, again inner, map_type environment typ, span)
     | Tuple_expression (elements, span) -> Tuple_expression (List.map again elements, span)
     | Tuple_access (inner, index, span) -> Tuple_access (again inner, index, span)
     | Array_expression (elements, span) -> Array_expression (List.map again elements, span)

@@ -121,7 +121,10 @@ let install (ctx : Opal_semantic_context.t) =
           constrain ~code:"S0061" (expression_span count) "array repetition count" count_type
             (Opal_types.Primitive Usize);
           let length =
-            match Opal_semantic_constants.fold_integer_constant (expand_known_constants environment count) with
+            match
+              Opal_semantic_constants.fold_integer_constant
+                (expand_known_constants environment count)
+            with
             | Integer { negative = false; digits; _ } -> (
                 match int_of_string_opt digits with
                 | Some n when n <= 0x7FFF_FFFF -> n

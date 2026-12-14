@@ -50,7 +50,9 @@ let parse (tokens : Opal_token.t list) =
     ref (fun _ -> assert false)
   in
   let parse_expression_ref : (int -> Opal_ast.expression) ref = ref (fun _ -> assert false) in
-  let expression_span_ref : (Opal_ast.expression -> Opal_span.t) ref = ref (fun _ -> assert false) in
+  let expression_span_ref : (Opal_ast.expression -> Opal_span.t) ref =
+    ref (fun _ -> assert false)
+  in
   let expect_symbol s =
     match accept_symbol s with
     | Some t -> t
@@ -150,7 +152,7 @@ let parse (tokens : Opal_token.t list) =
             fail_at ~code:"P0071" span
               "a tuple type needs at least two elements; write the type itself for one element"
         | types -> Tuple types)
-    | { kind = Symbol "["; span } ->
+    | { kind = Symbol "["; span } -> (
         let rec length_of = function
           | Integer literal -> Length_integer literal
           | Name (name, name_span) -> Length_name (name, name_span)
@@ -165,14 +167,15 @@ let parse (tokens : Opal_token.t list) =
               } ->
               Length_binary (length_of left, operator, length_of right, span)
           | other ->
-              fail_at ~code:"P0079" (expression_span_ref.contents other)
+              fail_at ~code:"P0079"
+                (expression_span_ref.contents other)
                 "an array length must be an integer literal, a constant name or arithmetic on them"
         in
         let length = length_of (!parse_expression_ref 0) in
         ignore (expect_symbol "]");
         let element = value_type () in
         ignore span;
-        (match length with
+        match length with
         | Length_integer { negative = false; digits; _ } when String.length digits <= 9 ->
             Array (int_of_string digits, element)
         | length -> Array_pending (length, element))
@@ -413,8 +416,7 @@ let parse (tokens : Opal_token.t list) =
     | Symbol ".", Word "len" ->
         ignore (take ());
         let property = take () in
-        parse_postfix
-          (Array_length (expression, cover (expression_span expression) property.span))
+        parse_postfix (Array_length (expression, cover (expression_span expression) property.span))
     | Symbol "[", _ ->
         ignore (take ());
         let position = parse_expression 0 in
@@ -1120,17 +1122,14 @@ let parse (tokens : Opal_token.t list) =
       match keyword.kind with
       | Word "loop" -> Infinite_loop
       | Word "while" -> While_loop (expression ())
-      | Word "for" ->
+      | Word "for" -> (
           let item_token = current () in
           let item_name = identifier () in
           (match take () with
           | { kind = Word "in"; _ } -> ()
           | token -> fail_at ~code:"P0062" token.span "expected 'in' after for-loop item");
           let start_value = expression () in
-          (match kind () with
-          | Symbol (".." | "..=") -> None
-          | _ -> Some start_value)
-          |> (function
+          (match kind () with Symbol (".." | "..=") -> None | _ -> Some start_value) |> function
           | Some array ->
               (* [for item in array]: an index loop that binds [item] from [array[index]]. A
                  computed array is evaluated once into a hidden value first. *)

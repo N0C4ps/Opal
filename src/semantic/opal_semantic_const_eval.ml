@@ -251,7 +251,9 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
             Option.map (fun value -> Grouped (value, span)) (evaluate_expression local_values value)
         | value -> Some value
       and index_position local_values index_expression =
-        match Option.map fold_integer_constant (evaluate_expression local_values index_expression) with
+        match
+          Option.map fold_integer_constant (evaluate_expression local_values index_expression)
+        with
         | Some (Integer { negative = false; digits; _ }) -> int_of_string_opt digits
         | _ -> None
       and evaluate_statements local_values statements =

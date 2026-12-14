@@ -119,9 +119,9 @@ and expression_writes name expression =
   | Call (_, arguments, _) ->
       List.exists
         (function
-          | Mut_argument (value, _) -> (
+          | Mut_argument (value, _) ->
               (match place_path value with Some (root, _, _) -> root = name | None -> false)
-              || again value)
+              || again value
           | value -> again value)
         arguments
   | Grouped (inner, _)

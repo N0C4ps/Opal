@@ -27,8 +27,7 @@ let rec llvm_type target = function
   | Opal_ir.Array (length, Opal_ir.Void) ->
       ignore length;
       "[0 x i8]"
-  | Opal_ir.Array (length, element) ->
-      Printf.sprintf "[%d x %s]" length (llvm_type target element)
+  | Opal_ir.Array (length, element) -> Printf.sprintf "[%d x %s]" length (llvm_type target element)
 
 let tuple_elements = function Opal_ir.Tuple elements -> elements | _ -> []
 

@@ -53,10 +53,7 @@ and iter_statement ~expression ~statement s =
   | Assign_local { path; value; _ } ->
       List.iter (function Path_index index -> again index | Path_field _ -> ()) path;
       again value
-  | Return (Some e, _)
-  | Expression (e, _)
-  | Break { value = Some e; _ } ->
-      again e
+  | Return (Some e, _) | Expression (e, _) | Break { value = Some e; _ } -> again e
   | Define_local { initial_value; _ } -> Option.iter again initial_value
   | Block (body, _) -> List.iter (iter_statement ~expression ~statement) body
   | If c -> iter_conditional ~expression ~statement c

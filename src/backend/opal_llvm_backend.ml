@@ -94,11 +94,10 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
         (Opal_llvm_arith.binary st ~operator ~typ ~left_type:(Opal_ir.expression_type left)
            ~right_type:(Opal_ir.expression_type right) lhs rhs)
   | Opal_ir.Parameter { name; typ; _ } ->
-      if typ = Opal_ir.Void then None
-      else Some (operand (operand_type st typ) (argument_name name))
+      if typ = Opal_ir.Void then None else Some (operand (operand_type st typ) (argument_name name))
   | Opal_ir.Local_variable { typ; _ } when typ = Opal_ir.Void -> None
   | Opal_ir.Local_variable { id; typ; _ } -> Some (load_value st typ (State.slot_of st id))
-  | Opal_ir.Tuple_construct { elements; typ; _ } -> (
+  | Opal_ir.Tuple_construct { elements; typ; _ } ->
       (* Elements are evaluated left to right; void elements take no field. *)
       let values = List.map (fun element -> expression st element) elements in
       let aggregate = ref (operand (llvm_type target typ) "undef") in
@@ -113,7 +112,7 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
               aggregate := operand !aggregate.ty dst
           | _ -> ())
         values;
-      Some !aggregate)
+      Some !aggregate
   | Opal_ir.Tuple_element { tuple; index; typ; _ } -> (
       if is_place e && is_array typ then Option.map (operand "ptr") (place_pointer st e)
       else
@@ -277,8 +276,9 @@ and place_pointer st (e : Opal_ir.expression) : string option =
       match (aggregate_address st tuple, field_index elements index) with
       | Some base, Some field ->
           let dst = State.fresh st in
-          element_pointer st.out ~dst (llvm_type st.target (Opal_ir.expression_type tuple)) base
-            [ field ];
+          element_pointer st.out ~dst
+            (llvm_type st.target (Opal_ir.expression_type tuple))
+            base [ field ];
           Some dst
       | _ -> None)
   | Opal_ir.Array_index _ -> indexed_pointer st e
@@ -362,9 +362,9 @@ and array_into st (e : Opal_ir.expression) dest =
               store_value st element_type value pointer
           | _ -> ())
         values
-  | Opal_ir.Array_repeat { element; count; typ = Opal_ir.Array (_, element_type); _ } ->
+  | Opal_ir.Array_repeat { element; count; typ = Opal_ir.Array (_, element_type); _ } -> (
       let value = expression st element in
-      (match value with
+      match value with
       | Some value when count > 0 && element_type <> Opal_ir.Void ->
           let zero = value.name = "0" || value.name = "false" in
           if zero then
@@ -454,7 +454,8 @@ and call st ~callee ~arguments ~typ =
   else if is_array typ then begin
     (* An array result is written by the callee into storage the caller provides. *)
     let slot =
-      State.entry_alloca st ~llvm_type:(llvm_type st.target typ) ~alignment:(alignment st.target typ)
+      State.entry_alloca st ~llvm_type:(llvm_type st.target typ)
+        ~alignment:(alignment st.target typ)
     in
     instruction st.out "call void %s(%s)" (symbol callee)
       (String.concat ", " (("ptr " ^ slot) :: arguments));
@@ -807,7 +808,8 @@ let emit_function (st : State.t) (fn : Opal_ir.function_) =
   in
   (* An array result is written through a leading pointer parameter. *)
   let parameters =
-    if is_array fn.result then if parameters = "" then "ptr %opal.ret" else "ptr %opal.ret, " ^ parameters
+    if is_array fn.result then
+      if parameters = "" then "ptr %opal.ret" else "ptr %opal.ret, " ^ parameters
     else parameters
   in
   Printf.bprintf st.out "define %s %s(%s) {\nentry:\n"

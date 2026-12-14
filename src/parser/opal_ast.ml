@@ -1,5 +1,4 @@
 type effect_permission = Pure | General_effects
-
 type integer_literal = { negative : bool; digits : string; span : Opal_span.t }
 type float_literal = { spelling : string; hexadecimal : bool; span : Opal_span.t }
 type unary_operator = Bitwise_not | Logical_not
@@ -237,7 +236,6 @@ type typed_expression =
 
 (* One step of a typed place: a tuple field or an array element. *)
 and typed_step = Typed_field of int | Typed_element of typed_expression
-
 and typed_call_argument = { typed_argument_mutable : bool; typed_argument_value : typed_expression }
 
 and typed_conditional_branch = {

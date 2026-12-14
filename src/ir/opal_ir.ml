@@ -159,7 +159,6 @@ and statement =
 
 (* One step from a local to the element an assignment writes: a tuple field or an array element. *)
 and path_step = Path_field of int | Path_index of expression
-
 and call_argument = { mutable_argument : bool; value : expression }
 
 type parameter = {
