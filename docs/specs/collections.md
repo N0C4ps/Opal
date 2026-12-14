@@ -18,16 +18,19 @@ Restrições já estabelecidas que a especificação deve respeitar:
 
 ### 1. Quais coleções entram agora
 
-**Decisão:** as coleções iniciais são exatamente quatro, todas de valor, sem alocação dinâmica:
+**Decisão:** as coleções nativas iniciais são exatamente três, todas de valor, sem alocação dinâmica:
 
 - **Tuplas.**
 - **Arrays de tamanho fixo.**
 - **Slices (visões contíguas).**
-- **Bitsets estáticos.**
 
-Cada uma terá sua própria seção de especificação detalhada, escrita pelo autor, abaixo. A ordem de implementação será definida depois que as quatro estiverem especificadas.
+As três estão especificadas abaixo. A ordem de implementação será definida pelo autor.
 
-**Fora do escopo desta etapa:** listas dinâmicas, `Vec`, mapas de hash e demais coleções que dependem de alocação. Elas pertencem à biblioteca padrão, que virá depois, já com alocação e o modelo de memória. `struct` e `enum` também não fazem parte desta lista.
+**Fora do escopo desta etapa:**
+
+- Listas dinâmicas, `Vec`, mapas de hash e demais coleções que dependem de alocação pertencem à biblioteca padrão, que virá depois, já com alocação e o modelo de memória.
+- **Bitsets** não são tipo primitivo nem coleção nativa: serão uma estrutura da biblioteca padrão, definida assim que `struct` estiver fechado.
+- `struct` e `enum` também não fazem parte desta lista; `struct` é o próximo passo, e bitsets dependem dele.
 
 ### 2. Sintaxe
 
@@ -85,7 +88,7 @@ Seguindo o padrão das etapas anteriores:
 
 ## Especificação por coleção
 
-Cada coleção abaixo será detalhada pelo autor e deve responder às seções 2 a 7 para o seu caso.
+Cada coleção abaixo foi detalhada pelo autor.
 
 ### Tuplas
 
@@ -390,7 +393,3 @@ Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA
 - **Nulos:** não existe slice nulo. Um slice vazio tem ponteiro válido e alinhado.
 - **Conversão entre array e slice:** a cópia de slice para array (`[N]T`) exige verificar o tamanho, e fica para quando existirem tipos de resultado (`try to`).
 - **`debug_print`:** não suporta slices por enquanto (`S0034`).
-
-### Bitsets estáticos
-
-*A especificar.*
