@@ -145,20 +145,51 @@ fn! main() : u8 {
 }
 ```
 
-#### Pontos que a especificação ainda não fecha
+#### Desestruturação aninhada e nomes
 
-1. **Desestruturação aninhada:** `val (a, (b, c)) = ...` é permitida? E `_` no meio de um padrão aninhado?
-2. **`_` na reatribuição:** `(a, _) = par` descarta um elemento sem gravar? A troca `(a, b) = (b, a)` exige que todos os alvos do lado esquerdo sejam `var`.
-3. **Alvos do lado esquerdo:** só variáveis simples, ou também elementos como `(v.0, v.1) = (v.1, v.0)`?
-4. **Aridade na desestruturação:** o número de nomes diferente do número de elementos é erro de compilação (hipótese; confirmar).
-5. **`mut` em parâmetros e argumentos:** como uma tupla é passada com `mut x` e se o elemento pode ser passado com `mut t.0`.
-6. **`const`:** tuplas como constantes de módulo e desestruturação de `const`.
-7. **Desestruturação em parâmetros** de função: permitida ou só em `val`/`var`?
-8. **Mutação pontual de tupla `val`:** erro de compilação, como para qualquer `val` (hipótese; confirmar).
-9. **Unificação de tipos** entre ramos de `if`/`loop` que produzem tuplas: igualdade exata das assinaturas, como nos demais tipos.
-10. **Limites:** número máximo de elementos e profundidade de aninhamento.
-11. **`debug_print`** de tuplas.
-12. **Tipo de tamanho zero** como elemento (`(i32, void)`).
+- O aninhamento é permitido e recursivo. Como os tipos da tupla se alinham de forma ortogonal, os padrões de desestruturação aninham da mesma forma: `val (a, (b, c)) = ...`.
+- `_` descarta em qualquer profundidade.
+- Repetir o mesmo nome no mesmo padrão é erro de compilação: `val (x, x) = ...`.
+
+#### Reatribuição
+
+- Os alvos do lado esquerdo podem ser qualquer lugar mutável: variáveis `var`, elementos de tupla `var` (`v.0`) e `_`.
+- Alvos duplicados são erro de compilação: `(x, x) = (1, 2)` e `(v.0, v.0) = (1, 2)`.
+- O lado direito é avaliado por completo antes de qualquer gravação.
+
+#### Tuplas como argumento `mut`
+
+- Tupla inteira: `fn alterar(mut t: (i32, bool))` exige que o argumento seja `var` e seja passado explicitamente como `alterar(mut t)`. Dentro de `alterar`, `t.0` e `t.1` podem ser modificados.
+- Elemento individual: `fn dobrar(mut x: i32)`. Se `t` é `var`, passar um único elemento, `dobrar(mut t.0)`, é permitido.
+- **Aliasing:** `mut t.0` e `mut t.1` na mesma chamada são permitidos, porque são elementos distintos. `mut t` junto com `t.0` (ou `mut t.0`), ou `mut t.0` duas vezes na mesma chamada, é erro de compilação.
+
+#### `const` e parâmetros
+
+- Tuplas em `const` são permitidas desde que todos os elementos sejam expressões constantes.
+- Desestruturação na assinatura de parâmetros é proibida: `fn foo((a, b): (i32, i32))` é erro de compilação. O parâmetro é uma tupla única e é desestruturado no corpo, com `val (a, b) = t`.
+
+#### Elementos de tamanho zero
+
+- `void` é elemento válido de tupla: `(i32, void)`.
+- No layout físico, `void` acrescenta 0 bytes: `sizeof((i32, void)) == sizeof(i32)`. O operador `sizeof` ainda não existe; a garantia fica registrada para quando existir.
+- Construção: o elemento é uma expressão que resulta em `void`, por exemplo uma chamada a função `void`. Acesso: `t.1` devolve o valor unitário de tipo `void`. O valor é eliminado na IR do compilador.
+
+#### Decisões complementares derivadas da linguagem
+
+Estas decisões não vieram do autor; foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA.md) e das regras já em vigor. Valem até serem alteradas.
+
+- **Aridade:** número de nomes diferente do número de elementos na desestruturação é erro de compilação. Não há desestruturação parcial; o descarte é sempre explícito com `_` (explicitude, consistência).
+- **`val` e mutação:** reatribuir uma tupla `val`, ou um de seus elementos, é erro de compilação, como para qualquer `val`. `mut t.0` exige `t` `var`.
+- **Inicialização definida:** uma tupla declarada sem inicializador (`val t: (i32, bool)`) só é inicializada por atribuição da tupla inteira. `t.0 = 1` sobre uma tupla não inicializada é erro, pois a análise de atribuição definida trata a tupla como uma unidade.
+- **Inferência:** os elementos seguem a regra geral de literais abstratos. `val (x, y): (u8, u8) = (0, 0)` dá `u8` a cada literal; sem anotação, cada literal assume `i32` ou `f64`, como hoje.
+- **Sem conversão implícita:** não existe conversão entre tuplas de assinaturas diferentes, nem de largura de elemento. A conversão é explícita, elemento a elemento, com `to`, `wrap to` ou `saturate to`.
+- **Unificação de ramos:** os ramos de `if` e os `break give` de um `loop` que produzem tuplas precisam da mesma assinatura exata, como para os demais tipos.
+- **Igualdade com floats:** `==` e `!=` em tuplas com `f32`/`f64` seguem a semântica IEEE elemento a elemento, então uma tupla com `NaN` nunca é igual a si mesma. O aviso de igualdade exata de floats (`F0002`) vale para cada elemento comparado.
+- **Avisos:** nomes introduzidos em um padrão obedecem aos avisos de variável não usada e de `var` nunca alterada, por nome. Nomes começados por `_` os suprimem, e `_` sozinho nunca declara variável.
+- **Pureza e avaliação em compilação:** tuplas são valores. Uma função `fn` pode recebê-las e devolvê-las, e o avaliador de `const` as suporta com o mesmo orçamento de passos. Efeitos continuam determinados só pelas chamadas.
+- **Acesso aninhado:** `t.0.1` é válido e acessa o elemento 1 da tupla que está na posição 0. O lexer lê o que vem depois de `.` como índice inteiro, nunca como literal de ponto flutuante.
+- **Limites:** a linguagem não impõe limite de elementos nem de profundidade. Limites de implementação, como o tamanho máximo de um valor na pilha, serão definidos em layout e ABI, e excedê-los gera diagnóstico.
+- **`debug_print`:** tuplas não são suportadas por enquanto (`S0034`, como outros tipos não suportados). O programador desestrutura e imprime os elementos. O formato de agregados será definido junto com a formatação de `debug_print`.
 
 ### Arrays de tamanho fixo
 
