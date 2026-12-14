@@ -49,7 +49,7 @@ let install (ctx : Opal_semantic_context.t) =
       | Some Bool -> Some `Bool
       | Some Char -> Some `Char
       | Some Void -> Some `Void
-      | Some (Tuple _) -> None
+      | Some (Tuple _ | Array _ | Array_pending _) -> None
       | None -> None
     in
     let rec floating_constant expression =
@@ -349,6 +349,10 @@ let install (ctx : Opal_semantic_context.t) =
           | Mut_argument (e, _) -> "mut(" ^ expr_key e ^ ")"
           | Tuple_expression (es, _) -> "tuple(" ^ String.concat "," (List.map expr_key es) ^ ")"
           | Tuple_access (e, i, _) -> "element:" ^ string_of_int i ^ "(" ^ expr_key e ^ ")"
+          | Array_expression (es, _) -> "array(" ^ String.concat "," (List.map expr_key es) ^ ")"
+          | Array_repeat (e, n, _) -> "repeat(" ^ expr_key e ^ "," ^ expr_key n ^ ")"
+          | Index (a, i, _) -> "index(" ^ expr_key a ^ "," ^ expr_key i ^ ")"
+          | Array_length (e, _) -> "length(" ^ expr_key e ^ ")"
           | Grouped (e, _) -> "group(" ^ expr_key e ^ ")"
           | Unary_negate (e, _) -> "neg(" ^ expr_key e ^ ")"
           | Unary (op, e, _) ->

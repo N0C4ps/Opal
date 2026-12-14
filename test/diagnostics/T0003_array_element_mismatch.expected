@@ -1,0 +1,12 @@
+T0003_array_element_mismatch.op:2:9: warning[W0001]: 'values' is never used
+  --> T0003_array_element_mismatch.op:2:9
+   |
+2 |     val values = [1, true]
+   |         ^^^^^^
+T0003_array_element_mismatch.op:2:19: error[T0003]: integer literal cannot have type bool
+  --> T0003_array_element_mismatch.op:2:19
+   |
+2 |     val values = [1, true]
+   |                   ^
+opc: 1 error, 1 warning
+exit: 1

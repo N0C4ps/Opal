@@ -1,0 +1,7 @@
+S0066_index_non_array.op:3:12: error[S0066]: indexing needs an array, but the value has type u8
+  --> S0066_index_non_array.op:3:12
+   |
+3 |     return value[0]
+   |            ^^^^^^^^
+opc: 1 error, 0 warnings
+exit: 1

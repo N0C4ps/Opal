@@ -1,0 +1,5 @@
+fn! main(): u8 {
+    val count: usize = 3
+    val values = [0 repeat count]
+    return 0
+}

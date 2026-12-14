@@ -49,7 +49,7 @@
     -O2
     -ffreestanding
     -fno-builtin
-    -DRT_PREFIX=t__
+    -DRT_PREFIX=t__ -DRT_NO_MEMORY
     -c
     ../src/backend/runtime/opal_runtime.c
     -o

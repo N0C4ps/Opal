@@ -14,7 +14,9 @@ let compare_diagnostic a b =
 
 let analyze ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted) ?(constants = [])
     (program : Opal_ast.program) =
+  let program, constants, length_errors = Opal_semantic_array_lengths.resolve ~constants program in
   let ctx = Opal_semantic_context.create ~pointer_bits ~target ~constants program in
+  ctx.diagnostics := List.rev_append length_errors !(ctx.diagnostics);
   Opal_semantic_expressions.install ctx;
   Opal_semantic_conditionals.install ctx;
   Opal_semantic_loops.install ctx;

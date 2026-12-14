@@ -6,7 +6,6 @@ let install (ctx : Opal_semantic_context.t) =
   let {
     report;
     warn;
-    expression_types;
     fresh;
     constrain;
     void_returns;
@@ -46,22 +45,6 @@ let install (ctx : Opal_semantic_context.t) =
   let compile_time_argument = Opal_semantic_constants.compile_time_argument ctx in
   let expression_span = Opal_semantic_syntax.expression_span in
   let statement_span = Opal_semantic_syntax.statement_span in
-  let place_type ~span root path =
-    List.fold_left
-      (fun current index ->
-        match Opal_types.tuple_elements current with
-        | Some elements when index < List.length elements -> List.nth elements index
-        | Some elements ->
-            report ~code:"S0053" ~span
-              (Printf.sprintf "tuple index %d is out of range for a tuple of %d elements" index
-                 (List.length elements));
-            Opal_types.Variable (fresh ())
-        | None ->
-            report ~code:"S0054" ~span
-              (Printf.sprintf "'.%d' needs a tuple whose type is known here" index);
-            Opal_types.Variable (fresh ()))
-      root path
-  in
   (* Shared by [x = v], [t.0 = v], [t.0 += v] and the writes of a tuple assignment. *)
   let assign_to ~check_type ~binding ~path ~place_type ~place ~operator ~rhs ~value ~root_span ~span
       =
@@ -295,6 +278,12 @@ let install (ctx : Opal_semantic_context.t) =
                 (if declaration.binding_kind = Constant then fold_integer_constant else Fun.id)
                 declaration.binding_initializer
             in
+            (match (declaration.binding_type, initial_value) with
+            | None, Some (Array_expression ([], span)) ->
+                report ~code:"S0067" ~span
+                  ~notes:[ "write the type, for example: val empty: [0]i32 = []" ]
+                  "an empty array needs a type annotation"
+            | _ -> ());
             let init_term =
               Option.map
                 (fun init ->
@@ -399,24 +388,17 @@ let install (ctx : Opal_semantic_context.t) =
                     report ~code:"V0005" ~span:name_span
                       (Printf.sprintf "cannot assign to unknown name '%s'" name)
                 | Some binding ->
-                    (* The element is read before a compound write, and the tuple must exist. *)
-                    emit_flow (Opal_flow.Read { id = binding.local_id; name; span = name_span });
+                    (* Evaluating the place types it, checks its indices and reads the root, which
+                       must already hold a value. *)
+                    let place_type = expression info environment assignment.place in
                     let rhs = expression info environment assignment.place_value in
-                    let place_type =
-                      place_type ~span:assignment.place_span binding.local_type path
-                    in
-                    Expression_table.replace expression_types assignment.place place_type;
                     assign_to ~check_type:true ~binding ~path ~place_type ~place:assignment.place
                       ~operator:assignment.place_operator ~rhs ~value:assignment.place_value
                       ~root_span:name_span ~span:assignment.place_span))
         | Assign_tuple assignment ->
             let rhs = expression info environment assignment.tuple_value in
             let claimed = ref [] in
-            let rec overlaps first second =
-              match (first, second) with
-              | [], _ | _, [] -> true
-              | a :: rest_a, b :: rest_b -> a = b && overlaps rest_a rest_b
-            in
+            let overlaps = Opal_semantic_syntax.steps_overlap in
             (* Resolves every target first; the writes happen after the right side is evaluated. *)
             let rec resolve = function
               | Target_discard _ -> (Opal_types.Variable (fresh ()), fun () -> ())
@@ -444,17 +426,9 @@ let install (ctx : Opal_semantic_context.t) =
                               ~span:(Opal_semantic_syntax.expression_span place)
                               "this target is assigned more than once in the same assignment";
                           claimed := (binding.local_id, path) :: !claimed;
-                          let place_type =
-                            place_type
-                              ~span:(Opal_semantic_syntax.expression_span place)
-                              binding.local_type path
-                          in
-                          Expression_table.replace expression_types place place_type;
+                          let place_type = expression info environment place in
                           ( place_type,
                             fun () ->
-                              if path <> [] then
-                                emit_flow
-                                  (Opal_flow.Read { id = binding.local_id; name; span = name_span });
                               assign_to ~check_type:false ~binding ~path ~place_type ~place
                                 ~operator:Set ~rhs:place_type ~value:assignment.tuple_value
                                 ~root_span:name_span ~span:assignment.tuple_span )))

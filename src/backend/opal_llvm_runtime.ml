@@ -24,6 +24,10 @@ let target_preamble = function
 
 let trap_declaration = "declare void @llvm.trap()\n"
 
+let memory_declarations =
+  "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\n\
+   declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n"
+
 (* [debug_read_i32] support: libc declarations followed by the reader itself. *)
 let debug_read_declarations =
   "declare i32 @scanf(ptr, ...)\n\

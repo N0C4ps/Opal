@@ -1,0 +1,12 @@
+S0043_mut_same_array_element.op:7:9: warning[W0002]: var 'position' is never reassigned; consider val
+  --> S0043_mut_same_array_element.op:7:9
+   |
+7 |     var position: usize = 0
+   |         ^^^^^^^^
+S0043_mut_same_array_element.op:8:29: error[S0043]: the same variable cannot be passed as 'mut' more than once in a call
+  --> S0043_mut_same_array_element.op:8:29
+   |
+8 |     swap(mut values[0], mut values[position])
+   |                             ^^^^^^
+opc: 1 error, 1 warning
+exit: 1

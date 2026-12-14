@@ -1,0 +1,12 @@
+S0062_repeat_count_not_constant.op:3:9: warning[W0001]: 'values' is never used
+  --> S0062_repeat_count_not_constant.op:3:9
+   |
+3 |     val values = [0 repeat count]
+   |         ^^^^^^
+S0062_repeat_count_not_constant.op:3:28: error[S0062]: the array repetition count must be a constant usize expression
+  --> S0062_repeat_count_not_constant.op:3:28
+   |
+3 |     val values = [0 repeat count]
+   |                            ^^^^^
+opc: 1 error, 1 warning
+exit: 1

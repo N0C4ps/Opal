@@ -88,7 +88,10 @@ let check (ctx : Opal_semantic_context.t) =
     | Convert (_, value, _, _) ->
         calls_in_expression value
     | Tuple_expression (elements, _) -> List.concat_map calls_in_expression elements
-    | Tuple_access (value, _, _) -> calls_in_expression value
+    | Tuple_access (value, _, _) | Array_length (value, _) -> calls_in_expression value
+    | Array_expression (elements, _) -> List.concat_map calls_in_expression elements
+    | Array_repeat (value, count, _) -> calls_in_expression value @ calls_in_expression count
+    | Index (array, position, _) -> calls_in_expression array @ calls_in_expression position
     | Binary node -> calls_in_expression node.left @ calls_in_expression node.right
     | If_expression conditional ->
         List.concat_map

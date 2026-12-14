@@ -60,6 +60,11 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
               }
         | Call (fn, args, sp) -> Call (fn, List.map substitute args, sp)
         | Tuple_expression (elements, sp) -> Tuple_expression (List.map substitute elements, sp)
+        | Convert (policy, value, typ, sp) -> Convert (policy, substitute value, typ, sp)
+        | Array_expression (elements, sp) -> Array_expression (List.map substitute elements, sp)
+        | Array_repeat (value, count, sp) -> Array_repeat (substitute value, substitute count, sp)
+        | Index (array, position, sp) -> Index (substitute array, substitute position, sp)
+        | Array_length (array, sp) -> Array_length (substitute array, sp)
         | Tuple_access (value, index, sp) -> (
             match substitute value with
             | Tuple_expression (elements, _) when index < List.length elements ->
@@ -67,8 +72,16 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
             | value -> Tuple_access (value, index, sp))
         | other -> other
       in
-      (* Replaces the element at [path] of a known tuple value, applying a compound operator. *)
-      let rec assign_element current path operator rhs span =
+      (* The elements of a known array value, expanding a repetition. *)
+      let array_elements = function
+        | Array_expression (elements, _) -> Some elements
+        | Array_repeat (value, Integer { negative = false; digits; _ }, _) ->
+            Option.map (fun count -> List.init count (fun _ -> value)) (int_of_string_opt digits)
+        | _ -> None
+      in
+      (* Replaces the element at [path] of a known tuple or array value, applying a compound
+         operator. [position] evaluates an index expression. *)
+      let rec assign_element position current path operator rhs span =
         match path with
         | [] -> (
             match (operator, current) with
@@ -92,7 +105,7 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                   (fold_integer_constant
                      (Binary { left; operator; right = rhs; operator_span = span; span }))
             | _, None -> None)
-        | index :: rest -> (
+        | Step_field index :: rest -> (
             match current with
             | Some (Tuple_expression (elements, tuple_span)) when index < List.length elements ->
                 Option.map
@@ -100,7 +113,29 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                     Tuple_expression
                       ( List.mapi (fun i element -> if i = index then updated else element) elements,
                         tuple_span ))
-                  (assign_element (Some (List.nth elements index)) rest operator rhs span)
+                  (assign_element position (Some (List.nth elements index)) rest operator rhs span)
+            | _ -> None)
+        | Step_index index_expression :: rest -> (
+            match (current, position index_expression) with
+            | Some array, Some index -> (
+                match array_elements array with
+                | Some elements when index < List.length elements ->
+                    Option.map
+                      (fun updated ->
+                        Array_expression
+                          ( List.mapi
+                              (fun i element -> if i = index then updated else element)
+                              elements,
+                            span ))
+                      (assign_element position
+                         (Some (List.nth elements index))
+                         rest operator rhs span)
+                | Some elements ->
+                    report ~code:"S0063" ~span
+                      (Printf.sprintf "index %d is out of range for an array of %d elements" index
+                         (List.length elements));
+                    None
+                | None -> None)
             | _ -> None)
       in
       let evaluate_condition condition =
@@ -123,6 +158,46 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
             if List.for_all Option.is_some values then
               Some (Tuple_expression (List.map Option.get values, span))
             else None
+        | Array_expression (elements, span) ->
+            let values = List.map (evaluate_expression local_values) elements in
+            if List.for_all Option.is_some values then
+              Some (Array_expression (List.map Option.get values, span))
+            else None
+        | Array_repeat (value, count, span) -> (
+            match
+              (evaluate_expression local_values value, evaluate_expression local_values count)
+            with
+            | Some value, Some count -> (
+                match fold_integer_constant count with
+                | Integer { negative = false; _ } as count ->
+                    Some (Array_repeat (value, count, span))
+                | _ -> None)
+            | _ -> None)
+        | Index (array, position, span) -> (
+            match
+              (evaluate_expression local_values array, evaluate_expression local_values position)
+            with
+            | Some array, Some position -> (
+                match (array_elements array, fold_integer_constant position) with
+                | Some elements, Integer { negative = false; digits; _ } -> (
+                    match int_of_string_opt digits with
+                    | Some index when index < List.length elements -> Some (List.nth elements index)
+                    | _ ->
+                        report ~code:"S0063" ~span
+                          (Printf.sprintf "index %s is out of range for an array of %d elements"
+                             digits (List.length elements));
+                        None)
+                | _ -> None)
+            | _ -> None)
+        | Array_length (array, span) -> (
+            match evaluate_expression local_values array with
+            | Some array ->
+                Option.map
+                  (fun elements ->
+                    Integer
+                      { negative = false; digits = string_of_int (List.length elements); span })
+                  (array_elements array)
+            | None -> None)
         | Tuple_access (value, index, _) -> (
             match evaluate_expression local_values value with
             | Some (Tuple_expression (elements, _)) when index < List.length elements ->
@@ -175,6 +250,10 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
         | Grouped (value, span) ->
             Option.map (fun value -> Grouped (value, span)) (evaluate_expression local_values value)
         | value -> Some value
+      and index_position local_values index_expression =
+        match Option.map fold_integer_constant (evaluate_expression local_values index_expression) with
+        | Some (Integer { negative = false; digits; _ }) -> int_of_string_opt digits
+        | _ -> None
       and evaluate_statements local_values statements =
         let previous = !active_values in
         active_values := local_values;
@@ -266,8 +345,8 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                         (evaluate_expression local_values assignment.place_value)
                     in
                     target :=
-                      assign_element !target path assignment.place_operator rhs
-                        assignment.place_span
+                      assign_element (index_position local_values) !target path
+                        assignment.place_operator rhs assignment.place_span
                 | None -> ())
             | None -> ());
             evaluate_statements local_values rest
@@ -282,7 +361,9 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                   | Some (name, _, path) -> (
                       match (Hashtbl.find_opt local_values name, value) with
                       | Some cell, Some value ->
-                          cell := assign_element !cell path Set value assignment.tuple_span
+                          cell :=
+                            assign_element (index_position local_values) !cell path Set value
+                              assignment.tuple_span
                       | Some cell, None -> cell := None
                       | None, _ -> ())
                   | None -> ())

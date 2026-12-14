@@ -10,6 +10,8 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Char -> Opal_ir.Char
     | Opal_ast.Void -> Opal_ir.Void
     | Opal_ast.Tuple elements -> Opal_ir.Tuple (List.map value_type elements)
+    | Opal_ast.Array (length, element) -> Opal_ir.Array (length, value_type element)
+    | Opal_ast.Array_pending _ -> invalid_arg "an unresolved array length reached lowering"
   in
   let permission = function
     | Opal_ast.Pure -> Opal_ir.Pure
@@ -107,6 +109,16 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
           { elements = List.map expression elements; typ = value_type typ; span }
     | Opal_ast.Typed_tuple_element (tuple, index, typ, span) ->
         Opal_ir.Tuple_element { tuple = expression tuple; index; typ = value_type typ; span }
+    | Opal_ast.Typed_array (elements, typ, span) ->
+        Opal_ir.Array_construct
+          { elements = List.map expression elements; typ = value_type typ; span }
+    | Opal_ast.Typed_array_repeat (element, count, typ, span) ->
+        Opal_ir.Array_repeat { element = expression element; count; typ = value_type typ; span }
+    | Opal_ast.Typed_index (array, index, typ, span) ->
+        Opal_ir.Array_index
+          { array = expression array; index = expression index; typ = value_type typ; span }
+    | Opal_ast.Typed_array_length (array, length, span) ->
+        Opal_ir.Array_length { array = expression array; length; span }
   and conditional_node conditional =
     {
       Opal_ir.branches =
@@ -181,7 +193,12 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
         Opal_ir.Assign_local
           {
             id = a.target_id;
-            path = a.target_path;
+            path =
+              List.map
+                (function
+                  | Opal_ast.Typed_field index -> Opal_ir.Path_field index
+                  | Opal_ast.Typed_element index -> Opal_ir.Path_index (expression index))
+                a.target_path;
             name = a.target_name;
             operator;
             value = expression a.target_value;

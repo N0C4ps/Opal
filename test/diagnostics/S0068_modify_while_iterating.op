@@ -1,0 +1,7 @@
+fn! main(): u8 {
+    var values = [1, 2, 3]
+    for item in values {
+        values[0] = item
+    }
+    return 0
+}

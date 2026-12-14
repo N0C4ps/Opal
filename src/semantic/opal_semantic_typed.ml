@@ -88,6 +88,20 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
         Typed_tuple (List.map typed_expression elements, typ, span)
     | Tuple_access (inner, index, span) ->
         Typed_tuple_element (typed_expression inner, index, typ, span)
+    | Array_expression (elements, span) ->
+        Typed_array (List.map typed_expression elements, typ, span)
+    | Array_repeat (value, _, span) ->
+        let count = match typ with Array (length, _) -> length | _ -> 0 in
+        Typed_array_repeat (typed_expression value, count, typ, span)
+    | Index (array, position, span) ->
+        Typed_index (typed_expression array, typed_expression position, typ, span)
+    | Array_length (inner, span) ->
+        let length =
+          match Expression_table.find_opt expression_types inner with
+          | Some term -> ( match Opal_types.resolve term with Some (Array (n, _)) -> n | _ -> 0)
+          | None -> 0
+        in
+        Typed_array_length (typed_expression inner, length, span)
     | Name (name, span) -> (
         match Expression_table.find_opt constant_references expr with
         | Some value -> fold_constant (typed_expression value)
@@ -204,6 +218,12 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
       typed_loop_result_type =
         Option.value ~default:Void (Opal_types.resolve metadata.semantic_type);
     }
+  and typed_steps steps =
+    List.map
+      (function
+        | Step_field index -> Typed_field index
+        | Step_index position -> Typed_element (typed_expression position))
+      steps
   and typed_statements statements =
     List.concat_map
       (function
@@ -311,7 +331,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                       target_value = typed_expression a.place_value;
                       target_type = type_of_place a.place;
                       target_span = a.place_span;
-                      target_path = path;
+                      target_path = typed_steps path;
                     };
                 ])
         | Assign_tuple a ->
@@ -342,7 +362,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                                     temporary_type path a.tuple_span;
                                 target_type = type_of_place place;
                                 target_span = a.tuple_span;
-                                target_path = place_indices;
+                                target_path = typed_steps place_indices;
                               };
                           ]))
             in

@@ -14,6 +14,34 @@ typedef __INT64_TYPE__ i64;
 #define RT_CAT(a, b) RT_CAT2(a, b)
 #define RT(name) RT_CAT(RT_PREFIX, name)
 
+/* ---- Memory routines that the code generator emits for array copies and fills ---- */
+
+#ifndef RT_NO_MEMORY
+typedef __SIZE_TYPE__ rt_size;
+
+/* Volatile accesses keep the compiler from turning these loops back into calls to themselves. */
+void *memmove(void *destination, const void *source, rt_size count) {
+  volatile unsigned char *to = (volatile unsigned char *)destination;
+  const volatile unsigned char *from = (const volatile unsigned char *)source;
+  if (to < from || to >= from + count) {
+    for (rt_size i = 0; i < count; i++) to[i] = from[i];
+  } else {
+    for (rt_size i = count; i > 0; i--) to[i - 1] = from[i - 1];
+  }
+  return destination;
+}
+
+void *memcpy(void *destination, const void *source, rt_size count) {
+  return memmove(destination, source, count);
+}
+
+void *memset(void *destination, int value, rt_size count) {
+  volatile unsigned char *to = (volatile unsigned char *)destination;
+  for (rt_size i = 0; i < count; i++) to[i] = (unsigned char)value;
+  return destination;
+}
+#endif
+
 /* ---- 64-bit and 128-bit integers ---- */
 
 typedef struct {

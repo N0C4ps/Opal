@@ -49,6 +49,8 @@ let parse (tokens : Opal_token.t list) =
   let parse_loop_ref : ((string * Opal_span.t) option -> Opal_ast.loop) ref =
     ref (fun _ -> assert false)
   in
+  let parse_expression_ref : (int -> Opal_ast.expression) ref = ref (fun _ -> assert false) in
+  let expression_span_ref : (Opal_ast.expression -> Opal_span.t) ref = ref (fun _ -> assert false) in
   let expect_symbol s =
     match accept_symbol s with
     | Some t -> t
@@ -101,6 +103,7 @@ let parse (tokens : Opal_token.t list) =
       "bool";
       "char";
       "void";
+      "repeat";
       "true";
       "false";
     ]
@@ -147,6 +150,32 @@ let parse (tokens : Opal_token.t list) =
             fail_at ~code:"P0071" span
               "a tuple type needs at least two elements; write the type itself for one element"
         | types -> Tuple types)
+    | { kind = Symbol "["; span } ->
+        let rec length_of = function
+          | Integer literal -> Length_integer literal
+          | Name (name, name_span) -> Length_name (name, name_span)
+          | Grouped (inner, _) -> length_of inner
+          | Binary
+              {
+                left;
+                operator = (Add | Subtract | Multiply | Divide | Remainder) as operator;
+                right;
+                span;
+                _;
+              } ->
+              Length_binary (length_of left, operator, length_of right, span)
+          | other ->
+              fail_at ~code:"P0079" (expression_span_ref.contents other)
+                "an array length must be an integer literal, a constant name or arithmetic on them"
+        in
+        let length = length_of (!parse_expression_ref 0) in
+        ignore (expect_symbol "]");
+        let element = value_type () in
+        ignore span;
+        (match length with
+        | Length_integer { negative = false; digits; _ } when String.length digits <= 9 ->
+            Array (int_of_string digits, element)
+        | length -> Array_pending (length, element))
     | token ->
         fail_at ~code:"P0004" token.span
           (Printf.sprintf "expected a type, found %s" (Opal_token.describe token.kind))
@@ -381,6 +410,16 @@ let parse (tokens : Opal_token.t list) =
         in
         parse_postfix
           (Tuple_access (expression, position, cover (expression_span expression) index_token.span))
+    | Symbol ".", Word "len" ->
+        ignore (take ());
+        let property = take () in
+        parse_postfix
+          (Array_length (expression, cover (expression_span expression) property.span))
+    | Symbol "[", _ ->
+        ignore (take ());
+        let position = parse_expression 0 in
+        let close = expect_symbol "]" in
+        parse_postfix (Index (expression, position, cover (expression_span expression) close.span))
     | _ -> expression
   and parse_primary () =
     match take () with
@@ -425,6 +464,32 @@ let parse (tokens : Opal_token.t list) =
         | _ ->
             let close = expect_symbol ")" in
             Grouped (first, cover span close.span))
+    | { kind = Symbol "["; span } -> (
+        if kind () = Symbol "]" then
+          let close = take () in
+          Array_expression ([], cover span close.span)
+        else
+          let first = parse_expression 0 in
+          match kind () with
+          | Word "repeat" ->
+              ignore (take ());
+              let count = parse_expression 0 in
+              let close = expect_symbol "]" in
+              Array_repeat (first, count, cover span close.span)
+          | _ ->
+              let rec rest acc =
+                match kind () with
+                | Symbol "," ->
+                    ignore (take ());
+                    if kind () = Symbol "]" then
+                      fail ~code:"P0072" "an array literal cannot end with a trailing comma"
+                    else rest (parse_expression 0 :: acc)
+                | Symbol "]" -> List.rev acc
+                | _ -> fail ~code:"P0074" "expected ',', 'repeat' or ']' in an array literal"
+              in
+              let elements = rest [ first ] in
+              let close = expect_symbol "]" in
+              Array_expression (elements, cover span close.span))
     | { kind = Number spelling; span } -> (
         if is_float spelling then
           if not (valid_float spelling) then
@@ -583,6 +648,10 @@ let parse (tokens : Opal_token.t list) =
     | Call (_, _, s)
     | Tuple_expression (_, s)
     | Tuple_access (_, _, s)
+    | Array_expression (_, s)
+    | Array_repeat (_, _, s)
+    | Index (_, _, s)
+    | Array_length (_, s)
     | Float_constant (_, _, s) ->
         s
     | If_expression conditional -> conditional.conditional_span
@@ -590,6 +659,8 @@ let parse (tokens : Opal_token.t list) =
     | Convert (_, _, _, span) -> span
     | Binary node -> node.span
   in
+  parse_expression_ref := parse_expression;
+  expression_span_ref := expression_span;
   let expression () =
     let parsed = parse_expression 0 in
     let rec validate_regions expression =
@@ -612,7 +683,14 @@ let parse (tokens : Opal_token.t list) =
         | Grouped (inner, _) -> validate_regions inner
         | Call (_, arguments, _) -> List.iter validate_regions arguments
         | Tuple_expression (elements, _) -> List.iter validate_regions elements
-        | Tuple_access (inner, _, _) -> collect inner
+        | Tuple_access (inner, _, _) | Array_length (inner, _) -> collect inner
+        | Array_expression (elements, _) -> List.iter validate_regions elements
+        | Array_repeat (value, count, _) ->
+            validate_regions value;
+            validate_regions count
+        | Index (array, position, _) ->
+            collect array;
+            validate_regions position
         | Unary_negate (operand, span) ->
             arithmetic := true;
             collect operand;
@@ -768,6 +846,15 @@ let parse (tokens : Opal_token.t list) =
     | ">>=" -> Some Shift_right_assign
     | _ -> None
   in
+  let loop_prelude : statement list ref = ref [] in
+  (* A [for] over a computed array first binds the array to a hidden value. *)
+  let wrap_prelude (loop : Opal_ast.loop) =
+    match !loop_prelude with
+    | [] -> Loop_statement loop
+    | prelude ->
+        loop_prelude := [];
+        Block (prelude @ [ Loop_statement loop ], loop.loop_span)
+  in
   let rec statement () =
     match kind () with
     | Symbol "{" ->
@@ -817,7 +904,9 @@ let parse (tokens : Opal_token.t list) =
         then parse_pattern_binding binding_kind
         else Define (parse_binding binding_kind)
     | Word "if" -> If_statement (!parse_conditional_ref ())
-    | Word ("loop" | "while" | "for") -> Loop_statement (!parse_loop_ref None)
+    | Word ("loop" | "while" | "for") ->
+        let loop = !parse_loop_ref None in
+        wrap_prelude loop
     | Symbol "@" ->
         let at = take () in
         let label_token = current () in
@@ -842,7 +931,8 @@ let parse (tokens : Opal_token.t list) =
           fail_at ~code:"P0060" label_token.span
             "loop labels must use lowercase ASCII snake_case and cannot start/end with '_' or \
              contain '__'";
-        Loop_statement (!parse_loop_ref (Some (name, cover at.span label_token.span)))
+        let loop = !parse_loop_ref (Some (name, cover at.span label_token.span)) in
+        wrap_prelude loop
     | Word "break" ->
         let start = take () in
         let label =
@@ -891,12 +981,13 @@ let parse (tokens : Opal_token.t list) =
         in
         let rec rooted_place = function
           | Name (name, _) -> name <> "_"
-          | Tuple_access (inner, _, _) -> rooted_place inner
+          | Tuple_access (inner, _, _) | Index (inner, _, _) -> rooted_place inner
           | _ -> false
         in
         let rec target_of = function
           | Name ("_", span) -> Target_discard span
-          | (Name _ | Tuple_access _) as place when rooted_place place -> Target_place place
+          | (Name _ | Tuple_access _ | Index _) as place when rooted_place place ->
+              Target_place place
           | Tuple_expression (elements, span) -> Target_tuple (List.map target_of elements, span)
           | other ->
               fail_at ~code:"P0077" (expression_span other)
@@ -917,7 +1008,7 @@ let parse (tokens : Opal_token.t list) =
                 assignment_value = rhs;
                 assignment_span = cover name_span (expression_span rhs);
               }
-        | Tuple_access _ when assignment_follows () && rooted_place value ->
+        | (Tuple_access _ | Index _) when assignment_follows () && rooted_place value ->
             let operator = take_operator () in
             let rhs = expression () in
             if kind () = Symbol "=" then
@@ -1023,6 +1114,8 @@ let parse (tokens : Opal_token.t list) =
   parse_conditional_ref := parse_conditional;
   let parse_loop label =
     let keyword = take () in
+    let element_definition = ref None in
+    let own_prelude = ref [] in
     let loop_kind =
       match keyword.kind with
       | Word "loop" -> Infinite_loop
@@ -1034,32 +1127,84 @@ let parse (tokens : Opal_token.t list) =
           | { kind = Word "in"; _ } -> ()
           | token -> fail_at ~code:"P0062" token.span "expected 'in' after for-loop item");
           let start_value = expression () in
-          let inclusive =
-            match kind () with
-            | Symbol ".." ->
-                ignore (take ());
-                false
-            | Symbol "..=" ->
-                ignore (take ());
-                true
-            | _ -> fail ~code:"P0063" "expected '..' or '..=' after for-loop start"
-          in
-          let end_value = expression () in
-          let step_value =
-            if kind () = Word "step" then (
-              ignore (take ());
-              Some (expression ()))
-            else None
-          in
-          For_loop
-            {
-              item_name;
-              item_span = item_token.span;
-              start_value;
-              inclusive;
-              end_value;
-              step_value;
-            }
+          (match kind () with
+          | Symbol (".." | "..=") -> None
+          | _ -> Some start_value)
+          |> (function
+          | Some array ->
+              (* [for item in array]: an index loop that binds [item] from [array[index]]. A
+                 computed array is evaluated once into a hidden value first. *)
+              let item_span = item_token.span in
+              let rec is_place = function
+                | Name _ -> true
+                | Tuple_access (inner, _, _) | Index (inner, _, _) -> is_place inner
+                | _ -> false
+              in
+              let array_reference =
+                if is_place array then array
+                else begin
+                  own_prelude :=
+                    [
+                      Define
+                        {
+                          binding_kind = Immutable;
+                          binding_name = "_array";
+                          binding_name_span = item_span;
+                          binding_type = None;
+                          binding_initializer = Some array;
+                          binding_span = expression_span array;
+                        };
+                    ];
+                  Name ("_array", item_span)
+                end
+              in
+              element_definition :=
+                Some
+                  (Define
+                     {
+                       binding_kind = Immutable;
+                       binding_name = item_name;
+                       binding_name_span = item_span;
+                       binding_type = None;
+                       binding_initializer =
+                         Some (Index (array_reference, Name ("_index", item_span), item_span));
+                       binding_span = item_span;
+                     });
+              For_loop
+                {
+                  item_name = "_index";
+                  item_span;
+                  start_value = Integer { negative = false; digits = "0"; span = item_span };
+                  inclusive = false;
+                  end_value = Array_length (array_reference, item_span);
+                  step_value = None;
+                }
+          | None ->
+              let inclusive =
+                match kind () with
+                | Symbol ".." ->
+                    ignore (take ());
+                    false
+                | _ ->
+                    ignore (take ());
+                    true
+              in
+              let end_value = expression () in
+              let step_value =
+                if kind () = Word "step" then (
+                  ignore (take ());
+                  Some (expression ()))
+                else None
+              in
+              For_loop
+                {
+                  item_name;
+                  item_span = item_token.span;
+                  start_value;
+                  inclusive;
+                  end_value;
+                  step_value;
+                })
       | _ -> fail_at ~code:"P0064" keyword.span "expected loop, while, or for after loop label"
     in
     let open_brace = expect_symbol "{" in
@@ -1081,6 +1226,9 @@ let parse (tokens : Opal_token.t list) =
             parse_body acc)
     in
     let loop_body, close_span = parse_body [] in
+    let loop_body = Option.to_list !element_definition @ loop_body in
+    (* Only after the body: a nested [for] must not consume this loop's prelude. *)
+    loop_prelude := !own_prelude;
     let start_span = match label with Some (_, span) -> span | None -> keyword.span in
     let loop_body_span = cover open_brace.span close_span in
     {

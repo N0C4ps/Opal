@@ -127,6 +127,16 @@ let install (ctx : Opal_semantic_context.t) =
           }
         in
         item := Some item_binding;
+        (* [for item in array] reads the array: the body cannot modify it. *)
+        (match (range.item_name, loop.loop_body) with
+        | "_index", Define { binding_initializer = Some (Index (array, _, _)); _ } :: rest -> (
+            match Opal_semantic_syntax.place_path array with
+            | Some (root, root_span, _) when Opal_semantic_syntax.statements_write root rest ->
+                report ~code:"S0068" ~span:root_span
+                  ~notes:[ "iterate over indices instead: for i in 0..array.len { ... }" ]
+                  (Printf.sprintf "'%s' cannot be modified while a 'for' loop iterates over it" root)
+            | _ -> ())
+        | _ -> ());
         if range.item_name <> "_" then (
           all_locals := item_binding :: !all_locals;
           Hashtbl.replace loop_item_ids item_binding.local_id range.item_span);

@@ -1,24 +1,5 @@
 type effect_permission = Pure | General_effects
 
-type value_type =
-  | Signed of int
-  | Unsigned of int
-  | Isize
-  | Usize
-  | F32
-  | F64
-  | Bool
-  | Char
-  | Void
-  | Tuple of value_type list
-
-type parameter = {
-  name : string;
-  typ : value_type option;
-  mutable_parameter : bool;
-  span : Opal_span.t;
-}
-
 type integer_literal = { negative : bool; digits : string; span : Opal_span.t }
 type float_literal = { spelling : string; hexadecimal : bool; span : Opal_span.t }
 type unary_operator = Bitwise_not | Logical_not
@@ -64,6 +45,34 @@ type conversion_policy =
   | Bits_conversion
   | Try_conversion
 
+(* An array length written as a constant expression, such as [N] or [N * 2 + 1]. *)
+type length_expression =
+  | Length_integer of integer_literal
+  | Length_name of string * Opal_span.t
+  | Length_binary of length_expression * binary_operator * length_expression * Opal_span.t
+
+type value_type =
+  | Signed of int
+  | Unsigned of int
+  | Isize
+  | Usize
+  | F32
+  | F64
+  | Bool
+  | Char
+  | Void
+  | Tuple of value_type list
+  | Array of int * value_type
+  (* [[N]T] whose length still has to be resolved to a number. *)
+  | Array_pending of length_expression * value_type
+
+type parameter = {
+  name : string;
+  typ : value_type option;
+  mutable_parameter : bool;
+  span : Opal_span.t;
+}
+
 type expression =
   | Integer of integer_literal
   | Float of float_literal
@@ -89,6 +98,10 @@ type expression =
   | Float_constant of value_type * string * Opal_span.t
   | Tuple_expression of expression list * Opal_span.t
   | Tuple_access of expression * int * Opal_span.t
+  | Array_expression of expression list * Opal_span.t
+  | Array_repeat of expression * expression * Opal_span.t
+  | Index of expression * expression * Opal_span.t
+  | Array_length of expression * Opal_span.t
 
 and binding_decl = {
   binding_kind : binding_kind;
@@ -127,6 +140,9 @@ and loop = {
   loop_body_span : Opal_span.t;
   loop_span : Opal_span.t;
 }
+
+(* One step from a name to the element an assignment or [mut] argument designates. *)
+and step = Step_field of int | Step_index of expression
 
 (* Destructuring patterns for [val]/[var] definitions. *)
 and pattern =
@@ -214,6 +230,13 @@ type typed_expression =
   | Typed_loop_expression of typed_loop
   | Typed_tuple of typed_expression list * value_type * Opal_span.t
   | Typed_tuple_element of typed_expression * int * value_type * Opal_span.t
+  | Typed_array of typed_expression list * value_type * Opal_span.t
+  | Typed_array_repeat of typed_expression * int * value_type * Opal_span.t
+  | Typed_index of typed_expression * typed_expression * value_type * Opal_span.t
+  | Typed_array_length of typed_expression * int * Opal_span.t
+
+(* One step of a typed place: a tuple field or an array element. *)
+and typed_step = Typed_field of int | Typed_element of typed_expression
 
 and typed_call_argument = { typed_argument_mutable : bool; typed_argument_value : typed_expression }
 
@@ -268,7 +291,7 @@ and typed_statement =
     }
   | Typed_assign of {
       target_id : int;
-      target_path : int list;
+      target_path : typed_step list;
       target_name : string;
       target_operator : assignment_operator;
       target_value : typed_expression;

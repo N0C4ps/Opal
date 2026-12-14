@@ -1,0 +1,5 @@
+fn! main(): u8 {
+    val size: usize = 3
+    val values: [size]u8 = [1, 2, 3]
+    return 0
+}

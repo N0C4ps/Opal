@@ -14,6 +14,7 @@ type t = {
   debug_formats : Opal_llvm_runtime.debug_formats;
   local_slots : (int, string) Hashtbl.t;
   local_types : (int, Opal_ir.value_type) Hashtbl.t;
+  entry_allocas : Buffer.t; (* temporaries that must live in the entry block *)
   loops : (int, loop_context) Hashtbl.t;
   mutable current_block : string;
   mutable block_id : int;
@@ -30,6 +31,7 @@ let create ~target ~runtime_checks ~functions ~debug_formats =
     debug_formats;
     local_slots = Hashtbl.create 32;
     local_types = Hashtbl.create 32;
+    entry_allocas = Buffer.create 64;
     loops = Hashtbl.create 16;
     current_block = "entry";
     block_id = 0;
@@ -44,7 +46,8 @@ let start_function st =
   st.temp <- 0;
   st.terminated <- false;
   Hashtbl.clear st.local_slots;
-  Hashtbl.clear st.local_types
+  Hashtbl.clear st.local_types;
+  Buffer.clear st.entry_allocas
 
 let fresh st =
   let id = st.temp in
@@ -70,3 +73,12 @@ let trap_if_required st condition =
 
 (* Runtime checks (overflow, division by zero, oversized shifts) disappear with --no-runtime-checks. *)
 let trap_if st condition = if st.runtime_checks then trap_if_required st condition
+
+(* A stack temporary for aggregates that are spilled to memory; it is allocated in the entry
+   block so that a loop does not grow the stack. *)
+let entry_alloca st ~llvm_type ~alignment =
+  let id = st.temp in
+  st.temp <- id + 1;
+  let slot = Printf.sprintf "%%opal.spill.%d" id in
+  Printf.bprintf st.entry_allocas "  %s = alloca %s, align %d\n" slot llvm_type alignment;
+  slot

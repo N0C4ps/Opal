@@ -1,0 +1,10 @@
+fn swap(mut first: u8, mut second: u8) {
+    first = second
+}
+
+fn! main(): u8 {
+    var values: [2]u8 = [1, 2]
+    var position: usize = 0
+    swap(mut values[0], mut values[position])
+    return values[0]
+}

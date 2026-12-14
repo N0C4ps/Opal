@@ -98,10 +98,21 @@ let source_for path expected =
         chosen = if pair.0 >= pair.1 { give (pair.0, pair.1) } else { give (0, 0) } return \
         quotient == 3 and remainder == 2 and pair == (3, 3) and nested == ((1, 2), (true, 8)) and \
         total == (10, 4) and chosen == (3, 3) }\n\
+        fn fill(mut cells: [4]i32, base: i32) { for i in 0..cells.len { cells[i] = base + (i \
+        wrap to i32) } }\n\
+        fn doubled(values: [4]i32): [4]i32 { var result: [4]i32 = [0 repeat 4] for i in \
+        0..values.len { result[i] = values[i] * 2 } return result }\n\
+        const PRIMES: [5]u8 = [2, 3, 5, 7, 11]\n\
+        fn array_probe(): bool { var cells: [4]i32 = [0 repeat 4] fill(mut cells, 10) var grid = \
+        [[0 repeat 3] repeat 2] grid[1][2] = 7 grid[0][0] += 5 var sum: u8 = 0 for prime in PRIMES \
+        { sum += prime } var seen = 0 for row in grid { for cell in row { seen += cell } } val \
+        copy = cells cells[0] = 99 return cells[3] == 13 and doubled(cells)[1] == 22 and grid == \
+        [[5, 0, 0], [0, 0, 7]] and sum == 28 and seen == 12 and copy[0] == 10 and cells.len == 4 \
+        and PRIMES[4] == 11 }\n\
         const LOOP_CHECK: bool = loop_sum() == 43\n\
         fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
         true } break give false } if found and conversion_probe() and arithmetic_probe() and \
-        tuple_probe() and nested_probe() { var output: u8 = 0 while output < %d { output += 1 } \
+        tuple_probe() and array_probe() and nested_probe() { var output: u8 = 0 while output < %d { output += 1 } \
         return output } return 1 }\n"
        expected)
 

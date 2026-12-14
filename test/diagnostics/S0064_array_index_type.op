@@ -1,0 +1,5 @@
+fn! main(): u8 {
+    val values: [3]u8 = [1, 2, 3]
+    val position: i32 = 1
+    return values[position]
+}

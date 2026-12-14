@@ -1,0 +1,52 @@
+// Fixed-size arrays: [N]T holds exactly N values of one type, with bounds-checked indexing.
+const SIZE: usize = 4
+const PRIMES: [5]u8 = [2, 3, 5, 7, 11]
+
+fn sum(values: [SIZE]i32): i32 {
+    var total: i32 = 0
+    for value in values {
+        total += value
+    }
+    return total
+}
+
+// `mut` passes the array itself; the function changes the caller's elements.
+fn fill(mut cells: [SIZE]i32, first: i32) {
+    for i in 0..cells.len {
+        cells[i] = first + (i wrap to i32)
+    }
+}
+
+fn double(mut value: i32) {
+    value = value * 2
+}
+
+fn squares(): [SIZE]i32 {
+    var result: [SIZE]i32 = [0 repeat SIZE]
+    for i in 0..result.len {
+        result[i] = (i wrap to i32) * (i wrap to i32)
+    }
+    return result
+}
+
+fn! main() {
+    var cells: [SIZE]i32 = [0 repeat SIZE]
+    fill(mut cells, 10)
+    double(mut cells[1])
+
+    var grid = [[0 repeat 3] repeat 2]
+    grid[1][2] = 7
+
+    val copy = cells
+    cells[0] = 99
+
+    var correct = 0
+    if sum(squares()) == 14 { correct += 1 }
+    if cells == [99, 22, 12, 13] { correct += 1 }
+    if copy[0] == 10 and cells.len == 4 { correct += 1 }
+    if grid == [[0, 0, 0], [0, 0, 7]] { correct += 1 }
+    if PRIMES[4] == 11 { correct += 1 }
+
+    debug_print("{} of 5 array checks passed\n", correct)
+    return correct
+}

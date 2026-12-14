@@ -23,6 +23,13 @@ let rec fold_integer_constant expr =
   | Tuple_expression (elements, span) ->
       Tuple_expression (List.map fold_integer_constant elements, span)
   | Tuple_access (inner, index, span) -> Tuple_access (fold_integer_constant inner, index, span)
+  | Array_expression (elements, span) ->
+      Array_expression (List.map fold_integer_constant elements, span)
+  | Array_repeat (value, count, span) ->
+      Array_repeat (fold_integer_constant value, fold_integer_constant count, span)
+  | Index (array, position, span) ->
+      Index (fold_integer_constant array, fold_integer_constant position, span)
+  | Array_length (inner, span) -> Array_length (fold_integer_constant inner, span)
   | Unary_negate (Integer literal, _span) ->
       Integer { literal with negative = not literal.negative }
   | Binary node -> (
@@ -60,7 +67,12 @@ let compile_time_argument (ctx : Opal_semantic_context.t) =
     | Format_string _ -> false
     | Mut_argument _ -> false
     | Tuple_expression (elements, _) -> List.for_all (compile_time_argument environment) elements
-    | Tuple_access (inner, _, _) -> compile_time_argument environment inner
+    | Tuple_access (inner, _, _) | Array_length (inner, _) -> compile_time_argument environment inner
+    | Array_expression (elements, _) -> List.for_all (compile_time_argument environment) elements
+    | Array_repeat (value, count, _) ->
+        compile_time_argument environment value && compile_time_argument environment count
+    | Index (array, position, _) ->
+        compile_time_argument environment array && compile_time_argument environment position
     | Name (name, _) -> (
         match Hashtbl.find_opt environment name with
         | Some binding ->
@@ -137,6 +149,10 @@ let expand_known_constants (ctx : Opal_semantic_context.t) =
       | Mut_argument (value, span) -> Mut_argument (aux seen value, span)
       | Tuple_expression (elements, span) -> Tuple_expression (List.map (aux seen) elements, span)
       | Tuple_access (value, index, span) -> Tuple_access (aux seen value, index, span)
+      | Array_expression (elements, span) -> Array_expression (List.map (aux seen) elements, span)
+      | Array_repeat (value, count, span) -> Array_repeat (aux seen value, aux seen count, span)
+      | Index (array, position, span) -> Index (aux seen array, aux seen position, span)
+      | Array_length (value, span) -> Array_length (aux seen value, span)
       | Convert (policy, value, typ, span) -> Convert (policy, aux seen value, typ, span)
       | Unary_negate (value, span) -> Unary_negate (aux seen value, span)
       | Unary (op, value, span) -> Unary (op, aux seen value, span)

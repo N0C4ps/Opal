@@ -6,6 +6,56 @@ module State = Opal_llvm_state
 
 let value_of (result : operand option) = Option.get result
 
+(* Arrays are never loaded as LLVM aggregates: an expression of array type evaluates to the
+   address of storage that holds the array, so large arrays cost no more than their copies. *)
+let is_array = function Opal_ir.Array _ -> true | _ -> false
+
+(* The LLVM type an operand of [typ] has: arrays are addresses. *)
+let operand_type st typ = if is_array typ then "ptr" else llvm_type st.State.target typ
+
+let size_of st typ =
+  Printf.sprintf "ptrtoint (ptr getelementptr (%s, ptr null, i32 1) to i64)"
+    (llvm_type st.State.target typ)
+
+(* Copies one value of [typ]; [memmove] tolerates the same source and destination. *)
+let copy_value st typ ~dst ~src =
+  instruction st.State.out "call void @llvm.memmove.p0.p0.i64(ptr %s, ptr %s, i64 %s, i1 false)" dst
+    src (size_of st typ)
+
+(* Writes [value] into the storage at [pointer]. *)
+let store_value st typ (value : operand) pointer =
+  if is_array typ then copy_value st typ ~dst:pointer ~src:value.name
+  else store st.State.out (llvm_type st.State.target typ) value.name pointer
+
+(* Reads the element of type [typ] stored at [pointer]; an array stays where it is. *)
+let load_value st typ pointer =
+  if is_array typ then operand "ptr" pointer
+  else begin
+    let dst = State.fresh st in
+    load st.State.out ~dst (llvm_type st.State.target typ) pointer;
+    operand (llvm_type st.State.target typ) dst
+  end
+
+(* An aggregate that holds arrays as fields is a value; arrays inside it are brought into it. *)
+let aggregate_field st typ (value : operand) =
+  if is_array typ && value.ty = "ptr" then begin
+    let dst = State.fresh st in
+    load st.State.out ~dst (llvm_type st.State.target typ) value.name;
+    operand (llvm_type st.State.target typ) dst
+  end
+  else value
+
+(* The reverse: a field extracted from an aggregate becomes addressable storage. *)
+let field_storage st typ (value : operand) =
+  if is_array typ && value.ty <> "ptr" then begin
+    let slot =
+      State.entry_alloca st ~llvm_type:value.ty ~alignment:(alignment st.State.target typ)
+    in
+    store st.State.out value.ty value.name slot;
+    operand "ptr" slot
+  end
+  else value
+
 let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
   let target = st.target in
   match e with
@@ -25,7 +75,9 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
       { left; operator = (Opal_ir.Logical_and | Opal_ir.Logical_or) as operator; right; _ } ->
       Some (short_circuit st operator left right)
   | Opal_ir.Binary { left; operator = (Opal_ir.Equal | Opal_ir.Not_equal) as operator; right; _ }
-    when match Opal_ir.expression_type left with Opal_ir.Tuple _ -> true | _ -> false ->
+    when match Opal_ir.expression_type left with
+         | Opal_ir.Tuple _ | Opal_ir.Array _ -> true
+         | _ -> false ->
       let lhs = value_of (expression st left) in
       let rhs = value_of (expression st right) in
       let equal = value_equality st (Opal_ir.expression_type left) lhs rhs in
@@ -43,14 +95,10 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
            ~right_type:(Opal_ir.expression_type right) lhs rhs)
   | Opal_ir.Parameter { name; typ; _ } ->
       if typ = Opal_ir.Void then None
-      else Some (operand (llvm_type target typ) (argument_name name))
+      else Some (operand (operand_type st typ) (argument_name name))
   | Opal_ir.Local_variable { typ; _ } when typ = Opal_ir.Void -> None
-  | Opal_ir.Local_variable { id; typ; _ } ->
-      let slot = State.slot_of st id in
-      let dst = State.fresh st in
-      load st.out ~dst (llvm_type target typ) slot;
-      Some (operand (llvm_type target typ) dst)
-  | Opal_ir.Tuple_construct { elements; typ; _ } ->
+  | Opal_ir.Local_variable { id; typ; _ } -> Some (load_value st typ (State.slot_of st id))
+  | Opal_ir.Tuple_construct { elements; typ; _ } -> (
       (* Elements are evaluated left to right; void elements take no field. *)
       let values = List.map (fun element -> expression st element) elements in
       let aggregate = ref (operand (llvm_type target typ) "undef") in
@@ -58,20 +106,47 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
         (fun index value ->
           match (value, field_index (tuple_elements typ) index) with
           | Some value, Some field ->
+              let element_type = List.nth elements index |> Opal_ir.expression_type in
+              let value = aggregate_field st element_type value in
               let dst = State.fresh st in
               insert_value st.out ~dst !aggregate value field;
               aggregate := operand !aggregate.ty dst
           | _ -> ())
         values;
-      Some !aggregate
+      Some !aggregate)
   | Opal_ir.Tuple_element { tuple; index; typ; _ } -> (
-      let source = expression st tuple in
-      match (source, field_index (tuple_elements (Opal_ir.expression_type tuple)) index) with
-      | Some source, Some field ->
-          let dst = State.fresh st in
-          extract_value st.out ~dst source field;
-          Some (operand (llvm_type target typ) dst)
+      if is_place e && is_array typ then Option.map (operand "ptr") (place_pointer st e)
+      else
+        let source = expression st tuple in
+        match (source, field_index (tuple_elements (Opal_ir.expression_type tuple)) index) with
+        | Some source, Some field ->
+            let dst = State.fresh st in
+            extract_value st.out ~dst source field;
+            Some (field_storage st typ (operand (llvm_type target typ) dst))
+        | _ -> None)
+  | Opal_ir.Array_construct { typ; _ } | Opal_ir.Array_repeat { typ; _ } ->
+      (* An array value is built in a temporary; definitions and assignments build in place. *)
+      let slot =
+        State.entry_alloca st ~llvm_type:(llvm_type target typ) ~alignment:(alignment target typ)
+      in
+      array_into st e slot;
+      Some (operand "ptr" slot)
+  | Opal_ir.Array_index { typ; _ } -> (
+      match indexed_pointer st e with
+      | Some pointer when typ <> Opal_ir.Void -> Some (load_value st typ pointer)
       | _ -> None)
+  | Opal_ir.Array_length { array; length; _ } ->
+      (* The operand only runs when it can have an effect; the length is a constant. *)
+      let effectful = ref false in
+      Opal_ir_walk.iter_expression array
+        ~expression:(function
+          | Opal_ir.Call _ | Opal_ir.Debug_print _ | Opal_ir.Debug_read_i32 _
+          | Opal_ir.Loop_expression _ ->
+              effectful := true
+          | _ -> ())
+        ~statement:(fun _ -> ());
+      if !effectful then ignore (expression st array);
+      Some (operand (llvm_type target Opal_ir.Usize) (string_of_int length))
   | Opal_ir.Call { callee; arguments; typ; _ } -> call st ~callee ~arguments ~typ
   | Opal_ir.Debug_print { format; arguments; _ } ->
       Opal_llvm_debug.print st ~evaluate:(expression st) format arguments;
@@ -103,8 +178,8 @@ and value_equality st typ (lhs : operand) (rhs : operand) : operand =
             let right = State.fresh st in
             extract_value st.out ~dst:left lhs field;
             extract_value st.out ~dst:right rhs field;
-            let left = operand (llvm_type st.target element) left in
-            let right = operand (llvm_type st.target element) right in
+            let left = field_storage st element (operand (llvm_type st.target element) left) in
+            let right = field_storage st element (operand (llvm_type st.target element) right) in
             let same = value_equality st element left right in
             let next = State.fresh_block st "opal.eq.next." in
             conditional_branch st.out same.name next differ;
@@ -121,41 +196,209 @@ and value_equality st typ (lhs : operand) (rhs : operand) : operand =
         phi st.out ~dst "i1" [ ("true", last); ("false", differ) ];
         operand "i1" dst
       end
+  | Opal_ir.Array (length, element) ->
+      if length = 0 || element = Opal_ir.Void then operand "i1" "true"
+      else begin
+        let before = st.current_block in
+        let head = State.fresh_block st "opal.aeq.head." in
+        let body = State.fresh_block st "opal.aeq.body." in
+        let step = State.fresh_block st "opal.aeq.step." in
+        let same_exit = State.fresh_block st "opal.aeq.same." in
+        let differ = State.fresh_block st "opal.aeq.diff." in
+        let merge = State.fresh_block st "opal.aeq.merge." in
+        branch st.out head;
+        label st.out head;
+        st.current_block <- head;
+        let position = State.fresh st and next = State.fresh st in
+        phi st.out ~dst:position "i64" [ ("0", before); (next, step) ];
+        let more = State.fresh st in
+        compare_integers st.out ~dst:more "ult" "i64" position (string_of_int length);
+        conditional_branch st.out more body same_exit;
+        label st.out body;
+        st.current_block <- body;
+        let load_element (base : operand) =
+          let pointer = State.fresh st in
+          instruction st.out "%s = getelementptr %s, ptr %s, i32 0, i64 %s" pointer
+            (llvm_type st.target typ) base.name position;
+          load_value st element pointer
+        in
+        let left = load_element lhs in
+        let right = load_element rhs in
+        let same = value_equality st element left right in
+        conditional_branch st.out same.name step differ;
+        label st.out step;
+        st.current_block <- step;
+        instruction st.out "%s = add i64 %s, 1" next position;
+        branch st.out head;
+        label st.out same_exit;
+        branch st.out merge;
+        label st.out differ;
+        branch st.out merge;
+        label st.out merge;
+        st.current_block <- merge;
+        let dst = State.fresh st in
+        phi st.out ~dst "i1" [ ("true", same_exit); ("false", differ) ];
+        operand "i1" dst
+      end
   | _ ->
       Opal_llvm_arith.binary st ~operator:Opal_ir.Equal ~typ:Opal_ir.Bool ~left_type:typ
         ~right_type:typ lhs rhs
 
-(* The address of a place: a local slot, or a field of a tuple stored in one. *)
-and place_pointer st (e : Opal_ir.expression) : string option =
-  let rec root = function
-    | Opal_ir.Local_variable { id; _ } -> Some (id, [])
-    | Opal_ir.Tuple_element { tuple; index; _ } ->
-        Option.map (fun (id, path) -> (id, path @ [ index ])) (root tuple)
-    | _ -> None
-  in
-  match root e with None -> None | Some (id, path) -> element_address st id path
+(* A place is a local, or a tuple field or array element of a place. *)
+and is_place = function
+  | Opal_ir.Local_variable _ -> true
+  | Opal_ir.Tuple_element { tuple; _ } -> is_place tuple
+  | Opal_ir.Array_index { array; _ } -> is_place array
+  | _ -> false
 
-and element_address st id path =
-  let slot = State.slot_of st id in
-  if path = [] then Some slot
-  else begin
-    let root_type = Hashtbl.find st.local_types id in
-    let rec fields typ = function
-      | [] -> Some []
-      | index :: rest -> (
-          let elements = tuple_elements typ in
-          match field_index elements index with
-          | None -> None
-          | Some field ->
-              Option.map (fun more -> field :: more) (fields (List.nth elements index) rest))
-    in
-    match fields root_type path with
+(* The address of the aggregate [e]: its own storage when it is a place, otherwise a spilled copy. *)
+and aggregate_address st (e : Opal_ir.expression) : string option =
+  if is_place e then place_pointer st e
+  else
+    match expression st e with
     | None -> None
-    | Some indices ->
-        let dst = State.fresh st in
-        element_pointer st.out ~dst (llvm_type st.target root_type) slot indices;
-        Some dst
-  end
+    | Some value when value.ty = "ptr" -> Some value.name
+    | Some value ->
+        let typ = Opal_ir.expression_type e in
+        let slot =
+          State.entry_alloca st ~llvm_type:(llvm_type st.target typ)
+            ~alignment:(alignment st.target typ)
+        in
+        store st.out value.ty value.name slot;
+        Some slot
+
+(* The address of a place; [None] for a void element, which has no storage. *)
+and place_pointer st (e : Opal_ir.expression) : string option =
+  match e with
+  | Opal_ir.Local_variable { id; typ; _ } ->
+      if typ = Opal_ir.Void then None else Some (State.slot_of st id)
+  | Opal_ir.Tuple_element { tuple; index; _ } -> (
+      let elements = tuple_elements (Opal_ir.expression_type tuple) in
+      match (aggregate_address st tuple, field_index elements index) with
+      | Some base, Some field ->
+          let dst = State.fresh st in
+          element_pointer st.out ~dst (llvm_type st.target (Opal_ir.expression_type tuple)) base
+            [ field ];
+          Some dst
+      | _ -> None)
+  | Opal_ir.Array_index _ -> indexed_pointer st e
+  | _ -> None
+
+(* [array[index]]: the array, then the index, then the bounds check, then the element address. *)
+and indexed_pointer st (e : Opal_ir.expression) : string option =
+  match e with
+  | Opal_ir.Array_index { array; index; _ } ->
+      let base = aggregate_address st array in
+      let position = value_of (expression st index) in
+      element_of st ~base ~array_type:(Opal_ir.expression_type array) position
+  | _ -> None
+
+(* Checks [position < length] (always, even without runtime checks) and addresses the element. *)
+and element_of st ~base ~array_type (position : operand) : string option =
+  match array_type with
+  | Opal_ir.Array (length, element) -> (
+      let proven =
+        match int_of_string_opt position.name with Some n -> n >= 0 && n < length | None -> false
+      in
+      if not proven then begin
+        let outside = State.fresh st in
+        compare_integers st.out ~dst:outside "uge" position.ty position.name (string_of_int length);
+        State.trap_if_required st outside
+      end;
+      match (base, element) with
+      | Some base, element when element <> Opal_ir.Void ->
+          let dst = State.fresh st in
+          instruction st.out "%s = getelementptr %s, ptr %s, i32 0, %s %s" dst
+            (llvm_type st.target array_type) base position.ty position.name;
+          Some dst
+      | _ -> None)
+  | _ -> None
+
+(* The address of the element a path reaches inside a local; the index operands ran first. *)
+and path_address st id (steps : [ `Field of int | `Index of operand ] list) =
+  let rec walk pointer typ = function
+    | [] -> Some pointer
+    | `Field index :: rest -> (
+        let elements = tuple_elements typ in
+        match field_index elements index with
+        | None -> None
+        | Some field ->
+            let dst = State.fresh st in
+            element_pointer st.out ~dst (llvm_type st.target typ) pointer [ field ];
+            walk dst (List.nth elements index) rest)
+    | `Index position :: rest -> (
+        match element_of st ~base:(Some pointer) ~array_type:typ position with
+        | None -> None
+        | Some element_name ->
+            let element = match typ with Opal_ir.Array (_, element) -> element | other -> other in
+            walk element_name element rest)
+  in
+  let root_type = Hashtbl.find st.local_types id in
+  if root_type = Opal_ir.Void then None else walk (State.slot_of st id) root_type steps
+
+and prepare_path st (path : Opal_ir.path_step list) =
+  List.map
+    (function
+      | Opal_ir.Path_field index -> `Field index
+      | Opal_ir.Path_index position -> `Index (value_of (expression st position)))
+    path
+
+(* Builds the array [e] directly in the storage at [dest]. Other expressions are copied. *)
+and array_into st (e : Opal_ir.expression) dest =
+  let typ = Opal_ir.expression_type e in
+  let array_type = llvm_type st.target typ in
+  match e with
+  | Opal_ir.Array_construct { elements; typ = Opal_ir.Array (_, element_type); _ } ->
+      (* Left to right; every element is evaluated before any is stored, as a whole literal
+         such as [[a[1], a[0]]] may read the array it replaces. *)
+      let values = List.map (fun element -> expression st element) elements in
+      List.iteri
+        (fun index value ->
+          match value with
+          | Some value when element_type <> Opal_ir.Void ->
+              let pointer = State.fresh st in
+              instruction st.out "%s = getelementptr %s, ptr %s, i32 0, i32 %d" pointer array_type
+                dest index;
+              store_value st element_type value pointer
+          | _ -> ())
+        values
+  | Opal_ir.Array_repeat { element; count; typ = Opal_ir.Array (_, element_type); _ } ->
+      let value = expression st element in
+      (match value with
+      | Some value when count > 0 && element_type <> Opal_ir.Void ->
+          let zero = value.name = "0" || value.name = "false" in
+          if zero then
+            instruction st.out "call void @llvm.memset.p0.i64(ptr %s, i8 0, i64 %s, i1 false)" dest
+              (size_of st typ)
+          else begin
+            let before = st.current_block in
+            let head = State.fresh_block st "opal.fill.head." in
+            let body = State.fresh_block st "opal.fill.body." in
+            let exit = State.fresh_block st "opal.fill.exit." in
+            branch st.out head;
+            label st.out head;
+            st.current_block <- head;
+            let position = State.fresh st and next = State.fresh st in
+            phi st.out ~dst:position "i64" [ ("0", before); (next, body) ];
+            let more = State.fresh st in
+            compare_integers st.out ~dst:more "ult" "i64" position (string_of_int count);
+            conditional_branch st.out more body exit;
+            label st.out body;
+            st.current_block <- body;
+            let pointer = State.fresh st in
+            instruction st.out "%s = getelementptr %s, ptr %s, i32 0, i64 %s" pointer array_type
+              dest position;
+            store_value st element_type value pointer;
+            instruction st.out "%s = add i64 %s, 1" next position;
+            branch st.out head;
+            label st.out exit;
+            st.current_block <- exit
+          end
+      | _ -> ())
+  | _ -> (
+      match expression st e with
+      | Some source -> copy_value st typ ~dst:dest ~src:source.name
+      | None -> ())
 
 (* [and] / [or]: the right operand runs only when the left one does not decide the result. *)
 and short_circuit st operator left right =
@@ -203,14 +446,24 @@ and call st ~callee ~arguments ~typ =
         let remaining = render_arguments (index + 1) rest in
         match value with Some value -> value :: remaining | None -> remaining)
   in
-  let arguments = String.concat ", " (render_arguments 0 arguments) in
+  let arguments = render_arguments 0 arguments in
   if typ = Opal_ir.Void then begin
-    instruction st.out "call void %s(%s)" (symbol callee) arguments;
+    instruction st.out "call void %s(%s)" (symbol callee) (String.concat ", " arguments);
     None
+  end
+  else if is_array typ then begin
+    (* An array result is written by the callee into storage the caller provides. *)
+    let slot =
+      State.entry_alloca st ~llvm_type:(llvm_type st.target typ) ~alignment:(alignment st.target typ)
+    in
+    instruction st.out "call void %s(%s)" (symbol callee)
+      (String.concat ", " (("ptr " ^ slot) :: arguments));
+    Some (operand "ptr" slot)
   end
   else begin
     let dst = State.fresh st in
-    instruction st.out "%s = call %s %s(%s)" dst (llvm_type st.target typ) (symbol callee) arguments;
+    instruction st.out "%s = call %s %s(%s)" dst (llvm_type st.target typ) (symbol callee)
+      (String.concat ", " arguments);
     Some (operand (llvm_type st.target typ) dst)
   end
 
@@ -266,8 +519,8 @@ and conditional st (c : Opal_ir.conditional) =
   else if c.typ = Opal_ir.Void then None
   else begin
     let dst = State.fresh st in
-    phi st.out ~dst (llvm_type st.target c.typ) (List.rev !incoming);
-    Some (operand (llvm_type st.target c.typ) dst)
+    phi st.out ~dst (operand_type st c.typ) (List.rev !incoming);
+    Some (operand (operand_type st c.typ) dst)
   end
 
 (* loop, while and for. A for loop adds a header phi, a bounds test and a checked step. *)
@@ -403,8 +656,8 @@ and loop st (l : Opal_ir.loop) =
     end
     else begin
       let dst = State.fresh st in
-      phi out ~dst (llvm_type target l.result_type) (List.rev context.incoming);
-      Some (operand (llvm_type target l.result_type) dst)
+      phi out ~dst (operand_type st l.result_type) (List.rev context.incoming);
+      Some (operand (operand_type st l.result_type) dst)
     end
   else None
 
@@ -418,7 +671,15 @@ and statements st items =
       | Some value ->
           let rendered = expression st value in
           if not st.terminated then
-            instruction st.out "ret %s" (match rendered with Some r -> render r | None -> ""));
+            if is_array (Opal_ir.expression_type value) then begin
+              (* The caller's result storage is the first parameter. *)
+              (match rendered with
+              | Some source ->
+                  copy_value st (Opal_ir.expression_type value) ~dst:"%opal.ret" ~src:source.name
+              | None -> ());
+              instruction st.out "ret void"
+            end
+            else instruction st.out "ret %s" (match rendered with Some r -> render r | None -> ""));
       st.terminated <- true;
       statements st rest
   | Opal_ir.Expression (value, _) :: rest ->
@@ -430,48 +691,46 @@ and statements st items =
   | Opal_ir.Define_local { id; typ; initial_value; _ } :: rest ->
       Option.iter
         (fun value ->
-          let rendered = expression st value in
-          if typ <> Opal_ir.Void && not st.terminated then
-            store st.out (llvm_type st.target typ) (value_of rendered).name (local_slot id))
+          if is_array typ then array_into st value (local_slot id)
+          else begin
+            let rendered = expression st value in
+            if typ <> Opal_ir.Void && not st.terminated then
+              store st.out (llvm_type st.target typ) (value_of rendered).name (local_slot id)
+          end)
         initial_value;
       statements st rest
-  | Opal_ir.Assign_local { id; operator; value; typ; span; path; _ } :: rest ->
-      let slot = element_address st id path in
-      let computed =
-        match operator with
-        | Opal_ir.Set -> value
-        | _ ->
-            let current =
-              List.fold_left
-                (fun (tuple, elements) index ->
-                  ( Opal_ir.Tuple_element { tuple; index; typ = List.nth elements index; span },
-                    match List.nth elements index with Opal_ir.Tuple inner -> inner | _ -> [] ))
-                ( Opal_ir.Local_variable
-                    { id; name = ""; typ = Hashtbl.find st.local_types id; span },
-                  tuple_elements (Hashtbl.find st.local_types id) )
-                path
-              |> fst
-            in
-            let binary_operator =
-              match operator with
-              | Opal_ir.Add_assign -> Opal_ir.Add
-              | Opal_ir.Subtract_assign -> Opal_ir.Subtract
-              | Opal_ir.Multiply_assign -> Opal_ir.Multiply
-              | Opal_ir.Divide_assign -> Opal_ir.Divide
-              | Opal_ir.Remainder_assign -> Opal_ir.Remainder
-              | Opal_ir.Bitwise_and_assign -> Opal_ir.Bitwise_and
-              | Opal_ir.Bitwise_or_assign -> Opal_ir.Bitwise_or
-              | Opal_ir.Bitwise_xor_assign -> Opal_ir.Bitwise_xor
-              | Opal_ir.Shift_left_assign -> Opal_ir.Shift_left
-              | Opal_ir.Shift_right_assign -> Opal_ir.Shift_right
-              | Opal_ir.Set -> assert false
-            in
-            Opal_ir.Binary { left = current; operator = binary_operator; right = value; typ; span }
-      in
-      let rendered = expression st computed in
-      (match slot with
-      | Some slot when typ <> Opal_ir.Void ->
-          store st.out (llvm_type st.target typ) (value_of rendered).name slot
+  | Opal_ir.Assign_local { id; operator; value; typ; path; _ } :: rest ->
+      (* The target's index operands run first, then the value; the bounds check and the write
+         come last, and a compound operator reads the element once. *)
+      let steps = prepare_path st path in
+      let rendered = expression st value in
+      (match (path_address st id steps, rendered) with
+      | Some pointer, Some rhs when typ <> Opal_ir.Void ->
+          let llvm = llvm_type st.target typ in
+          let computed : operand =
+            match operator with
+            | Opal_ir.Set -> rhs
+            | _ ->
+                let current = State.fresh st in
+                load st.out ~dst:current llvm pointer;
+                let binary_operator =
+                  match operator with
+                  | Opal_ir.Add_assign -> Opal_ir.Add
+                  | Opal_ir.Subtract_assign -> Opal_ir.Subtract
+                  | Opal_ir.Multiply_assign -> Opal_ir.Multiply
+                  | Opal_ir.Divide_assign -> Opal_ir.Divide
+                  | Opal_ir.Remainder_assign -> Opal_ir.Remainder
+                  | Opal_ir.Bitwise_and_assign -> Opal_ir.Bitwise_and
+                  | Opal_ir.Bitwise_or_assign -> Opal_ir.Bitwise_or
+                  | Opal_ir.Bitwise_xor_assign -> Opal_ir.Bitwise_xor
+                  | Opal_ir.Shift_left_assign -> Opal_ir.Shift_left
+                  | Opal_ir.Shift_right_assign -> Opal_ir.Shift_right
+                  | Opal_ir.Set -> assert false
+                in
+                Opal_llvm_arith.binary st ~operator:binary_operator ~typ ~left_type:typ
+                  ~right_type:(Opal_ir.expression_type value) (operand llvm current) rhs
+          in
+          store_value st typ computed pointer
       | _ -> ());
       statements st rest
   | Opal_ir.If c :: rest ->
@@ -543,22 +802,45 @@ let emit_function (st : State.t) (fn : Opal_ir.function_) =
     |> List.filter (fun (p : Opal_ir.parameter) -> p.typ <> Opal_ir.Void)
     |> List.map (fun (p : Opal_ir.parameter) ->
         if p.mutable_parameter then "ptr " ^ argument_name p.name ^ ".addr"
-        else llvm_type st.target p.typ ^ " " ^ argument_name p.name)
+        else operand_type st p.typ ^ " " ^ argument_name p.name)
     |> String.concat ", "
   in
-  Printf.bprintf st.out "define %s %s(%s) {\nentry:\n" (llvm_type st.target fn.result)
+  (* An array result is written through a leading pointer parameter. *)
+  let parameters =
+    if is_array fn.result then if parameters = "" then "ptr %opal.ret" else "ptr %opal.ret, " ^ parameters
+    else parameters
+  in
+  Printf.bprintf st.out "define %s %s(%s) {\nentry:\n"
+    (if is_array fn.result then "void" else llvm_type st.target fn.result)
     (symbol fn.name) parameters;
   allocate_locals st fn;
+  let entry_end = Buffer.length st.out in
   statements st fn.body;
   if not st.terminated then
     instruction st.out (if fn.result = Opal_ir.Void then "ret void" else "unreachable");
-  Buffer.add_string st.out "}\n\n"
+  Buffer.add_string st.out "}\n\n";
+  (* Spilled aggregates are allocated in the entry block, after the locals. *)
+  if Buffer.length st.entry_allocas > 0 then begin
+    let tail = Buffer.sub st.out entry_end (Buffer.length st.out - entry_end) in
+    Buffer.truncate st.out entry_end;
+    Buffer.add_buffer st.out st.entry_allocas;
+    Buffer.add_string st.out tail
+  end
 
 let uses_for_loop module_ =
   Opal_ir_walk.exists_in_module
     ~expression:(function
       | Opal_ir.Loop_expression { kind = Opal_ir.For_loop _; _ } -> true | _ -> false)
     ~statement:(function Opal_ir.Loop { kind = Opal_ir.For_loop _; _ } -> true | _ -> false)
+    module_
+
+let uses_array_index module_ =
+  Opal_ir_walk.exists_in_module
+    ~expression:(function Opal_ir.Array_index _ -> true | _ -> false)
+    ~statement:(function
+      | Opal_ir.Assign_local { path; _ } ->
+          List.exists (function Opal_ir.Path_index _ -> true | Opal_ir.Path_field _ -> false) path
+      | _ -> false)
     module_
 
 let emit_for_target ?(runtime_checks = true) target (module_ : Opal_ir.module_) =
@@ -574,12 +856,13 @@ let emit_for_target ?(runtime_checks = true) target (module_ : Opal_ir.module_) 
       let has_debug_read = Opal_llvm_debug.uses_read module_ in
       Buffer.add_string out Opal_llvm_runtime.header;
       Buffer.add_string out (Opal_llvm_runtime.target_preamble target);
-      if runtime_checks || uses_for_loop module_ || has_debug_read then
+      if runtime_checks || uses_for_loop module_ || has_debug_read || uses_array_index module_ then
         Buffer.add_string out Opal_llvm_runtime.trap_declaration;
       if has_debug_read then begin
         Buffer.add_string out Opal_llvm_runtime.debug_read_declarations;
         Buffer.add_string out Opal_llvm_runtime.debug_read_function
       end;
+      Buffer.add_string out Opal_llvm_runtime.memory_declarations;
       Buffer.add_string out (Opal_llvm_runtime.saturating_conversion_declarations ());
       if Opal_llvm_runtime.debug_formats_used debug_formats then begin
         Buffer.add_string out Opal_llvm_runtime.debug_print_declaration;

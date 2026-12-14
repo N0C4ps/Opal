@@ -196,7 +196,14 @@ Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA
 
 ### Arrays de tamanho fixo
 
-**Status:** especificação do autor registrada e confirmada; nada implementado.
+**Status:** implementada (v0.07) e testada em hospedeiro e nos 6 perfis bare-metal. Exemplo: `examples/arrays.op`.
+
+**Notas de implementação:**
+- Um valor de array é sempre acessado por endereço no backend, nunca como agregado LLVM. Por isso arrays de 1 milhão de bytes compilam em milissegundos em `-O0` e `-O2`. Passagem somente leitura e `mut` usam o endereço sem cópia; o resultado de uma função que retorna array é escrito no armazenamento do chamador.
+- O comprimento `[N]T` aceita um literal, um nome `const` ou aritmética sobre eles (`[N * 2 + 1]u8`). `.len` ainda não pode aparecer dentro do comprimento de um tipo.
+- Os runtimes bare-metal fornecem `memmove`, `memcpy` e `memset`, que o gerador emite para cópias e preenchimentos.
+- O `for item in array` é um açúcar sintático do parser: um laço por índice que liga `item` a `array[indice]`. O corpo não pode alterar o array (`S0068`). Um array calculado (`for x in f()`) é avaliado uma vez.
+- A eliminação da checagem de limites por prova ainda não existe; o LLVM remove a maior parte delas em `-O2`.
 
 #### Tipo e tamanho
 

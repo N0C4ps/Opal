@@ -1,0 +1,13 @@
+S0067_empty_array_needs_type.op:2:9: warning[W0001]: 'nothing' is never used
+  --> S0067_empty_array_needs_type.op:2:9
+   |
+2 |     val nothing = []
+   |         ^^^^^^^
+S0067_empty_array_needs_type.op:2:19: error[S0067]: an empty array needs a type annotation
+  --> S0067_empty_array_needs_type.op:2:19
+   |
+2 |     val nothing = []
+   |                   ^^
+  = note: write the type, for example: val empty: [0]i32 = []
+opc: 1 error, 1 warning
+exit: 1

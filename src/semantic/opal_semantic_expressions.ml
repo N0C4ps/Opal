@@ -107,6 +107,75 @@ let install (ctx : Opal_semantic_context.t) =
                        index)
                     ~notes:[ "add a type annotation to the value" ];
                   Opal_types.Variable (fresh ())))
+      | Array_expression (elements, _) ->
+          let element = Opal_types.Variable (fresh ()) in
+          List.iter
+            (fun value ->
+              let actual = expression caller environment value in
+              constrain ~code:"S0060" (expression_span value) "array element" actual element)
+            elements;
+          Opal_types.Array_term (List.length elements, element)
+      | Array_repeat (value, count, span) ->
+          let element = expression caller environment value in
+          let count_type = expression caller environment count in
+          constrain ~code:"S0061" (expression_span count) "array repetition count" count_type
+            (Opal_types.Primitive Usize);
+          let length =
+            match Opal_semantic_constants.fold_integer_constant (expand_known_constants environment count) with
+            | Integer { negative = false; digits; _ } -> (
+                match int_of_string_opt digits with
+                | Some n when n <= 0x7FFF_FFFF -> n
+                | _ ->
+                    report ~code:"S0062" ~span "the array repetition count is too large";
+                    0)
+            | _ ->
+                report ~code:"S0062" ~span:(expression_span count)
+                  "the array repetition count must be a constant usize expression";
+                0
+          in
+          Opal_types.Array_term (length, element)
+      | Index (array, position, span) -> (
+          let actual = expression caller environment array in
+          let position_type = expression caller environment position in
+          constrain ~code:"S0064" (expression_span position) "array index" position_type
+            (Opal_types.Primitive Usize);
+          match Opal_types.array_parts actual with
+          | Some (length, element) ->
+              (match
+                 Opal_semantic_constants.fold_integer_constant
+                   (expand_known_constants environment position)
+               with
+              | Integer { negative = false; digits; _ }
+                when match int_of_string_opt digits with Some n -> n >= length | None -> true ->
+                  report ~code:"S0063" ~span
+                    (Printf.sprintf "index %s is out of range for an array of %d element%s" digits
+                       length
+                       (if length = 1 then "" else "s"))
+              | _ -> ());
+              element
+          | None -> (
+              match Opal_types.resolve actual with
+              | Some typ ->
+                  report ~code:"S0066" ~span
+                    (Printf.sprintf "indexing needs an array, but the value has type %s"
+                       (Opal_integer.type_to_string typ));
+                  Opal_types.Variable (fresh ())
+              | None ->
+                  report ~code:"S0055" ~span:(expression_span array)
+                    ~notes:[ "add a type annotation to the value" ]
+                    "cannot index a value whose type is not known yet";
+                  Opal_types.Variable (fresh ())))
+      | Array_length (inner, span) ->
+          let actual = expression caller environment inner in
+          (match (Opal_types.array_parts actual, Opal_types.resolve actual) with
+          | Some _, _ -> ()
+          | None, Some typ ->
+              report ~code:"S0066" ~span
+                (Printf.sprintf "'.len' needs an array, but the value has type %s"
+                   (Opal_integer.type_to_string typ))
+          | None, None ->
+              report ~code:"S0055" ~span "cannot take '.len' of a value whose type is not known yet");
+          Opal_types.Primitive Usize
       | Convert (policy, operand, target_type, span) ->
           let source_type = expression caller environment operand in
           conversions := (policy, source_type, operand, target_type, span) :: !conversions;
@@ -387,7 +456,12 @@ let install (ctx : Opal_semantic_context.t) =
                   | Convert (_, value, _, _)
                   | Mut_argument (value, _) ->
                       referenced_locals value
-                  | Tuple_access (value, _, _) -> referenced_locals value
+                  | Tuple_access (value, _, _) | Array_length (value, _) -> referenced_locals value
+                  | Array_expression (elements, _) -> List.concat_map referenced_locals elements
+                  | Array_repeat (value, count, _) ->
+                      referenced_locals value @ referenced_locals count
+                  | Index (array, position, _) ->
+                      referenced_locals array @ referenced_locals position
                   | Tuple_expression (elements, _) -> List.concat_map referenced_locals elements
                   | Binary node -> referenced_locals node.left @ referenced_locals node.right
                   | Call (_, args, _) -> List.concat_map referenced_locals args
@@ -434,11 +508,7 @@ let install (ctx : Opal_semantic_context.t) =
                 | Break transfer ->
                     Option.fold ~none:[] ~some:referenced_locals transfer.break_value
               in
-              let rec overlaps first second =
-                match (first, second) with
-                | [], _ | _, [] -> true
-                | a :: rest_a, b :: rest_b -> a = b && overlaps rest_a rest_b
-              in
+              let overlaps = Opal_semantic_syntax.steps_overlap in
               let places = List.rev !mutable_places in
               List.iteri
                 (fun position (_, _, local_span, binding, path) ->
@@ -450,6 +520,21 @@ let install (ctx : Opal_semantic_context.t) =
                       then
                         report ~code:"S0043" ~span:local_span
                           "the same variable cannot be passed as 'mut' more than once in a call")
+                    places)
+                places;
+              (* An index that reads a variable passed as [mut] in the same call is a conflict. *)
+              List.iteri
+                (fun position (_, _, local_span, _, path) ->
+                  let read =
+                    List.concat_map
+                      (function Step_index e -> referenced_locals e | Step_field _ -> [])
+                      path
+                  in
+                  List.iteri
+                    (fun other (_, _, _, binding, _) ->
+                      if other <> position && List.mem binding.local_id read then
+                        report ~code:"S0043" ~span:local_span
+                          "an index cannot read a variable that is passed as 'mut' in the same call")
                     places)
                 places;
               List.iter

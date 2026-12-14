@@ -5,6 +5,7 @@ open Opal_semantic_context
 (* Equality is defined for scalars and, element by element, for tuples. *)
 let rec supports_equality = function
   | Opal_ast.Tuple elements -> List.for_all supports_equality elements
+  | Opal_ast.Array (_, element) -> supports_equality element
   | Opal_ast.Void -> true
   | typ ->
       Opal_semantic_type_rules.(is_integer typ || is_float typ)
@@ -214,7 +215,14 @@ let inspect_constants (ctx : Opal_semantic_context.t) =
         | _ -> ())
     | Grouped (inner, _) -> inspect_constants inner
     | Tuple_expression (elements, _) -> List.iter inspect_constants elements
-    | Tuple_access (inner, _, _) -> inspect_constants inner
+    | Tuple_access (inner, _, _) | Array_length (inner, _) -> inspect_constants inner
+    | Array_expression (elements, _) -> List.iter inspect_constants elements
+    | Array_repeat (value, count, _) ->
+        inspect_constants value;
+        inspect_constants count
+    | Index (array, position, _) ->
+        inspect_constants array;
+        inspect_constants position
     | Unary (_, inner, _) | Unary_negate (inner, _) -> inspect_constants inner
     | Convert (_, inner, _, _) -> inspect_constants inner
     | Call (_, args, _) -> List.iter inspect_constants args

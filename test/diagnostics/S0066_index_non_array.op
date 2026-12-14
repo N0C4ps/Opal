@@ -1,0 +1,4 @@
+fn! main(): u8 {
+    val value: u8 = 1
+    return value[0]
+}

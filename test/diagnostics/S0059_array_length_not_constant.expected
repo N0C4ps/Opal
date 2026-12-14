@@ -1,0 +1,22 @@
+S0059_array_length_not_constant.op:2:9: warning[W0001]: 'size' is never used
+  --> S0059_array_length_not_constant.op:2:9
+   |
+2 |     val size: usize = 3
+   |         ^^^^
+S0059_array_length_not_constant.op:3:5: error[V0004]: initializer for 'values': incompatible types [3]i32 and [0]u8
+  --> S0059_array_length_not_constant.op:3:5
+   |
+3 |     val values: [size]u8 = [1, 2, 3]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+S0059_array_length_not_constant.op:3:9: warning[W0001]: 'values' is never used
+  --> S0059_array_length_not_constant.op:3:9
+   |
+3 |     val values: [size]u8 = [1, 2, 3]
+   |         ^^^^^^
+S0059_array_length_not_constant.op:3:18: error[S0059]: an array length must be a constant integer expression built from literals and constants
+  --> S0059_array_length_not_constant.op:3:18
+   |
+3 |     val values: [size]u8 = [1, 2, 3]
+   |                  ^^^^
+opc: 2 errors, 2 warnings
+exit: 1

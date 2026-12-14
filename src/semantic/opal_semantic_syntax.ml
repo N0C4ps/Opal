@@ -14,7 +14,11 @@ let expression_span = function
   | Float_constant (_, _, span)
   | Mut_argument (_, span)
   | Tuple_expression (_, span)
-  | Tuple_access (_, _, span) ->
+  | Tuple_access (_, _, span)
+  | Array_expression (_, span)
+  | Array_repeat (_, _, span)
+  | Index (_, _, span)
+  | Array_length (_, span) ->
       span
   | If_expression conditional -> conditional.conditional_span
   | Loop_expression loop -> loop.loop_span
@@ -34,12 +38,35 @@ let statement_span = function
   | Break b -> b.break_span
   | Continue c -> c.continue_span
 
-(* A place is a name followed by constant tuple indices: [t], [t.0], [t.0.1]. *)
+(* A place is a name followed by constant tuple indices and array indices: [t.0], [a[i].1]. *)
 let rec place_path = function
   | Name (name, span) -> Some (name, span, [])
   | Tuple_access (inner, index, _) ->
-      Option.map (fun (name, span, path) -> (name, span, path @ [ index ])) (place_path inner)
+      Option.map
+        (fun (name, span, path) -> (name, span, path @ [ Step_field index ]))
+        (place_path inner)
+  | Index (inner, position, _) ->
+      Option.map
+        (fun (name, span, path) -> (name, span, path @ [ Step_index position ]))
+        (place_path inner)
   | _ -> None
+
+let rec constant_index = function
+  | Integer { negative = false; digits; _ } -> Some digits
+  | Grouped (inner, _) -> constant_index inner
+  | _ -> None
+
+(* Whether two places may share storage. Distinct constant indices are the only proof of
+   separation; a computed index could name any element. *)
+let rec steps_overlap first second =
+  match (first, second) with
+  | [], _ | _, [] -> true
+  | Step_field a :: rest_a, Step_field b :: rest_b -> a = b && steps_overlap rest_a rest_b
+  | Step_index a :: rest_a, Step_index b :: rest_b -> (
+      match (constant_index a, constant_index b) with
+      | Some x, Some y -> x = y && steps_overlap rest_a rest_b
+      | _ -> true)
+  | _ -> true
 
 let pattern_span = function
   | Pattern_name (_, span) | Pattern_discard span | Pattern_tuple (_, span) -> span
@@ -47,3 +74,69 @@ let pattern_span = function
 let target_span = function
   | Target_discard span | Target_tuple (_, span) -> span
   | Target_place expression -> expression_span expression
+
+(* Whether [statements] may modify the place rooted at [name]: assignments to it or to its
+   elements, and [mut] arguments that designate it. *)
+let rec statements_write name statements = List.exists (statement_writes name) statements
+
+and statement_writes name = function
+  | Assign assignment ->
+      assignment.assignment_name = name || expression_writes name assignment.assignment_value
+  | Assign_place assignment ->
+      (match place_path assignment.place with Some (root, _, _) -> root = name | None -> false)
+      || expression_writes name assignment.place
+      || expression_writes name assignment.place_value
+  | Assign_tuple assignment ->
+      let rec target_writes = function
+        | Target_discard _ -> false
+        | Target_tuple (parts, _) -> List.exists target_writes parts
+        | Target_place place -> (
+            match place_path place with Some (root, _, _) -> root = name | None -> false)
+      in
+      target_writes assignment.tuple_targets || expression_writes name assignment.tuple_value
+  | Return (value, _) -> Option.fold ~none:false ~some:(expression_writes name) value
+  | Expression (value, _) -> expression_writes name value
+  | Block (body, _) -> statements_write name body
+  | Define declaration ->
+      Option.fold ~none:false ~some:(expression_writes name) declaration.binding_initializer
+  | Define_pattern declaration -> expression_writes name declaration.pattern_initializer
+  | If_statement conditional -> conditional_writes name conditional
+  | Loop_statement loop -> statements_write name loop.loop_body
+  | Break transfer -> Option.fold ~none:false ~some:(expression_writes name) transfer.break_value
+  | Nested_function _ | Continue _ -> false
+
+and conditional_writes name conditional =
+  List.exists
+    (fun branch ->
+      Option.fold ~none:false ~some:(expression_writes name) branch.branch_condition
+      || statements_write name branch.branch_body
+      || Option.fold ~none:false ~some:(expression_writes name) branch.branch_result)
+    conditional.conditional_branches
+
+and expression_writes name expression =
+  let again = expression_writes name in
+  match expression with
+  | Call (_, arguments, _) ->
+      List.exists
+        (function
+          | Mut_argument (value, _) -> (
+              (match place_path value with Some (root, _, _) -> root = name | None -> false)
+              || again value)
+          | value -> again value)
+        arguments
+  | Grouped (inner, _)
+  | Unary_negate (inner, _)
+  | Unary (_, inner, _)
+  | Convert (_, inner, _, _)
+  | Mut_argument (inner, _)
+  | Tuple_access (inner, _, _)
+  | Array_length (inner, _) ->
+      again inner
+  | Binary node -> again node.left || again node.right
+  | Tuple_expression (elements, _) | Array_expression (elements, _) -> List.exists again elements
+  | Array_repeat (value, count, _) -> again value || again count
+  | Index (array, position, _) -> again array || again position
+  | If_expression conditional -> conditional_writes name conditional
+  | Loop_expression loop -> statements_write name loop.loop_body
+  | Integer _ | Float _ | Boolean _ | Character _ | Format_string _ | Name _ | Float_constant _ ->
+      false

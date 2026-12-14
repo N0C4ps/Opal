@@ -1,0 +1,7 @@
+S0064_array_index_type.op:4:19: error[S0064]: array index: incompatible types i32 and usize
+  --> S0064_array_index_type.op:4:19
+   |
+4 |     return values[position]
+   |                   ^^^^^^^^
+opc: 1 error, 0 warnings
+exit: 1

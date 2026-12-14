@@ -15,6 +15,12 @@ let rec iter_expression ~expression ~statement e =
   | Debug_print { arguments; _ } -> List.iter again arguments
   | Tuple_construct { elements; _ } -> List.iter again elements
   | Tuple_element { tuple; _ } -> again tuple
+  | Array_construct { elements; _ } -> List.iter again elements
+  | Array_repeat { element; _ } -> again element
+  | Array_index { array; index; _ } ->
+      again array;
+      again index
+  | Array_length { array; _ } -> again array
   | Conditional c -> iter_conditional ~expression ~statement c
   | Loop_expression l -> iter_loop ~expression ~statement l
   | Integer_constant _ | Float_constant _ | Boolean_constant _ | Character_constant _ | Parameter _
@@ -44,9 +50,11 @@ and iter_statement ~expression ~statement s =
   statement s;
   let again = iter_expression ~expression ~statement in
   match s with
+  | Assign_local { path; value; _ } ->
+      List.iter (function Path_index index -> again index | Path_field _ -> ()) path;
+      again value
   | Return (Some e, _)
   | Expression (e, _)
-  | Assign_local { value = e; _ }
   | Break { value = Some e; _ } ->
       again e
   | Define_local { initial_value; _ } -> Option.iter again initial_value

@@ -10,6 +10,7 @@ type value_type =
   | Char
   | Void
   | Tuple of value_type list
+  | Array of int * value_type
 
 type effect_permission = Pure | General_effects
 type unary_operator = Bitwise_not | Logical_not
@@ -88,6 +89,10 @@ type expression =
   | Loop_expression of loop
   | Tuple_construct of { elements : expression list; typ : value_type; span : Opal_span.t }
   | Tuple_element of { tuple : expression; index : int; typ : value_type; span : Opal_span.t }
+  | Array_construct of { elements : expression list; typ : value_type; span : Opal_span.t }
+  | Array_repeat of { element : expression; count : int; typ : value_type; span : Opal_span.t }
+  | Array_index of { array : expression; index : expression; typ : value_type; span : Opal_span.t }
+  | Array_length of { array : expression; length : int; span : Opal_span.t }
 
 and conditional_branch = {
   condition : expression option;
@@ -140,7 +145,7 @@ and statement =
     }
   | Assign_local of {
       id : int;
-      path : int list;
+      path : path_step list;
       name : string;
       operator : assignment_operator;
       value : expression;
@@ -151,6 +156,9 @@ and statement =
   | Loop of loop
   | Break of { target_id : int; value : expression option; span : Opal_span.t }
   | Continue of { target_id : int; span : Opal_span.t }
+
+(* One step from a local to the element an assignment writes: a tuple field or an array element. *)
+and path_step = Path_field of int | Path_index of expression
 
 and call_argument = { mutable_argument : bool; value : expression }
 
@@ -191,9 +199,13 @@ let expression_type = function
   | Unary { typ; _ }
   | Tuple_construct { typ; _ }
   | Tuple_element { typ; _ }
+  | Array_construct { typ; _ }
+  | Array_repeat { typ; _ }
+  | Array_index { typ; _ }
   | Binary { typ; _ } ->
       typ
   | Debug_print _ -> Void
+  | Array_length _ -> Usize
   | Debug_read_i32 _ -> Signed 32
   | Convert { target_type; _ } -> target_type
   | Conditional { typ; _ } -> typ
@@ -212,6 +224,7 @@ let rec value_type_name = function
   | Char -> "char"
   | Void -> "void"
   | Tuple types -> "(" ^ String.concat ", " (List.map value_type_name types) ^ ")"
+  | Array (length, element) -> "[" ^ string_of_int length ^ "]" ^ value_type_name element
 
 let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
   let errors = ref [] in
@@ -227,24 +240,28 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
   let rec valid_type = function
     | Void -> true
     | Tuple elements -> List.length elements >= 2 && List.for_all valid_type elements
+    | Array (length, element) -> length >= 0 && valid_type element
     | typ -> valid_integer typ || valid_float typ || typ = Bool || typ = Char
   in
   let rec supports_equality = function
     | Tuple elements -> List.for_all supports_equality elements
+    | Array (_, element) -> supports_equality element
     | Void -> true
     | typ -> valid_integer typ || valid_float typ || typ = Bool || typ = Char
   in
   let rec element_at typ path =
     match (typ, path) with
     | _, [] -> Some typ
-    | Tuple elements, index :: rest ->
+    | Tuple elements, Path_field index :: rest ->
         if index >= 0 && index < List.length elements then element_at (List.nth elements index) rest
         else None
+    | Array (_, element), Path_index _ :: rest -> element_at element rest
     | _ -> None
   in
   let rec place_root = function
     | Local_variable _ -> true
     | Tuple_element { tuple; _ } -> place_root tuple
+    | Array_index { array; _ } -> place_root array
     | _ -> false
   in
   let numeric_width = function
@@ -510,6 +527,32 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
               error "tuple element index is outside the tuple"
             else if List.nth types index <> typ then error "tuple element type mismatch"
         | _ -> error "tuple element access on a non-tuple value")
+    | Array_construct { elements; typ; _ } -> (
+        List.iter (verify_expr fn parameters locals) elements;
+        match typ with
+        | Array (length, element) when length = List.length elements ->
+            if List.exists (fun e -> expression_type e <> element) elements then
+              error "array construction has element types that differ from the array type"
+        | _ -> error "array construction has a mismatched array type")
+    | Array_repeat { element; count; typ; _ } -> (
+        verify_expr fn parameters locals element;
+        match typ with
+        | Array (length, element_type) when length = count && count >= 0 ->
+            if expression_type element <> element_type then
+              error "array repetition has an element type that differs from the array type"
+        | _ -> error "array repetition has a mismatched array type")
+    | Array_index { array; index; typ; _ } -> (
+        verify_expr fn parameters locals array;
+        verify_expr fn parameters locals index;
+        if expression_type index <> Usize then error "array index is not usize";
+        match expression_type array with
+        | Array (_, element) -> if element <> typ then error "array element type mismatch"
+        | _ -> error "array index on a non-array value")
+    | Array_length { array; length; _ } -> (
+        verify_expr fn parameters locals array;
+        match expression_type array with
+        | Array (n, _) -> if n <> length then error "array length mismatch"
+        | _ -> error "array length of a non-array value")
     | Loop_expression loop ->
         if not loop.loop_is_expression then error "loop statement is represented as an expression";
         if match loop.kind with Infinite_loop -> false | _ -> true then
@@ -624,6 +667,13 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
               | _ -> ())
           | Assign_local { id; path; operator; value; typ; name; _ } -> (
               Option.iter (verify_expr fn parameters locals) (Some value);
+              List.iter
+                (function
+                  | Path_field _ -> ()
+                  | Path_index index ->
+                      verify_expr fn parameters locals index;
+                      if expression_type index <> Usize then error "array index is not usize")
+                path;
               match Hashtbl.find_opt locals id with
               | None -> error (Printf.sprintf "IR assignment references unknown local '%s'" name)
               | Some local when path <> [] ->
@@ -835,3 +885,4 @@ let rec string_of_primitive_type = function
   | Char -> "char"
   | Void -> "void"
   | Tuple types -> "(" ^ String.concat ", " (List.map string_of_primitive_type types) ^ ")"
+  | Array (length, element) -> "[" ^ string_of_int length ^ "]" ^ string_of_primitive_type element
