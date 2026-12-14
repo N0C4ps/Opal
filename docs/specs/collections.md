@@ -277,7 +277,119 @@ Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA
 
 ### Slices (visões contíguas)
 
-*A especificar.*
+**Status:** especificação do autor registrada, já com a correção da sintaxe de `mut`; nada implementado.
+
+#### Conceito e representação
+
+Um slice é uma visão leve, não proprietária e contígua sobre memória que já existe: um array `[N]T` ou outro slice.
+
+- **Representação física:** o par `(ponteiro, len: usize)`, duas palavras de máquina (8 bytes em 32 bits, 16 bytes em 64 bits). Não aloca e não copia elementos (abstração sem custo).
+- **Leitura e mutação no tipo:**
+  - `[]T`: visão somente leitura. Pode apontar para arrays `val` ou `var`; alterar um elemento (`s[0] = 10`) é erro de compilação.
+  - `mut []T`: visão de leitura e escrita. Só pode ser criada a partir de um array `var` ou de outro `mut []T`, e permite alterar os elementos subjacentes (`s[0] = 10`).
+
+#### Criação (fatiamento explícito)
+
+Não há conversão implícita de array para slice. Passar um array onde se espera `[]T` é erro de compilação; o fatiamento é sempre escrito:
+
+- `arr[..]`: o array inteiro (de 0 até `arr.len`).
+- `arr[inicio..fim]`: de `inicio` até `fim - 1`.
+- `arr[inicio..=fim]`: de `inicio` até `fim`, inclusive.
+- `arr[..fim]`: atalho de `arr[0..fim]`.
+- `arr[inicio..]`: atalho de `arr[inicio..arr.len]`.
+
+Essas formas produzem `[]T`. Para uma visão mutável, `mut` vem antes da expressão: `mut arr[1..4]` e `mut arr[..]` têm tipo `mut []T`.
+
+```opal
+val janela: mut []i32 = mut arr[1..4]
+```
+
+`val s = mut arr[..]` significa que `s` sempre aponta para essa mesma janela (`s = outro[..]` é erro), mas os elementos dela podem ser alterados (`s[0] = 99`). Para poder redirecionar a janela, `var s = mut arr[..]`.
+
+#### Limites e indexação
+
+- `inicio`, `fim` e o índice `i` em `s[i]` são estritamente `usize`, ou literais não negativos que se adaptam.
+- Invariantes do fatiamento: `inicio <= fim` e `fim <= fonte.len`. São verificadas em compilação quando constantes (erro imediato) e em runtime quando dinâmicas (trap em caso de violação). **A checagem de runtime é mantida com `--no-runtime-checks`** (critério 9).
+- `arr[..]` nunca falha em runtime, e não há checagem a emitir.
+- Slices vazios (`len == 0`, como `arr[2..2]`) são válidos e seguros.
+- `s.len` devolve `usize` em tempo constante (o segundo campo do par).
+- `s[i]` segue exatamente as regras dos arrays: `i < s.len`, sem buffer overflow.
+
+#### Parâmetros e tipos de `mut`
+
+| Declaração | Significado |
+| --- | --- |
+| `fn ler(dados: []i32)` | `dados` é imutável e aponta para elementos somente leitura |
+| `fn zerar(dados: mut []i32)` | `dados` não pode ser redirecionado, mas os elementos apontados são mutáveis (`dados[0] = 0`) |
+| `fn avancar(mut dados: []i32)` | `dados` pode ser reatribuído (`dados = dados[1..]`), apontando para elementos somente leitura |
+
+Na chamada, quem já tem um `val s: mut []i32 = mut numeros[..2]` passa `zerar(s)` sem repetir `mut`, porque `s` já carrega `mut []i32` no tipo. O `mut` na chamada só marca a passagem de um lugar para um parâmetro `mut` (`avancar(mut s)`) ou cria uma visão mutável a partir de um array (`zerar(mut numeros[..2])`).
+
+#### Iteração, aliasing e comparação
+
+- `for item in s { ... }` percorre da esquerda para a direita, com `item` imutável (`val`). Como nos arrays, mutar o slice iterado dentro do corpo é proibido; para alterar usa-se `for i in 0..s.len { s[i] += 1 }`.
+- Enquanto um `mut []T` é passado para uma função (`processar(mut arr[..])`), não se pode passar na mesma chamada outro slice mutável que sobreponha o mesmo array.
+- `==` e `!=` entre slices do mesmo `T`: compara primeiro `s1.len == s2.len` em tempo constante, depois elemento a elemento da esquerda para a direita, se `T` suporta igualdade.
+- **Tempo de vida:** como um slice é uma visão, o compilador garante estaticamente que ele não sobrevive ao array que referencia. Uma função não pode criar um array local e devolver um slice dele: erro de compilação imediato, sem GC e sem verificador de empréstimos complexo.
+
+#### Exemplo
+
+```opal
+fn somar_janela(dados: []i32) : i32 {
+    var total: i32 = 0
+    for valor in dados {
+        total += valor
+    }
+    return total
+}
+
+fn zerar_janela(dados: mut []i32) {
+    for i in 0..dados.len {
+        dados[i] = 0
+    }
+}
+
+fn! main() : u8 {
+    var numeros: [5]i32 = [10, 20, 30, 40, 50]
+
+    // Fatiamento explícito de leitura: [20, 30, 40]
+    val meio = numeros[1..4]
+    val soma = somar_janela(meio)
+
+    // Fatiamento explícito mutável: altera os 2 primeiros elementos de 'numeros'
+    zerar_janela(mut numeros[..2])
+
+    if soma == 90 and numeros[0] == 0 and numeros[1] == 0 {
+        return 0
+    }
+    return 1
+}
+```
+
+#### Decisões complementares derivadas da linguagem
+
+Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA.md) e das regras já em vigor. Valem até o autor alterá-las; as duas primeiras corrigem pontos do texto acima e pedem confirmação.
+
+- **`mut x: T` em parâmetro continua sendo passagem por referência do original.** Em [function-reinforcement.md](function-reinforcement.md), `mut x: Tipo` altera o argumento do chamador, e a chamada escreve `mut variavel`. Para `avancar(mut dados: []i32)`, `dados = dados[1..]` portanto redireciona o slice `var` do chamador, que precisa ser passado como `avancar(mut janela)`. Não existe uma "variável local" separada; o texto "dados é var local" vale só dentro do corpo da função.
+- **Sem `is_empty()`.** O texto original usava `s.is_empty()`, mas a Opal ainda não tem chamada de método (só `.len` e `.0`), e introduzi-la seria uma decisão maior. Fica `s.len == 0`.
+- **`mut []T` converte para `[]T` implicitamente.** É só uma redução de permissão, sem perda nem ação perigosa. O inverso, de `[]T` para `mut []T`, nunca existe. Fatiar um slice produz `[]T`, e `mut s[a..b]` produz `mut []T` (só se `s` for `mut []T`, ou um array `var`, ou um parâmetro `mut` de array).
+- **Slice inclusivo:** `a..=b` exige `a <= b` e `b < fonte.len`. Logo, um slice inclusivo nunca é vazio, e `fim + 1` nunca estoura `usize`.
+- **`mut` com expressão de fatiamento:** `mut` seguido de uma expressão de fatiamento cria uma visão mutável (valor `mut []T`); seguido de um lugar (variável ou elemento), marca a passagem a um parâmetro `mut`. Como um fatiamento não é um lugar, `mut arr[1..3]` passado a um parâmetro `mut dados: []i32` é erro.
+- **Regras de tempo de vida, sem anotações:** o compilador atribui a cada valor de slice uma região de origem.
+  - Fatiar um array local dá a região do escopo desse array: o slice não pode ser devolvido, atribuído a uma variável declarada em escopo mais externo, nem escapar dentro de uma tupla, de um array ou do retorno de uma função.
+  - Fatiar um `const` dá região estática, que pode ser devolvida e guardada em qualquer lugar.
+  - Fatiar um parâmetro slice dá a região do chamador: `fn cauda(s: []i32): []i32 { return s[1..] }` é válido. Um parâmetro array é local da função e não pode ser fatiado para fora.
+  - O resultado de uma chamada que devolve slice tem a região mais curta entre os argumentos slice da chamada.
+  - Um agregado (tupla ou array de slices) tem a região mais restritiva dos slices que contém.
+- **Aliasing numa chamada:** valem as regras de arrays. Um argumento `mut` (array, elemento ou slice mutável) não pode compartilhar origem com outro argumento da mesma chamada, seja de leitura ou `mut`: `f(mut a[..], a[..])` e `f(mut a[..], mut a[1..])` são erros. A exceção são fatias constantes e disjuntas: `f(mut a[..2], mut a[2..])`. Dentro da função, portanto, dois parâmetros slice distintos nunca se sobrepõem.
+- **Iteração protegida:** dentro de `for item in s`, o corpo não pode escrever em nada que `s` possa enxergar, inclusive o array de origem e outros slices da mesma origem.
+- **`const`:** `const T: []i32 = TABELA[..]` é permitido quando `TABELA` é constante. Slices mutáveis de constantes são erros.
+- **Elementos:** qualquer tipo, inclusive tuplas, arrays e outros slices. `[]void` é válido, ocupa o par `(ponteiro, len)` e não acessa armazenamento.
+- **Ordem de avaliação:** em `arr[a..b]`, avaliam-se `arr`, `a` e `b` da esquerda para a direita, e só depois as checagens.
+- **Declaração tardia:** `var s: []i32` sem inicializador só é inicializado pela atribuição do slice inteiro, como tuplas e arrays.
+- **Nulos:** não existe slice nulo. Um slice vazio tem ponteiro válido e alinhado.
+- **Conversão entre array e slice:** a cópia de slice para array (`[N]T`) exige verificar o tamanho, e fica para quando existirem tipos de resultado (`try to`).
+- **`debug_print`:** não suporta slices por enquanto (`S0034`).
 
 ### Bitsets estáticos
 
