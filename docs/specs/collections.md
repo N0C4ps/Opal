@@ -277,7 +277,7 @@ Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA
 
 ### Slices (visões contíguas)
 
-**Status:** especificação do autor registrada, já com a correção da sintaxe de `mut`; nada implementado.
+**Status:** especificação do autor registrada e confirmada, já com a correção da sintaxe de `mut`; nada implementado.
 
 #### Conceito e representação
 
@@ -368,7 +368,7 @@ fn! main() : u8 {
 
 #### Decisões complementares derivadas da linguagem
 
-Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA.md) e das regras já em vigor. Valem até o autor alterá-las; as duas primeiras corrigem pontos do texto acima e pedem confirmação.
+Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA.md) e das regras já em vigor. O autor as confirmou, inclusive as duas primeiras, que corrigem pontos do texto acima. Valem até serem alteradas.
 
 - **`mut x: T` em parâmetro continua sendo passagem por referência do original.** Em [function-reinforcement.md](function-reinforcement.md), `mut x: Tipo` altera o argumento do chamador, e a chamada escreve `mut variavel`. Para `avancar(mut dados: []i32)`, `dados = dados[1..]` portanto redireciona o slice `var` do chamador, que precisa ser passado como `avancar(mut janela)`. Não existe uma "variável local" separada; o texto "dados é var local" vale só dentro do corpo da função.
 - **Sem `is_empty()`.** O texto original usava `s.is_empty()`, mas a Opal ainda não tem chamada de método (só `.len` e `.0`), e introduzi-la seria uma decisão maior. Fica `s.len == 0`.
