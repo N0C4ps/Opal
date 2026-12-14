@@ -89,7 +89,76 @@ Cada coleção abaixo será detalhada pelo autor e deve responder às seções 2
 
 ### Tuplas
 
-*A especificar.*
+**Status:** especificação do autor registrada; nada implementado.
+
+#### Tipo e construção
+
+- **Tipo:** `(T1, T2, ...)`, lista ordenada de **dois ou mais** tipos separados por vírgula. Exemplos: `(i32, bool)`, `(f64, f64, u8)`.
+- **Valor:** `(expr1, expr2, ...)`. As expressões são avaliadas estritamente da esquerda para a direita e seguem as mesmas regras de qualquer expressão da linguagem.
+- **Sem tupla de 0 elementos:** `()` não é uma tupla. O tipo unitário da Opal já é `void`; a sintaxe não cria um segundo.
+- **Sem tupla de 1 elemento:** `(x)` é sempre agrupamento aritmético ou lógico. Não existe a forma `(x,)`. Toda tupla tem no mínimo 2 elementos.
+- **Aninhamento:** livre, por exemplo `(i32, (bool, u8))`.
+
+#### Acesso por índice constante
+
+- Sintaxe: `tupla.0`, `tupla.1`, `tupla.2`. O índice é um literal inteiro que começa em 0.
+- Índice fora do tamanho da tupla é erro de compilação: `par.2` em `(i32, bool)`.
+- Índices dinâmicos (`par.i` com `i` variável) são proibidos, porque cada posição pode ter um tipo diferente e isso quebraria a tipagem estática.
+- **Mutação pontual:** se a tupla foi declarada com `var`, cada elemento pode ser reatribuído individualmente, respeitando o tipo daquela posição. Se `.0` é `bool`, `ponto.0 = 15` é erro de tipo.
+
+#### Desestruturação (unpacking)
+
+Extrai os elementos diretamente para variáveis locais, ou os descarta explicitamente.
+
+- Na definição com `val` ou `var`, inferindo cada tipo: `val (quociente, resto) = dividir(10, 3)`.
+- Com tipos explícitos: `val (q, r): (i32, i32) = dividir(10, 3)`.
+- Com mutabilidade: `var (x, y) = (0, 0)`. Ambas, `x` e `y`, nascem `var`.
+- Com descarte explícito `_`: `val (primeiro, _) = obter_par()`. O segundo valor é ignorado e não gera warning de variável não usada.
+- **Reatribuição** de `var` existentes, com troca sem variável temporária: `(a, b) = (b, a)`. O lado direito é avaliado por completo antes de qualquer gravação no lado esquerdo.
+
+#### Operações, layout e desempenho
+
+- **Comparação** `==` e `!=`: permitida entre duas tuplas de exatamente a mesma assinatura de tipos, desde que todos os tipos internos suportem igualdade. A comparação é elemento a elemento, da esquerda para a direita, com curto-circuito.
+- **Ordenação** (`<`, `>`, `<=`, `>=`): proibida, por falta de semântica universal.
+- **Abstração sem custo:** o compilador pode reordenar os campos da tupla na pilha para eliminar padding e pode passar ou retornar os elementos diretamente em registradores.
+
+#### Exemplo
+
+```opal
+fn dividir_com_resto(dividendo: i32, divisor: i32) : (i32, i32) {
+    return (dividendo / divisor, dividendo % divisor)
+}
+
+fn! main() : u8 {
+    val resultado = dividir_com_resto(17, 5)
+    val q = resultado.0                         // acesso por índice: 3
+
+    val (_, r) = dividir_com_resto(17, 5)       // desestruturação com descarte: 2
+
+    var (a, b) = (q, r)
+    (a, b) = (b, a)                             // troca limpa: a = 2, b = 3
+
+    if a == 2 and b == 3 {
+        return 0
+    }
+    return 1
+}
+```
+
+#### Pontos que a especificação ainda não fecha
+
+1. **Desestruturação aninhada:** `val (a, (b, c)) = ...` é permitida? E `_` no meio de um padrão aninhado?
+2. **`_` na reatribuição:** `(a, _) = par` descarta um elemento sem gravar? A troca `(a, b) = (b, a)` exige que todos os alvos do lado esquerdo sejam `var`.
+3. **Alvos do lado esquerdo:** só variáveis simples, ou também elementos como `(v.0, v.1) = (v.1, v.0)`?
+4. **Aridade na desestruturação:** o número de nomes diferente do número de elementos é erro de compilação (hipótese; confirmar).
+5. **`mut` em parâmetros e argumentos:** como uma tupla é passada com `mut x` e se o elemento pode ser passado com `mut t.0`.
+6. **`const`:** tuplas como constantes de módulo e desestruturação de `const`.
+7. **Desestruturação em parâmetros** de função: permitida ou só em `val`/`var`?
+8. **Mutação pontual de tupla `val`:** erro de compilação, como para qualquer `val` (hipótese; confirmar).
+9. **Unificação de tipos** entre ramos de `if`/`loop` que produzem tuplas: igualdade exata das assinaturas, como nos demais tipos.
+10. **Limites:** número máximo de elementos e profundidade de aninhamento.
+11. **`debug_print`** de tuplas.
+12. **Tipo de tamanho zero** como elemento (`(i32, void)`).
 
 ### Arrays de tamanho fixo
 
