@@ -1,8 +1,16 @@
 type result = { diagnostics : Opal_diagnostic.t list; typed_program : Opal_ast.typed_program }
 
-let compare_diagnostic a b =match a.Opal_diagnostic.span,b.Opal_diagnostic.span with
-    |Some x,Some y->let by_file=String.compare x.file y.file in if by_file<>0 then by_file else let by_line=Int.compare x.start_pos.line y.start_pos.line in if by_line<>0 then by_line else Int.compare x.start_pos.column y.start_pos.column
-    |None,None->0|None,Some _-> -1|Some _,None->1
+let compare_diagnostic a b =
+  match (a.Opal_diagnostic.span, b.Opal_diagnostic.span) with
+  | Some x, Some y ->
+      let by_file = String.compare x.file y.file in
+      if by_file <> 0 then by_file
+      else
+        let by_line = Int.compare x.start_pos.line y.start_pos.line in
+        if by_line <> 0 then by_line else Int.compare x.start_pos.column y.start_pos.column
+  | None, None -> 0
+  | None, Some _ -> -1
+  | Some _, None -> 1
 
 let analyze ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted) ?(constants = [])
     (program : Opal_ast.program) =
@@ -30,7 +38,8 @@ let analyze ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted) ?(con
   Opal_semantic_results.check_unresolved_inference ctx;
   let diagnostics = List.stable_sort compare_diagnostic (List.rev !(ctx.diagnostics)) in
   let typed_program =
-    if Opal_diagnostic.has_errors diagnostics then { Opal_ast.typed_constants = []; typed_functions = [] }
+    if Opal_diagnostic.has_errors diagnostics then
+      { Opal_ast.typed_constants = []; typed_functions = [] }
     else Opal_semantic_typed.build ctx
   in
   { diagnostics; typed_program }

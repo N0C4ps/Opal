@@ -3,102 +3,310 @@ open Opal_ast
 open Opal_semantic_context
 
 let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
-  let { pointer_bits; infos; expression_types; resolved_calls; reachable_conditional_branches; local_references; constant_references; debug_print_calls; all_locals; assignment_targets; loop_metadata; jump_target_ids; _ } = ctx in
+  let {
+    pointer_bits;
+    infos;
+    expression_types;
+    resolved_calls;
+    reachable_conditional_branches;
+    local_references;
+    constant_references;
+    debug_print_calls;
+    all_locals;
+    assignment_targets;
+    loop_metadata;
+    jump_target_ids;
+    _;
+  } =
+    ctx
+  in
   let fold_constant = Opal_constant_fold.make ~pointer_bits in
-    let resolve variable=Option.value ~default:(Signed 32) (Opal_types.resolve(Opal_types.Variable variable)) in
-    let rec typed_expression expr=
-      let typ=match Expression_table.find_opt expression_types expr with Some term->Option.value ~default:(Signed 32)(Opal_types.resolve term)|None->Signed 32 in
-      match expr with
-      |Integer literal->Typed_integer(literal,typ)
-      |Float literal->Typed_float(literal,typ)
-      |Boolean(value,span)->Typed_boolean(value,span)
-      |Character(scalar,span)->Typed_character(scalar,span)
-      |Format_string(_,span)->Typed_integer({negative=false;digits="0";span},Void)
-      |Unary_negate(operand,span)->
-          (match operand with
-           |Integer literal->Typed_integer({literal with negative=not literal.negative},typ)
-           |_->let typed_operand=match operand with Float literal->Typed_float(literal,typ)|_->typed_expression operand in
-               Typed_unary_negate(typed_operand,typ,span))
-      |Unary(operator,operand,span)->Typed_unary(operator,typed_expression operand,typ,span)
-      |Binary node->Typed_binary(typed_expression node.left,node.operator,typed_expression node.right,typ,node.span)
-      |Convert(policy,operand,target,span)->Typed_convert(policy,typed_expression operand,target,span)
-      |If_expression conditional->
-          (match Conditional_table.find_opt reachable_conditional_branches conditional with
-           |Some [{branch_body=[];branch_result=Some value;branch_condition=None;_}]->fold_constant(typed_expression value)
-           |_->Typed_if_expression(typed_conditional conditional typ true))
-      |Loop_expression loop->Typed_loop_expression(typed_loop loop)
-      |Grouped(operand,_)->typed_expression operand
-      |Mut_argument(operand,_)->typed_expression operand
-      |Name(name,span)->(match Expression_table.find_opt constant_references expr with
-          |Some value->fold_constant(typed_expression value)
-          |None->(match Expression_table.find_opt local_references expr with
-          |Some local when local.is_parameter && local.local_kind<>Mutable->Typed_parameter(name,typ,span)
-          |Some local when local.is_parameter->Typed_local(local.local_id,name,typ,span)
-          |Some local->Typed_local(local.local_id,name,typ,span)
-          |None->Typed_parameter(name,typ,span)))
-      |Call("debug_print",_args,span)->(match Expression_table.find_opt debug_print_calls expr with
-          |Some(template,args,_pieces)->Typed_debug_print(template,List.map typed_expression args,span)
-          |None->Typed_debug_print("",[],span))
-      |Call("debug_read_i32",[],span)->Typed_debug_read_i32 span
-      |Call("debug_read_i32",_,span)->Typed_debug_read_i32 span
-      |Call(name,args,span)->(match Expression_table.find_opt constant_references expr with
-          |Some value->fold_constant(typed_expression value)
-          |None->let callee=Option.value ~default:name (Expression_table.find_opt resolved_calls expr) in
-              Typed_call(callee,List.map(function Mut_argument(value,_)->{typed_argument_mutable=true;typed_argument_value=typed_expression value}
-                |value->{typed_argument_mutable=false;typed_argument_value=typed_expression value})args,typ,span))
-      |Float_constant(typ,name,span)->Typed_float_constant(typ,name,span)
-    and typed_conditional conditional typ is_expression =
-      let branches=Option.value ~default:conditional.conditional_branches (Conditional_table.find_opt reachable_conditional_branches conditional) in
-      {typed_conditional_branches=List.map(fun branch->{
-        typed_branch_condition=Option.map typed_expression branch.branch_condition;
-        typed_branch_body=typed_statements branch.branch_body;
-        typed_branch_result=Option.map typed_expression branch.branch_result;
-        typed_branch_span=branch.branch_span}) branches;
-       typed_conditional_type=typ;typed_conditional_is_expression=is_expression;typed_conditional_span=conditional.conditional_span}
-    and typed_loop loop =
-      let metadata=Option.value ~default:{semantic_loop_id=(-1);semantic_item=None;semantic_kind=loop.loop_kind;
-        semantic_type=Opal_types.Primitive(Signed 32);semantic_step=None;semantic_cannot_fallthrough=false;semantic_is_expression=false}(Loop_table.find_opt loop_metadata loop) in
-      let typed_kind=match metadata.semantic_kind with
-        |Infinite_loop->Typed_infinite_loop
-        |While_loop condition->Typed_while_loop(typed_expression condition)
-        |For_loop range->
-            let item=metadata.semantic_item in
-            let item_id=Option.fold ~none:(-1) ~some:(fun binding->binding.local_id)item in
-            let item_type=Option.fold ~none:(Signed 32) ~some:(fun binding->Option.value ~default:(Signed 32)(Opal_types.resolve binding.local_type))item in
-            let step=Option.value ~default:(Integer{negative=false;digits="1";span=loop.loop_span})metadata.semantic_step in
-            Typed_for_loop{typed_item_name=range.item_name;typed_item_id=item_id;typed_item_type=item_type;
-              typed_start_value=typed_expression range.start_value;typed_inclusive=range.inclusive;
-              typed_end_value=typed_expression range.end_value;typed_step_value=typed_expression step} in
-      {typed_loop_id=metadata.semantic_loop_id;typed_loop_label=loop.loop_label;typed_loop_kind=typed_kind;
-       typed_loop_body=typed_statements loop.loop_body;typed_loop_span=loop.loop_span;typed_loop_is_expression=metadata.semantic_is_expression;
-       typed_loop_result_type=Option.value ~default:Void (Opal_types.resolve metadata.semantic_type)}
-    and typed_statements statements=List.concat_map(function
-      |Nested_function _->[]
-      |Return(value,span)->[Typed_return(Option.map typed_expression value,span)]
-      |Expression(value,span)->[Typed_expression(typed_expression value,span)]
-      |Block(body,span)->[Typed_block(typed_statements body,span)]
-      |Define d -> let binding=List.find(fun local->local.local_name=d.binding_name && local.local_span=d.binding_name_span && not local.is_parameter)!all_locals in
-          if binding.local_kind=Constant then [] else [Typed_define{local_id=binding.local_id;local_name=binding.local_name;local_kind=binding.local_kind;
-            local_type=Option.value ~default:(Signed 32)(Opal_types.resolve binding.local_type);
-            local_initializer=Option.map typed_expression d.binding_initializer;local_span=d.binding_span}]
-      |If_statement conditional ->
-          [Typed_if_statement(typed_conditional conditional Void false)]
-      |Loop_statement loop->[Typed_loop_statement(typed_loop loop)]
-      |Break transfer->[Typed_break{typed_break_target=Option.value ~default:(-1)(Hashtbl.find_opt jump_target_ids transfer.break_span.start_pos.offset);
-          typed_break_value=Option.map typed_expression transfer.break_value;typed_break_span=transfer.break_span}]
-      |Continue transfer->[Typed_continue{typed_continue_target=Option.value ~default:(-1)(Hashtbl.find_opt jump_target_ids transfer.continue_span.start_pos.offset);
-          typed_continue_span=transfer.continue_span}]
-      |Assign a -> let binding=Option.value ~default:{local_id=(-1);local_name=a.assignment_name;local_kind=Mutable;local_type=Opal_types.Primitive(Signed 32);initialized=true;assigned=false;used=true;local_span=a.assignment_name_span;is_parameter=false;constant_value=None;constant_state=0}(Hashtbl.find_opt assignment_targets a.assignment_span.start_pos.offset) in
-          let op=match a.assignment_operator with Set->Opal_ast.Set|Add_assign->Add_assign|Subtract_assign->Subtract_assign|Multiply_assign->Multiply_assign|Divide_assign->Divide_assign|Remainder_assign->Remainder_assign|Bitwise_and_assign->Bitwise_and_assign|Bitwise_or_assign->Bitwise_or_assign|Bitwise_xor_assign->Bitwise_xor_assign|Shift_left_assign->Shift_left_assign|Shift_right_assign->Shift_right_assign in
-          [Typed_assign{target_id=binding.local_id;target_name=binding.local_name;target_operator=op;target_value=typed_expression a.assignment_value;
-            target_type=Option.value ~default:(Signed 32)(Opal_types.resolve binding.local_type);target_span=a.assignment_span}])statements
+  let resolve variable =
+    Option.value ~default:(Signed 32) (Opal_types.resolve (Opal_types.Variable variable))
+  in
+  let rec typed_expression expr =
+    let typ =
+      match Expression_table.find_opt expression_types expr with
+      | Some term -> Option.value ~default:(Signed 32) (Opal_types.resolve term)
+      | None -> Signed 32
     in
-    let typed_functions=List.map(fun info->{typed_name=info.declaration.symbol_name;typed_name_span=info.declaration.name_span;
-      typed_permission=info.declaration.permission;
-      typed_parameters=List.mapi(fun i (parameter:Opal_ast.parameter)->
-        let local=List.find_opt(fun local->local.is_parameter&&local.local_name=parameter.name&&local.local_span=parameter.span)!all_locals in
-        {typed_name=parameter.name;typed_type=resolve info.parameter_types.(i);typed_mutable=parameter.mutable_parameter;
-         typed_local_id=Option.fold ~none:(-1) ~some:(fun local->local.local_id)local;typed_span=parameter.span})info.declaration.parameters;
-      typed_return_type=resolve info.return_type;typed_body=typed_statements info.declaration.body;
-      typed_documentation=info.declaration.documentation;typed_span=info.declaration.span})infos in
-    {typed_constants=[];typed_functions}
+    match expr with
+    | Integer literal -> Typed_integer (literal, typ)
+    | Float literal -> Typed_float (literal, typ)
+    | Boolean (value, span) -> Typed_boolean (value, span)
+    | Character (scalar, span) -> Typed_character (scalar, span)
+    | Format_string (_, span) -> Typed_integer ({ negative = false; digits = "0"; span }, Void)
+    | Unary_negate (operand, span) -> (
+        match operand with
+        | Integer literal -> Typed_integer ({ literal with negative = not literal.negative }, typ)
+        | _ ->
+            let typed_operand =
+              match operand with
+              | Float literal -> Typed_float (literal, typ)
+              | _ -> typed_expression operand
+            in
+            Typed_unary_negate (typed_operand, typ, span))
+    | Unary (operator, operand, span) -> Typed_unary (operator, typed_expression operand, typ, span)
+    | Binary node ->
+        Typed_binary
+          (typed_expression node.left, node.operator, typed_expression node.right, typ, node.span)
+    | Convert (policy, operand, target, span) ->
+        Typed_convert (policy, typed_expression operand, target, span)
+    | If_expression conditional -> (
+        match Conditional_table.find_opt reachable_conditional_branches conditional with
+        | Some [ { branch_body = []; branch_result = Some value; branch_condition = None; _ } ] ->
+            fold_constant (typed_expression value)
+        | _ -> Typed_if_expression (typed_conditional conditional typ true))
+    | Loop_expression loop -> Typed_loop_expression (typed_loop loop)
+    | Grouped (operand, _) -> typed_expression operand
+    | Mut_argument (operand, _) -> typed_expression operand
+    | Name (name, span) -> (
+        match Expression_table.find_opt constant_references expr with
+        | Some value -> fold_constant (typed_expression value)
+        | None -> (
+            match Expression_table.find_opt local_references expr with
+            | Some local when local.is_parameter && local.local_kind <> Mutable ->
+                Typed_parameter (name, typ, span)
+            | Some local when local.is_parameter -> Typed_local (local.local_id, name, typ, span)
+            | Some local -> Typed_local (local.local_id, name, typ, span)
+            | None -> Typed_parameter (name, typ, span)))
+    | Call ("debug_print", _args, span) -> (
+        match Expression_table.find_opt debug_print_calls expr with
+        | Some (template, args, _pieces) ->
+            Typed_debug_print (template, List.map typed_expression args, span)
+        | None -> Typed_debug_print ("", [], span))
+    | Call ("debug_read_i32", [], span) -> Typed_debug_read_i32 span
+    | Call ("debug_read_i32", _, span) -> Typed_debug_read_i32 span
+    | Call (name, args, span) -> (
+        match Expression_table.find_opt constant_references expr with
+        | Some value -> fold_constant (typed_expression value)
+        | None ->
+            let callee =
+              Option.value ~default:name (Expression_table.find_opt resolved_calls expr)
+            in
+            Typed_call
+              ( callee,
+                List.map
+                  (function
+                    | Mut_argument (value, _) ->
+                        {
+                          typed_argument_mutable = true;
+                          typed_argument_value = typed_expression value;
+                        }
+                    | value ->
+                        {
+                          typed_argument_mutable = false;
+                          typed_argument_value = typed_expression value;
+                        })
+                  args,
+                typ,
+                span ))
+    | Float_constant (typ, name, span) -> Typed_float_constant (typ, name, span)
+  and typed_conditional conditional typ is_expression =
+    let branches =
+      Option.value ~default:conditional.conditional_branches
+        (Conditional_table.find_opt reachable_conditional_branches conditional)
+    in
+    {
+      typed_conditional_branches =
+        List.map
+          (fun branch ->
+            {
+              typed_branch_condition = Option.map typed_expression branch.branch_condition;
+              typed_branch_body = typed_statements branch.branch_body;
+              typed_branch_result = Option.map typed_expression branch.branch_result;
+              typed_branch_span = branch.branch_span;
+            })
+          branches;
+      typed_conditional_type = typ;
+      typed_conditional_is_expression = is_expression;
+      typed_conditional_span = conditional.conditional_span;
+    }
+  and typed_loop loop =
+    let metadata =
+      Option.value
+        ~default:
+          {
+            semantic_loop_id = -1;
+            semantic_item = None;
+            semantic_kind = loop.loop_kind;
+            semantic_type = Opal_types.Primitive (Signed 32);
+            semantic_step = None;
+            semantic_cannot_fallthrough = false;
+            semantic_is_expression = false;
+          }
+        (Loop_table.find_opt loop_metadata loop)
+    in
+    let typed_kind =
+      match metadata.semantic_kind with
+      | Infinite_loop -> Typed_infinite_loop
+      | While_loop condition -> Typed_while_loop (typed_expression condition)
+      | For_loop range ->
+          let item = metadata.semantic_item in
+          let item_id = Option.fold ~none:(-1) ~some:(fun binding -> binding.local_id) item in
+          let item_type =
+            Option.fold ~none:(Signed 32)
+              ~some:(fun binding ->
+                Option.value ~default:(Signed 32) (Opal_types.resolve binding.local_type))
+              item
+          in
+          let step =
+            Option.value
+              ~default:(Integer { negative = false; digits = "1"; span = loop.loop_span })
+              metadata.semantic_step
+          in
+          Typed_for_loop
+            {
+              typed_item_name = range.item_name;
+              typed_item_id = item_id;
+              typed_item_type = item_type;
+              typed_start_value = typed_expression range.start_value;
+              typed_inclusive = range.inclusive;
+              typed_end_value = typed_expression range.end_value;
+              typed_step_value = typed_expression step;
+            }
+    in
+    {
+      typed_loop_id = metadata.semantic_loop_id;
+      typed_loop_label = loop.loop_label;
+      typed_loop_kind = typed_kind;
+      typed_loop_body = typed_statements loop.loop_body;
+      typed_loop_span = loop.loop_span;
+      typed_loop_is_expression = metadata.semantic_is_expression;
+      typed_loop_result_type =
+        Option.value ~default:Void (Opal_types.resolve metadata.semantic_type);
+    }
+  and typed_statements statements =
+    List.concat_map
+      (function
+        | Nested_function _ -> []
+        | Return (value, span) -> [ Typed_return (Option.map typed_expression value, span) ]
+        | Expression (value, span) -> [ Typed_expression (typed_expression value, span) ]
+        | Block (body, span) -> [ Typed_block (typed_statements body, span) ]
+        | Define d ->
+            let binding =
+              List.find
+                (fun local ->
+                  local.local_name = d.binding_name
+                  && local.local_span = d.binding_name_span
+                  && not local.is_parameter)
+                !all_locals
+            in
+            if binding.local_kind = Constant then []
+            else
+              [
+                Typed_define
+                  {
+                    local_id = binding.local_id;
+                    local_name = binding.local_name;
+                    local_kind = binding.local_kind;
+                    local_type =
+                      Option.value ~default:(Signed 32) (Opal_types.resolve binding.local_type);
+                    local_initializer = Option.map typed_expression d.binding_initializer;
+                    local_span = d.binding_span;
+                  };
+              ]
+        | If_statement conditional ->
+            [ Typed_if_statement (typed_conditional conditional Void false) ]
+        | Loop_statement loop -> [ Typed_loop_statement (typed_loop loop) ]
+        | Break transfer ->
+            [
+              Typed_break
+                {
+                  typed_break_target =
+                    Option.value ~default:(-1)
+                      (Hashtbl.find_opt jump_target_ids transfer.break_span.start_pos.offset);
+                  typed_break_value = Option.map typed_expression transfer.break_value;
+                  typed_break_span = transfer.break_span;
+                };
+            ]
+        | Continue transfer ->
+            [
+              Typed_continue
+                {
+                  typed_continue_target =
+                    Option.value ~default:(-1)
+                      (Hashtbl.find_opt jump_target_ids transfer.continue_span.start_pos.offset);
+                  typed_continue_span = transfer.continue_span;
+                };
+            ]
+        | Assign a ->
+            let binding =
+              Option.value
+                ~default:
+                  {
+                    local_id = -1;
+                    local_name = a.assignment_name;
+                    local_kind = Mutable;
+                    local_type = Opal_types.Primitive (Signed 32);
+                    initialized = true;
+                    assigned = false;
+                    used = true;
+                    local_span = a.assignment_name_span;
+                    is_parameter = false;
+                    constant_value = None;
+                    constant_state = 0;
+                  }
+                (Hashtbl.find_opt assignment_targets a.assignment_span.start_pos.offset)
+            in
+            let op =
+              match a.assignment_operator with
+              | Set -> Opal_ast.Set
+              | Add_assign -> Add_assign
+              | Subtract_assign -> Subtract_assign
+              | Multiply_assign -> Multiply_assign
+              | Divide_assign -> Divide_assign
+              | Remainder_assign -> Remainder_assign
+              | Bitwise_and_assign -> Bitwise_and_assign
+              | Bitwise_or_assign -> Bitwise_or_assign
+              | Bitwise_xor_assign -> Bitwise_xor_assign
+              | Shift_left_assign -> Shift_left_assign
+              | Shift_right_assign -> Shift_right_assign
+            in
+            [
+              Typed_assign
+                {
+                  target_id = binding.local_id;
+                  target_name = binding.local_name;
+                  target_operator = op;
+                  target_value = typed_expression a.assignment_value;
+                  target_type =
+                    Option.value ~default:(Signed 32) (Opal_types.resolve binding.local_type);
+                  target_span = a.assignment_span;
+                };
+            ])
+      statements
+  in
+  let typed_functions =
+    List.map
+      (fun info ->
+        {
+          typed_name = info.declaration.symbol_name;
+          typed_name_span = info.declaration.name_span;
+          typed_permission = info.declaration.permission;
+          typed_parameters =
+            List.mapi
+              (fun i (parameter : Opal_ast.parameter) ->
+                let local =
+                  List.find_opt
+                    (fun local ->
+                      local.is_parameter && local.local_name = parameter.name
+                      && local.local_span = parameter.span)
+                    !all_locals
+                in
+                {
+                  typed_name = parameter.name;
+                  typed_type = resolve info.parameter_types.(i);
+                  typed_mutable = parameter.mutable_parameter;
+                  typed_local_id = Option.fold ~none:(-1) ~some:(fun local -> local.local_id) local;
+                  typed_span = parameter.span;
+                })
+              info.declaration.parameters;
+          typed_return_type = resolve info.return_type;
+          typed_body = typed_statements info.declaration.body;
+          typed_documentation = info.declaration.documentation;
+          typed_span = info.declaration.span;
+        })
+      infos
+  in
+  { typed_constants = []; typed_functions }

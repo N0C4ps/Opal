@@ -17,7 +17,9 @@ type version = { major : int; apple : bool; text : string }
 
 let find_substring text pattern =
   let n = String.length text and m = String.length pattern in
-  let rec go i = if i + m > n then None else if String.sub text i m = pattern then Some i else go (i + 1) in
+  let rec go i =
+    if i + m > n then None else if String.sub text i m = pattern then Some i else go (i + 1)
+  in
   go 0
 
 (* Reads the major version from the first line of [clang --version]. *)
@@ -28,7 +30,11 @@ let parse_version output =
   | Some at ->
       let start = at + String.length "clang version " in
       let stop = ref start in
-      while !stop < String.length first_line && first_line.[!stop] >= '0' && first_line.[!stop] <= '9' do incr stop done;
+      while
+        !stop < String.length first_line && first_line.[!stop] >= '0' && first_line.[!stop] <= '9'
+      do
+        incr stop
+      done;
       if !stop = start then None
       else
         Some
@@ -41,7 +47,10 @@ let parse_version output =
 let version clang = Option.bind (capture [| clang; "--version" |]) parse_version
 
 let supported { major; apple; _ } =
-  major >= if apple then Opal_llvm_runtime.minimum_apple_clang_major else Opal_llvm_runtime.minimum_llvm_major
+  major
+  >=
+  if apple then Opal_llvm_runtime.minimum_apple_clang_major
+  else Opal_llvm_runtime.minimum_llvm_major
 
 (* The target triple clang compiles for by default. *)
 let host_triple clang =
@@ -53,7 +62,10 @@ let host_triple clang =
    "overriding the module target triple" warning on every build. *)
 let with_host_triple clang ir =
   if find_substring ir "target triple" <> None then ir
-  else match host_triple clang with Some triple -> Printf.sprintf "target triple = \"%s\"\n%s" triple ir | None -> ir
+  else
+    match host_triple clang with
+    | Some triple -> Printf.sprintf "target triple = \"%s\"\n%s" triple ir
+    | None -> ir
 
 (* Called after clang rejected generated IR: says so when the cause may be an old clang. *)
 let explain_failure clang =
@@ -61,7 +73,7 @@ let explain_failure clang =
   | Some v when not (supported v) ->
       prerr_endline
         (Printf.sprintf
-           "opc: %s is too old for the LLVM IR that Opal emits (needs LLVM %d or newer, or Apple clang %d or newer); \
-            use --clang to select a newer clang"
+           "opc: %s is too old for the LLVM IR that Opal emits (needs LLVM %d or newer, or Apple \
+            clang %d or newer); use --clang to select a newer clang"
            v.text Opal_llvm_runtime.minimum_llvm_major Opal_llvm_runtime.minimum_apple_clang_major)
   | _ -> ()

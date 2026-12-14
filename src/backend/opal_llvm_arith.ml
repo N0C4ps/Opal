@@ -32,7 +32,8 @@ let negate (st : State.t) typ (value : operand) =
 let unary (st : State.t) operator typ (value : operand) =
   let dst = State.fresh st in
   (match operator with
-  | Opal_ir.Bitwise_not -> instruction st.out "%s = xor %s %s, -1" dst (llvm_type st.target typ) value.name
+  | Opal_ir.Bitwise_not ->
+      instruction st.out "%s = xor %s %s, -1" dst (llvm_type st.target typ) value.name
   | Opal_ir.Logical_not -> instruction st.out "%s = xor i1 %s, true" dst value.name);
   operand (llvm_type st.target typ) dst
 
@@ -66,7 +67,8 @@ let check_division (st : State.t) ~operand_type ~signed ~width (lhs : operand) (
 
 (* Shifts by the operand width or more are defined: they yield 0 (or the sign for
    arithmetic right shifts) and trap in checked builds. *)
-let shift (st : State.t) ~dst ~opname ~operand_type ~operator ~signed ~width ~right_type (lhs : operand) (rhs : operand) =
+let shift (st : State.t) ~dst ~opname ~operand_type ~operator ~signed ~width ~right_type
+    (lhs : operand) (rhs : operand) =
   let shift_type = llvm_type st.target right_type in
   let count = rhs.name in
   let too_large = State.fresh st in
@@ -76,7 +78,9 @@ let shift (st : State.t) ~dst ~opname ~operand_type ~operator ~signed ~width ~ri
     if shift_type = operand_type then count
     else begin
       let cast_name = State.fresh st in
-      let source_width = try int_of_string (String.sub shift_type 1 (String.length shift_type - 1)) with _ -> width in
+      let source_width =
+        try int_of_string (String.sub shift_type 1 (String.length shift_type - 1)) with _ -> width
+      in
       let cast_op = if source_width > width then "trunc" else "zext" in
       instruction st.out "%s = %s %s %s to %s" cast_name cast_op shift_type count operand_type;
       cast_name
@@ -95,7 +99,8 @@ let shift (st : State.t) ~dst ~opname ~operand_type ~operator ~signed ~width ~ri
   select st.out ~dst too_large operand_type fallback computed
 
 (* Add, subtract and multiply are computed in a type twice as wide; the result traps when it does not round-trip. *)
-let checked_arithmetic (st : State.t) ~dst ~opname ~operand_type ~signed ~width (lhs : operand) (rhs : operand) =
+let checked_arithmetic (st : State.t) ~dst ~opname ~operand_type ~signed ~width (lhs : operand)
+    (rhs : operand) =
   let wide = wide_integer_type width in
   let extend = if signed then "sext" else "zext" in
   let lhs_w = State.fresh st in
@@ -131,16 +136,18 @@ let binary (st : State.t) ~operator ~typ ~left_type ~right_type (lhs : operand) 
     | Opal_ir.Bitwise_and -> "and"
     | Opal_ir.Bitwise_xor -> "xor"
     | Opal_ir.Bitwise_or -> "or"
-    | Opal_ir.Equal | Opal_ir.Not_equal | Opal_ir.Less_than | Opal_ir.Less_equal | Opal_ir.Greater_than
-    | Opal_ir.Greater_equal -> "icmp"
-    | Opal_ir.Logical_and | Opal_ir.Logical_or -> invalid_arg "Opal_llvm_arith.binary: logical operator"
+    | Opal_ir.Equal | Opal_ir.Not_equal | Opal_ir.Less_than | Opal_ir.Less_equal
+    | Opal_ir.Greater_than | Opal_ir.Greater_equal ->
+        "icmp"
+    | Opal_ir.Logical_and | Opal_ir.Logical_or ->
+        invalid_arg "Opal_llvm_arith.binary: logical operator"
   in
   let result_type, opname =
     match operator with
-    | Opal_ir.Equal | Opal_ir.Not_equal | Opal_ir.Less_than | Opal_ir.Less_equal | Opal_ir.Greater_than
-    | Opal_ir.Greater_equal ->
+    | Opal_ir.Equal | Opal_ir.Not_equal | Opal_ir.Less_than | Opal_ir.Less_equal
+    | Opal_ir.Greater_than | Opal_ir.Greater_equal ->
         let predicate = comparison_predicate operator ~floating ~signed in
-        ("i1", (if floating then "fcmp " ^ predicate else "icmp " ^ predicate))
+        ("i1", if floating then "fcmp " ^ predicate else "icmp " ^ predicate)
     | _ -> (llvm_type st.target typ, opcode)
   in
   let width = type_width st.target left_type in

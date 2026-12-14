@@ -11,7 +11,8 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
   match e with
   | Opal_ir.Integer_constant { negative; digits; typ; _ } ->
       Some (operand (llvm_type target typ) ((if negative then "-" else "") ^ digits))
-  | Opal_ir.Float_constant { spelling; typ; _ } -> Some (operand (llvm_type target typ) (float_constant typ spelling))
+  | Opal_ir.Float_constant { spelling; typ; _ } ->
+      Some (operand (llvm_type target typ) (float_constant typ spelling))
   | Opal_ir.Boolean_constant { value; _ } -> Some (operand "i1" (if value then "true" else "false"))
   | Opal_ir.Character_constant { scalar; _ } -> Some (operand "i32" (string_of_int scalar))
   | Opal_ir.Unary_negate { operand = inner; typ; _ } ->
@@ -20,7 +21,8 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
   | Opal_ir.Unary { operator; operand = inner; typ; _ } ->
       let value = value_of (expression st inner) in
       Some (Opal_llvm_arith.unary st operator typ value)
-  | Opal_ir.Binary { left; operator = (Opal_ir.Logical_and | Opal_ir.Logical_or) as operator; right; _ } ->
+  | Opal_ir.Binary
+      { left; operator = (Opal_ir.Logical_and | Opal_ir.Logical_or) as operator; right; _ } ->
       Some (short_circuit st operator left right)
   | Opal_ir.Binary { left; operator; right; typ; _ } ->
       let lhs = value_of (expression st left) in
@@ -28,7 +30,9 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
       Some
         (Opal_llvm_arith.binary st ~operator ~typ ~left_type:(Opal_ir.expression_type left)
            ~right_type:(Opal_ir.expression_type right) lhs rhs)
-  | Opal_ir.Parameter { name; typ; _ } -> if typ = Opal_ir.Void then None else Some (operand (llvm_type target typ) (argument_name name))
+  | Opal_ir.Parameter { name; typ; _ } ->
+      if typ = Opal_ir.Void then None
+      else Some (operand (llvm_type target typ) (argument_name name))
   | Opal_ir.Local_variable { typ; _ } when typ = Opal_ir.Void -> None
   | Opal_ir.Local_variable { id; typ; _ } ->
       let slot = State.slot_of st id in
@@ -42,7 +46,9 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
   | Opal_ir.Debug_read_i32 _ -> Some (Opal_llvm_debug.read_i32 st)
   | Opal_ir.Convert { policy; operand = inner; target_type; _ } ->
       let value = value_of (expression st inner) in
-      Some (Opal_llvm_convert.convert st policy ~source_type:(Opal_ir.expression_type inner) ~target_type value)
+      Some
+        (Opal_llvm_convert.convert st policy ~source_type:(Opal_ir.expression_type inner)
+           ~target_type value)
   | Opal_ir.Conditional c -> conditional st c
   | Opal_ir.Loop_expression l -> loop st l
 
@@ -53,7 +59,9 @@ and short_circuit st operator left right =
   let rhs_block = State.fresh_block st "opal.logic.rhs." in
   let merge_block = State.fresh_block st "opal.logic.merge." in
   let short_value = if operator = Opal_ir.Logical_and then "false" else "true" in
-  let yes, no = if operator = Opal_ir.Logical_and then (rhs_block, merge_block) else (merge_block, rhs_block) in
+  let yes, no =
+    if operator = Opal_ir.Logical_and then (rhs_block, merge_block) else (merge_block, rhs_block)
+  in
   conditional_branch st.out lhs.name yes no;
   label st.out rhs_block;
   st.current_block <- rhs_block;
@@ -71,7 +79,7 @@ and call st ~callee ~arguments ~typ =
   let target_fn = List.find_opt (fun (fn : Opal_ir.function_) -> fn.name = callee) st.functions in
   let rec render_arguments index = function
     | [] -> []
-    | (argument : Opal_ir.call_argument) :: rest ->
+    | (argument : Opal_ir.call_argument) :: rest -> (
         let value =
           if argument.mutable_argument then
             match argument.value with
@@ -81,14 +89,15 @@ and call st ~callee ~arguments ~typ =
             let rendered = expression st argument.value in
             let is_void =
               match target_fn with
-              | Some fn when index < List.length fn.parameters -> (List.nth fn.parameters index).typ = Opal_ir.Void
+              | Some fn when index < List.length fn.parameters ->
+                  (List.nth fn.parameters index).typ = Opal_ir.Void
               | _ -> false
             in
             if is_void then None else Option.map render rendered
           end
         in
         let remaining = render_arguments (index + 1) rest in
-        (match value with Some value -> value :: remaining | None -> remaining)
+        match value with Some value -> value :: remaining | None -> remaining)
   in
   let arguments = String.concat ", " (render_arguments 0 arguments) in
   if typ = Opal_ir.Void then begin
@@ -106,7 +115,9 @@ and conditional st (c : Opal_ir.conditional) =
   let merge = State.fresh_block st "opal.if.merge." in
   let incoming = ref [] in
   let continuing_blocks = ref [] in
-  let has_else = match List.rev c.branches with { Opal_ir.condition = None; _ } :: _ -> true | _ -> false in
+  let has_else =
+    match List.rev c.branches with { Opal_ir.condition = None; _ } :: _ -> true | _ -> false
+  in
   let rec emit_branches = function
     | [] -> if not has_else then branch st.out merge
     | (b : Opal_ir.conditional_branch) :: rest ->
@@ -127,7 +138,9 @@ and conditional st (c : Opal_ir.conditional) =
           let predecessor = st.current_block in
           continuing_blocks := predecessor :: !continuing_blocks;
           branch st.out merge;
-          (match value with Some rendered -> incoming := ((value_of rendered).name, predecessor) :: !incoming | None -> ());
+          (match value with
+          | Some rendered -> incoming := ((value_of rendered).name, predecessor) :: !incoming
+          | None -> ());
           st.terminated <- outer_terminated
         end;
         if rest <> [] then begin
@@ -180,9 +193,19 @@ and loop st (l : Opal_ir.loop) =
         | Opal_ir.Integer_constant { digits; _ } when digits <> "0" -> ()
         | _ ->
             let zero = State.fresh st in
-            compare_integers out ~dst:zero "eq" (llvm_type target (Opal_ir.expression_type range.step_value)) step.name "0";
+            compare_integers out ~dst:zero "eq"
+              (llvm_type target (Opal_ir.expression_type range.step_value))
+              step.name "0";
             State.trap_if_required st zero);
-        Some (start.name, finish.name, step.name, typ, range.item_type, range.inclusive, range.item_id, range.step_value)
+        Some
+          ( start.name,
+            finish.name,
+            step.name,
+            typ,
+            range.item_type,
+            range.inclusive,
+            range.item_id,
+            range.step_value )
     | _ -> None
   in
   let preheader = st.current_block in
@@ -203,8 +226,12 @@ and loop st (l : Opal_ir.loop) =
         let positive_cmp = State.fresh st in
         let negative_cmp = State.fresh st in
         let cond = State.fresh st in
-        let ascending = if signed then if inclusive then "sle" else "slt" else if inclusive then "ule" else "ult" in
-        let descending = if signed then if inclusive then "sge" else "sgt" else if inclusive then "uge" else "ugt" in
+        let ascending =
+          if signed then if inclusive then "sle" else "slt" else if inclusive then "ule" else "ult"
+        in
+        let descending =
+          if signed then if inclusive then "sge" else "sgt" else if inclusive then "uge" else "ugt"
+        in
         compare_integers out ~dst:positive_cmp ascending typ phi_name finish;
         compare_integers out ~dst:negative_cmp descending typ phi_name finish;
         select out ~dst:cond positive "i1" positive_cmp negative_cmp;
@@ -286,7 +313,8 @@ and statements st items =
       | None -> instruction st.out "ret void"
       | Some value ->
           let rendered = expression st value in
-          if not st.terminated then instruction st.out "ret %s" (match rendered with Some r -> render r | None -> ""));
+          if not st.terminated then
+            instruction st.out "ret %s" (match rendered with Some r -> render r | None -> ""));
       st.terminated <- true;
       statements st rest
   | Opal_ir.Expression (value, _) :: rest ->
@@ -327,7 +355,8 @@ and statements st items =
             Opal_ir.Binary { left = current; operator = binary_operator; right = value; typ; span }
       in
       let rendered = expression st computed in
-      if typ <> Opal_ir.Void then store st.out (llvm_type st.target typ) (value_of rendered).name slot;
+      if typ <> Opal_ir.Void then
+        store st.out (llvm_type st.target typ) (value_of rendered).name slot;
       statements st rest
   | Opal_ir.If c :: rest ->
       ignore (conditional st c);
@@ -364,21 +393,24 @@ let allocate_locals (st : State.t) (fn : Opal_ir.function_) =
   let local_types = Hashtbl.create 32 in
   let note_loop (l : Opal_ir.loop) =
     match l.kind with
-    | Opal_ir.For_loop range -> if range.item_id >= 0 then Hashtbl.replace local_types range.item_id range.item_type
+    | Opal_ir.For_loop range ->
+        if range.item_id >= 0 then Hashtbl.replace local_types range.item_id range.item_type
     | _ -> ()
   in
   Opal_ir_walk.iter_function fn
     ~expression:(function Opal_ir.Loop_expression l -> note_loop l | _ -> ())
     ~statement:(function
-      | Opal_ir.Define_local { id; typ; _ } -> if typ <> Opal_ir.Void then Hashtbl.replace local_types id typ
+      | Opal_ir.Define_local { id; typ; _ } ->
+          if typ <> Opal_ir.Void then Hashtbl.replace local_types id typ
       | Opal_ir.Loop l -> note_loop l
       | _ -> ());
   Hashtbl.fold (fun id typ all -> (id, typ) :: all) local_types []
   |> List.sort (fun (a, _) (b, _) -> compare a b)
   |> List.iter (fun (id, typ) ->
-         let slot = local_slot id in
-         Hashtbl.replace st.local_slots id slot;
-         instruction st.out "%s = alloca %s, align %d" slot (llvm_type st.target typ) (alignment st.target typ))
+      let slot = local_slot id in
+      Hashtbl.replace st.local_slots id slot;
+      instruction st.out "%s = alloca %s, align %d" slot (llvm_type st.target typ)
+        (alignment st.target typ))
 
 let emit_function (st : State.t) (fn : Opal_ir.function_) =
   State.start_function st;
@@ -391,19 +423,22 @@ let emit_function (st : State.t) (fn : Opal_ir.function_) =
     fn.parameters
     |> List.filter (fun (p : Opal_ir.parameter) -> p.typ <> Opal_ir.Void)
     |> List.map (fun (p : Opal_ir.parameter) ->
-           if p.mutable_parameter then "ptr " ^ argument_name p.name ^ ".addr"
-           else llvm_type st.target p.typ ^ " " ^ argument_name p.name)
+        if p.mutable_parameter then "ptr " ^ argument_name p.name ^ ".addr"
+        else llvm_type st.target p.typ ^ " " ^ argument_name p.name)
     |> String.concat ", "
   in
-  Printf.bprintf st.out "define %s %s(%s) {\nentry:\n" (llvm_type st.target fn.result) (symbol fn.name) parameters;
+  Printf.bprintf st.out "define %s %s(%s) {\nentry:\n" (llvm_type st.target fn.result)
+    (symbol fn.name) parameters;
   allocate_locals st fn;
   statements st fn.body;
-  if not st.terminated then instruction st.out (if fn.result = Opal_ir.Void then "ret void" else "unreachable");
+  if not st.terminated then
+    instruction st.out (if fn.result = Opal_ir.Void then "ret void" else "unreachable");
   Buffer.add_string st.out "}\n\n"
 
 let uses_for_loop module_ =
   Opal_ir_walk.exists_in_module
-    ~expression:(function Opal_ir.Loop_expression { kind = Opal_ir.For_loop _; _ } -> true | _ -> false)
+    ~expression:(function
+      | Opal_ir.Loop_expression { kind = Opal_ir.For_loop _; _ } -> true | _ -> false)
     ~statement:(function Opal_ir.Loop { kind = Opal_ir.For_loop _; _ } -> true | _ -> false)
     module_
 

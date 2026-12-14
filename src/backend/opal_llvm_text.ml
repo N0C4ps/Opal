@@ -44,14 +44,14 @@ let alignment target = function
 
 (* Doubles the width of an integer type, for overflow checks done in a wider type. *)
 let wide_integer_type bits = "i" ^ string_of_int (bits * 2)
-
 let symbol name = if name = "main" then "@opal_main" else "@opal.fn." ^ name
 let argument_name name = "%opal.arg." ^ name
 let local_slot id = Printf.sprintf "%%opal.local.%d" id
 let temporary id = "%opal.tmp." ^ string_of_int id
 
 let float_constant typ spelling =
-  if typ = Opal_ir.F32 then Opal_float.llvm_constant_f32 spelling else Opal_float.llvm_constant_f64 spelling
+  if typ = Opal_ir.F32 then Opal_float.llvm_constant_f32 spelling
+  else Opal_float.llvm_constant_f64 spelling
 
 (* LLVM [c"..."] escaping: every byte as a two-digit hexadecimal escape. *)
 let c_string text =
@@ -61,7 +61,9 @@ let c_string text =
 
 (* ---- instruction and label printers ---- *)
 
-let instruction buffer fmt = Printf.ksprintf (fun text -> Buffer.add_string buffer ("  " ^ text ^ "\n")) fmt
+let instruction buffer fmt =
+  Printf.ksprintf (fun text -> Buffer.add_string buffer ("  " ^ text ^ "\n")) fmt
+
 let label buffer name = Buffer.add_string buffer (name ^ ":\n")
 let branch buffer target = instruction buffer "br label %%%s" target
 
@@ -81,7 +83,9 @@ let select buffer ~dst condition ty yes no =
   instruction buffer "%s = select i1 %s, %s %s, %s %s" dst condition ty yes ty no
 
 let phi buffer ~dst ty incoming =
-  let incoming = List.map (fun (value, block) -> Printf.sprintf "[ %s, %%%s ]" value block) incoming in
+  let incoming =
+    List.map (fun (value, block) -> Printf.sprintf "[ %s, %%%s ]" value block) incoming
+  in
   instruction buffer "%s = phi %s %s" dst ty (String.concat ", " incoming)
 
 let load buffer ~dst ty slot = instruction buffer "%s = load %s, ptr %s" dst ty slot

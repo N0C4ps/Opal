@@ -3,7 +3,7 @@
 type loop_context = {
   continue_label : string;
   exit_label : string;
-  mutable incoming : (string * string) list;  (* [break give] values and their blocks, newest first *)
+  mutable incoming : (string * string) list; (* [break give] values and their blocks, newest first *)
 }
 
 type t = {
@@ -53,14 +53,16 @@ let fresh_block st prefix =
   st.block_id <- id + 1;
   prefix ^ string_of_int id
 
-let slot_of st id = Option.value ~default:(Opal_llvm_text.local_slot id) (Hashtbl.find_opt st.local_slots id)
+let slot_of st id =
+  Option.value ~default:(Opal_llvm_text.local_slot id) (Hashtbl.find_opt st.local_slots id)
 
 (* Branches to a trapping block when [condition] holds, then continues in a new block. *)
 let trap_if_required st condition =
   let trap = fresh_block st "opal.trap." in
   let continue = fresh_block st "opal.cont." in
-  Printf.bprintf st.out "  br i1 %s, label %%%s, label %%%s\n%s:\n  call void @llvm.trap()\n  unreachable\n%s:\n" condition
-    trap continue trap continue;
+  Printf.bprintf st.out
+    "  br i1 %s, label %%%s, label %%%s\n%s:\n  call void @llvm.trap()\n  unreachable\n%s:\n"
+    condition trap continue trap continue;
   st.current_block <- continue
 
 (* Runtime checks (overflow, division by zero, oversized shifts) disappear with --no-runtime-checks. *)

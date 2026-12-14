@@ -13,7 +13,8 @@
  (modules cli_tests)
  (libraries unix)
  (deps ../src/opc.exe)
- (action (run %{test} %{exe:../src/opc.exe})))
+ (action
+  (run %{test} %{exe:../src/opc.exe})))
 
 (executable
  (name compatibility_tests)

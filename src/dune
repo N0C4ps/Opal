@@ -3,7 +3,8 @@
 (library
  (name opal_compiler)
  (wrapped false)
- (modules (:standard \ opc))
+ (modules
+  (:standard \ opc))
  (libraries unix)
  (foreign_stubs
   (language c)

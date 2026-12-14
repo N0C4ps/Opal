@@ -15,8 +15,9 @@ let rec iter_expression ~expression ~statement e =
   | Debug_print { arguments; _ } -> List.iter again arguments
   | Conditional c -> iter_conditional ~expression ~statement c
   | Loop_expression l -> iter_loop ~expression ~statement l
-  | Integer_constant _ | Float_constant _ | Boolean_constant _ | Character_constant _
-  | Parameter _ | Local_variable _ | Debug_read_i32 _ -> ()
+  | Integer_constant _ | Float_constant _ | Boolean_constant _ | Character_constant _ | Parameter _
+  | Local_variable _ | Debug_read_i32 _ ->
+      ()
 
 and iter_conditional ~expression ~statement (c : conditional) =
   List.iter
@@ -41,7 +42,11 @@ and iter_statement ~expression ~statement s =
   statement s;
   let again = iter_expression ~expression ~statement in
   match s with
-  | Return (Some e, _) | Expression (e, _) | Assign_local { value = e; _ } | Break { value = Some e; _ } -> again e
+  | Return (Some e, _)
+  | Expression (e, _)
+  | Assign_local { value = e; _ }
+  | Break { value = Some e; _ } ->
+      again e
   | Define_local { initial_value; _ } -> Option.iter again initial_value
   | Block (body, _) -> List.iter (iter_statement ~expression ~statement) body
   | If c -> iter_conditional ~expression ~statement c
@@ -49,7 +54,9 @@ and iter_statement ~expression ~statement s =
   | Return (None, _) | Break { value = None; _ } | Continue _ -> ()
 
 let iter_module ~expression ~statement (module_ : module_) =
-  List.iter (fun (fn : function_) -> List.iter (iter_statement ~expression ~statement) fn.body) module_
+  List.iter
+    (fun (fn : function_) -> List.iter (iter_statement ~expression ~statement) fn.body)
+    module_
 
 let iter_function ~expression ~statement (fn : function_) =
   List.iter (iter_statement ~expression ~statement) fn.body

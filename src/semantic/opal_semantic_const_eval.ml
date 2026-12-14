@@ -2,170 +2,402 @@
 open Opal_ast
 open Opal_semantic_context
 
-let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~expand_known_constants caller environment ~expr ~name ~span ~args ~arguments (callee : function_info) =
-  let { report; constrain; expression_types; constant_references; constant_depth; constant_fuel; with_constant; _ } = ctx in
+let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~expand_known_constants
+    caller environment ~expr ~name ~span ~args ~arguments (callee : function_info) =
+  let {
+    report;
+    constrain;
+    expression_types;
+    constant_references;
+    constant_depth;
+    constant_fuel;
+    with_constant;
+    _;
+  } =
+    ctx
+  in
   let fold_integer_constant = Opal_semantic_constants.fold_integer_constant in
-             if !constant_depth>0 && callee.declaration.permission=Pure then begin
-               if not(List.for_all(compile_time_argument environment)args) then
-                 report ~code:"V0014" ~span (Printf.sprintf "arguments to pure function '%s' are not compile-time constants" name);
-               if List.length args<>List.length callee.declaration.parameters then Opal_types.Variable callee.return_type else
-               let values=Hashtbl.create(List.length args) in
-               List.iter2(fun (parameter:Opal_ast.parameter) (_,argument)->
-                 let value=expand_known_constants environment argument |> fold_integer_constant in
-                 Hashtbl.replace values parameter.name (ref(Some value)))callee.declaration.parameters arguments;
-               let active_values=ref values and fuel_exhausted=ref false in
-               let tick ()=if !constant_fuel=0 then raise Compile_time_fuel_exhausted else decr constant_fuel in
-               let rec substitute = function
-                 |Name(name,_) as original->(match Hashtbl.find_opt !active_values name with Some value->Option.value ~default:original !value|None->original)
-                 |Grouped(value,sp)->Grouped(substitute value,sp)|Unary_negate(value,sp)->Unary_negate(substitute value,sp)
-                 |Unary(op,value,sp)->Unary(op,substitute value,sp)
-                 |Binary node->Binary{node with left=substitute node.left;right=substitute node.right}
-                 |If_expression conditional->If_expression{conditional with conditional_branches=List.map(fun branch->{branch with branch_condition=Option.map substitute branch.branch_condition;branch_result=Option.map substitute branch.branch_result})conditional.conditional_branches}
-                 |Call(fn,args,sp)->Call(fn,List.map substitute args,sp)|other->other
-               in
-               let rec evaluate_condition = function
-                 |Boolean(value,_)->Some value
-                 |Grouped(value,_)->evaluate_condition value
-                 |Unary(Logical_not,value,_)->Option.map not(evaluate_condition value)
-                 |Binary node when node.operator=Logical_and->(match evaluate_condition node.left with Some false->Some false|Some true->evaluate_condition node.right|None->None)
-                 |Binary node when node.operator=Logical_or->(match evaluate_condition node.left with Some true->Some true|Some false->evaluate_condition node.right|None->None)
-                 |Binary node when List.mem node.operator [Equal;Not_equal;Less_than;Less_equal;Greater_than;Greater_equal]->
-                     let a=fold_integer_constant(substitute node.left) and b=fold_integer_constant(substitute node.right) in
-                     (match a,b with Integer x,Integer y->let cmp=if x.negative<>y.negative then if x.negative then -1 else 1 else let c=Opal_integer.compare(Opal_integer.literal_value x)(Opal_integer.literal_value y) in if x.negative then -c else c in
-                        Some(match node.operator with Equal->cmp=0|Not_equal->cmp<>0|Less_than->cmp<0|Less_equal->cmp<=0|Greater_than->cmp>0|Greater_equal->cmp>=0|_->false)|_->None)
-                 |Name(name,_) ->(match Hashtbl.find_opt !active_values name with Some value->Option.bind !value evaluate_condition|None->None)
-                 |_->None
-               in
-               let rec evaluate_expression local_values expr_value =
-                 tick(); active_values:=local_values;
-                 match substitute expr_value with
-                 |Loop_expression loop->evaluate_loop local_values loop
-                 |Call _ as call->
-                     let call=substitute call in
-                     ignore(with_constant(fun()->expression caller environment call));
-                     (match Expression_table.find_opt constant_references call with Some value->Some(fold_integer_constant value)|None->None)
-                 |If_expression conditional->
-                     let rec choose=function
-                       |[]->None
-                       |branch::rest->(match branch.branch_condition with None->Some branch|Some condition->(match evaluate_condition condition with Some true->Some branch|Some false->choose rest|None->None)) in
-                     (match choose conditional.conditional_branches with
-                      |None->None
-                      |Some branch->(match evaluate_statements local_values branch.branch_body with
-                          |Some returned->Some returned
-                          |None->Option.bind branch.branch_result (evaluate_expression local_values)))
-                 |Binary node->Some(fold_integer_constant(Binary{node with left=Option.value ~default:node.left(evaluate_expression local_values node.left);right=Option.value ~default:node.right(evaluate_expression local_values node.right)}))
-                 |Unary(op,value,span)->Option.map(fun value->Unary(op,value,span))(evaluate_expression local_values value)
-                 |Unary_negate(value,span)->Option.map(fun value->Unary_negate(value,span))(evaluate_expression local_values value)
-                 |Grouped(value,span)->Option.map(fun value->Grouped(value,span))(evaluate_expression local_values value)
-                 |value->Some value
-               and evaluate_statements local_values statements =
-                 let previous= !active_values in active_values:=local_values;
-                 Fun.protect ~finally:(fun()->active_values:=previous) (fun()->evaluate_statement_sequence local_values statements)
-               and evaluate_statement_sequence local_values = function
-                 |[]->None
-                 |Return(Some value,_)::_->evaluate_expression local_values value |> Option.map fold_integer_constant
-                 |Return(None,_)::_->None
-                 |Define declaration::rest->
-                     tick();
-                     let initial=Option.map (fun value->Option.value ~default:(fold_integer_constant(substitute value))(evaluate_expression local_values value)) declaration.binding_initializer in
-                     Hashtbl.replace local_values declaration.binding_name (ref initial);
-                     evaluate_statements local_values rest
-                 |Assign assignment::rest->
-                     tick();
-                     (match Hashtbl.find_opt local_values assignment.assignment_name with
-                      |None->()
-                      |Some target->
-                          let rhs=Option.value ~default:(substitute assignment.assignment_value)(evaluate_expression local_values assignment.assignment_value) in
-                          let next=match assignment.assignment_operator,!target with
-                            |Set,_->Some(fold_integer_constant rhs)
-                            |_,Some left->let operator=match assignment.assignment_operator with
-                              |Add_assign->Add|Subtract_assign->Subtract|Multiply_assign->Multiply|Divide_assign->Divide|Remainder_assign->Remainder
-                              |Bitwise_and_assign->Bitwise_and|Bitwise_or_assign->Bitwise_or|Bitwise_xor_assign->Bitwise_xor
-                              |Shift_left_assign->Shift_left|Shift_right_assign->Shift_right|Set->assert false in
-                              Some(fold_integer_constant(Binary{left;operator;right=rhs;operator_span=assignment.assignment_name_span;span=assignment.assignment_span}))
-                            |_,None->None in target:=next);
-                     evaluate_statements local_values rest
-                 |Expression(value,_)::rest->ignore(with_constant(fun()->expression caller environment (substitute value)));evaluate_statements local_values rest
-                 |Block(body,_)::rest->
-                     (match evaluate_statements (Hashtbl.copy local_values) body with Some value->Some value|None->evaluate_statements local_values rest)
-                 |If_statement conditional::rest->
-                     let rec choose = function
-                       |[]->None
-                       |branch::branches->(match branch.branch_condition with
-                           |None->Some branch
-                           |Some condition->(match evaluate_condition condition with Some true->Some branch|Some false->choose branches|None->None)) in
-                     (match choose conditional.conditional_branches with
-                      |Some branch->(match evaluate_statements local_values branch.branch_body with Some value->Some value|None->evaluate_statements local_values rest)
-                      |None->evaluate_statements local_values rest)
-                 |Loop_statement loop::rest->
-                     (match evaluate_loop local_values loop with Some returned->Some returned|None->evaluate_statements local_values rest)
-                 |Break transfer::_->
-                     let label=Option.map fst transfer.break_label in
-                     let value=Option.map(fun value->Option.value ~default:value(evaluate_expression local_values value))transfer.break_value in
-                     raise(Compile_time_break(label,value))
-                 |Continue transfer::_->raise(Compile_time_continue(Option.map fst transfer.continue_label))
-                 |Nested_function _::rest->evaluate_statement_sequence local_values rest
-               and evaluate_loop local_values loop =
-                 let own_label=Option.map fst loop.loop_label in
-                 let catches label=label=None || label=own_label in
-                 let item_state=match loop.loop_kind with For_loop range->Some(range.item_name,Hashtbl.find_opt local_values range.item_name)|_->None in
-                 Fun.protect ~finally:(fun()->match item_state with Some(name,Some prior)->Hashtbl.replace local_values name prior|Some(name,None)->Hashtbl.remove local_values name|None->()) (fun()->
-                 let for_range=match loop.loop_kind with
-                   |For_loop range->
-                       let get_integer expr=Option.bind(evaluate_expression local_values expr)(fun value->match fold_integer_constant(substitute value)with Integer lit->Some(lit.negative,Opal_integer.literal_value lit)|_->None) in
-                       (match get_integer range.start_value,get_integer range.end_value,
-                         get_integer(Option.value ~default:(Integer{negative=false;digits="1";span=loop.loop_span})range.step_value) with
-                        |Some first,Some last,Some step->Some(range.item_name,range.item_span,range.inclusive,ref first,last,step)
-                        |_->None)
-                   |_->None in
-                 let range_continue inclusive current last step =
-                   let compare (an,av)(bn,bv)=if an<>bn then if an then -1 else 1 else let c=Opal_integer.compare av bv in if an then -c else c in
-                   let c=compare current last in
-                   if snd step="0" then false
-                   else if fst step then if inclusive then c>=0 else c>0
-                   else if inclusive then c<=0 else c<0 in
-                 let rec iterate () =
-                   tick(); active_values:=local_values;
-                   let allowed=match loop.loop_kind,for_range with
-                     |Infinite_loop,_->true
-                     |While_loop condition,_->evaluate_condition(substitute condition)=Some true
-                     |For_loop _,Some(_,_,inclusive,current,last,step)->range_continue inclusive !current last step
-                     |For_loop _,None->false in
-                   if not allowed then None else begin
-                     (match for_range with
-                      |Some(item_name,item_span,_,current,_,_) -> let lit={negative=fst !current;digits=snd !current;span=item_span} in
-                          Hashtbl.replace local_values item_name (ref(Some(Integer lit)))
-                      |None->());
-                     let body_result=try (match evaluate_statements (Hashtbl.copy local_values) loop.loop_body with Some returned->`Return returned|None->`Normal) with
-                       |Compile_time_break(label,value) when catches label->`Break value
-                       |Compile_time_continue label when catches label->`Continue
-                     in
-                     match body_result with
-                     |`Return returned->Some returned
-                     |`Break value->Option.bind value (evaluate_expression local_values)
-                     |`Continue|`Normal->
-                         (match loop.loop_kind,for_range with
-                          |For_loop range,Some(_,item_span,_,current,_,step)->
-                              let next=Opal_integer.signed_add !current step in
-                              let item_type=match Expression_table.find_opt expression_types range.start_value with
-                                |Some term->(match Opal_types.resolve term with Some typ->typ|None->Signed 32)|None->Signed 32 in
-                              let fits=match item_type with Signed _|Unsigned _->Opal_integer.literal_fits item_type {negative=fst next;digits=snd next;span=item_span}|_->true in
-                              if fits then (current:=next;iterate()) else None
-                          |_->iterate())
-                   end in
-                 try iterate() with
-                 |Compile_time_break(label,value) when catches label->Option.bind value (evaluate_expression local_values)
-                 |Compile_time_continue label when catches label->iterate())
-               in
-               (match (try evaluate_statements values callee.declaration.body with
-                 |Compile_time_fuel_exhausted->fuel_exhausted:=true;report ~code:"V0017" ~span ("compile-time evaluation exceeded its 1,000,000-step budget while evaluating '"^name^"'");None) with
-                |Some expanded->
-                    let actual=with_constant(fun()->expression caller environment expanded) in
-                    constrain ~code:"V0015" span (Printf.sprintf "compile-time result of '%s'" name) actual (Opal_types.Variable callee.return_type);
-                    Expression_table.replace constant_references expr expanded;
-                    actual
-                |None when not !fuel_exhausted->report ~code:"V0016" ~span (Printf.sprintf "pure function '%s' did not produce a compile-time value" name);
-                    Opal_types.Variable callee.return_type
-                |None->
-                    Opal_types.Variable callee.return_type)
-             end else Opal_types.Variable callee.return_type
+  if !constant_depth > 0 && callee.declaration.permission = Pure then begin
+    if not (List.for_all (compile_time_argument environment) args) then
+      report ~code:"V0014" ~span
+        (Printf.sprintf "arguments to pure function '%s' are not compile-time constants" name);
+    if List.length args <> List.length callee.declaration.parameters then
+      Opal_types.Variable callee.return_type
+    else
+      let values = Hashtbl.create (List.length args) in
+      List.iter2
+        (fun (parameter : Opal_ast.parameter) (_, argument) ->
+          let value = expand_known_constants environment argument |> fold_integer_constant in
+          Hashtbl.replace values parameter.name (ref (Some value)))
+        callee.declaration.parameters arguments;
+      let active_values = ref values and fuel_exhausted = ref false in
+      let tick () =
+        if !constant_fuel = 0 then raise Compile_time_fuel_exhausted else decr constant_fuel
+      in
+      let rec substitute = function
+        | Name (name, _) as original -> (
+            match Hashtbl.find_opt !active_values name with
+            | Some value -> Option.value ~default:original !value
+            | None -> original)
+        | Grouped (value, sp) -> Grouped (substitute value, sp)
+        | Unary_negate (value, sp) -> Unary_negate (substitute value, sp)
+        | Unary (op, value, sp) -> Unary (op, substitute value, sp)
+        | Binary node ->
+            Binary { node with left = substitute node.left; right = substitute node.right }
+        | If_expression conditional ->
+            If_expression
+              {
+                conditional with
+                conditional_branches =
+                  List.map
+                    (fun branch ->
+                      {
+                        branch with
+                        branch_condition = Option.map substitute branch.branch_condition;
+                        branch_result = Option.map substitute branch.branch_result;
+                      })
+                    conditional.conditional_branches;
+              }
+        | Call (fn, args, sp) -> Call (fn, List.map substitute args, sp)
+        | other -> other
+      in
+      let rec evaluate_condition = function
+        | Boolean (value, _) -> Some value
+        | Grouped (value, _) -> evaluate_condition value
+        | Unary (Logical_not, value, _) -> Option.map not (evaluate_condition value)
+        | Binary node when node.operator = Logical_and -> (
+            match evaluate_condition node.left with
+            | Some false -> Some false
+            | Some true -> evaluate_condition node.right
+            | None -> None)
+        | Binary node when node.operator = Logical_or -> (
+            match evaluate_condition node.left with
+            | Some true -> Some true
+            | Some false -> evaluate_condition node.right
+            | None -> None)
+        | Binary node
+          when List.mem node.operator
+                 [ Equal; Not_equal; Less_than; Less_equal; Greater_than; Greater_equal ] -> (
+            let a = fold_integer_constant (substitute node.left)
+            and b = fold_integer_constant (substitute node.right) in
+            match (a, b) with
+            | Integer x, Integer y ->
+                let cmp =
+                  if x.negative <> y.negative then if x.negative then -1 else 1
+                  else
+                    let c =
+                      Opal_integer.compare (Opal_integer.literal_value x)
+                        (Opal_integer.literal_value y)
+                    in
+                    if x.negative then -c else c
+                in
+                Some
+                  (match node.operator with
+                  | Equal -> cmp = 0
+                  | Not_equal -> cmp <> 0
+                  | Less_than -> cmp < 0
+                  | Less_equal -> cmp <= 0
+                  | Greater_than -> cmp > 0
+                  | Greater_equal -> cmp >= 0
+                  | _ -> false)
+            | _ -> None)
+        | Name (name, _) -> (
+            match Hashtbl.find_opt !active_values name with
+            | Some value -> Option.bind !value evaluate_condition
+            | None -> None)
+        | _ -> None
+      in
+      let rec evaluate_expression local_values expr_value =
+        tick ();
+        active_values := local_values;
+        match substitute expr_value with
+        | Loop_expression loop -> evaluate_loop local_values loop
+        | Call _ as call -> (
+            let call = substitute call in
+            ignore (with_constant (fun () -> expression caller environment call));
+            match Expression_table.find_opt constant_references call with
+            | Some value -> Some (fold_integer_constant value)
+            | None -> None)
+        | If_expression conditional -> (
+            let rec choose = function
+              | [] -> None
+              | branch :: rest -> (
+                  match branch.branch_condition with
+                  | None -> Some branch
+                  | Some condition -> (
+                      match evaluate_condition condition with
+                      | Some true -> Some branch
+                      | Some false -> choose rest
+                      | None -> None))
+            in
+            match choose conditional.conditional_branches with
+            | None -> None
+            | Some branch -> (
+                match evaluate_statements local_values branch.branch_body with
+                | Some returned -> Some returned
+                | None -> Option.bind branch.branch_result (evaluate_expression local_values)))
+        | Binary node ->
+            Some
+              (fold_integer_constant
+                 (Binary
+                    {
+                      node with
+                      left =
+                        Option.value ~default:node.left (evaluate_expression local_values node.left);
+                      right =
+                        Option.value ~default:node.right
+                          (evaluate_expression local_values node.right);
+                    }))
+        | Unary (op, value, span) ->
+            Option.map
+              (fun value -> Unary (op, value, span))
+              (evaluate_expression local_values value)
+        | Unary_negate (value, span) ->
+            Option.map
+              (fun value -> Unary_negate (value, span))
+              (evaluate_expression local_values value)
+        | Grouped (value, span) ->
+            Option.map (fun value -> Grouped (value, span)) (evaluate_expression local_values value)
+        | value -> Some value
+      and evaluate_statements local_values statements =
+        let previous = !active_values in
+        active_values := local_values;
+        Fun.protect
+          ~finally:(fun () -> active_values := previous)
+          (fun () -> evaluate_statement_sequence local_values statements)
+      and evaluate_statement_sequence local_values = function
+        | [] -> None
+        | Return (Some value, _) :: _ ->
+            evaluate_expression local_values value |> Option.map fold_integer_constant
+        | Return (None, _) :: _ -> None
+        | Define declaration :: rest ->
+            tick ();
+            let initial =
+              Option.map
+                (fun value ->
+                  Option.value
+                    ~default:(fold_integer_constant (substitute value))
+                    (evaluate_expression local_values value))
+                declaration.binding_initializer
+            in
+            Hashtbl.replace local_values declaration.binding_name (ref initial);
+            evaluate_statements local_values rest
+        | Assign assignment :: rest ->
+            tick ();
+            (match Hashtbl.find_opt local_values assignment.assignment_name with
+            | None -> ()
+            | Some target ->
+                let rhs =
+                  Option.value
+                    ~default:(substitute assignment.assignment_value)
+                    (evaluate_expression local_values assignment.assignment_value)
+                in
+                let next =
+                  match (assignment.assignment_operator, !target) with
+                  | Set, _ -> Some (fold_integer_constant rhs)
+                  | _, Some left ->
+                      let operator =
+                        match assignment.assignment_operator with
+                        | Add_assign -> Add
+                        | Subtract_assign -> Subtract
+                        | Multiply_assign -> Multiply
+                        | Divide_assign -> Divide
+                        | Remainder_assign -> Remainder
+                        | Bitwise_and_assign -> Bitwise_and
+                        | Bitwise_or_assign -> Bitwise_or
+                        | Bitwise_xor_assign -> Bitwise_xor
+                        | Shift_left_assign -> Shift_left
+                        | Shift_right_assign -> Shift_right
+                        | Set -> assert false
+                      in
+                      Some
+                        (fold_integer_constant
+                           (Binary
+                              {
+                                left;
+                                operator;
+                                right = rhs;
+                                operator_span = assignment.assignment_name_span;
+                                span = assignment.assignment_span;
+                              }))
+                  | _, None -> None
+                in
+                target := next);
+            evaluate_statements local_values rest
+        | Expression (value, _) :: rest ->
+            ignore (with_constant (fun () -> expression caller environment (substitute value)));
+            evaluate_statements local_values rest
+        | Block (body, _) :: rest -> (
+            match evaluate_statements (Hashtbl.copy local_values) body with
+            | Some value -> Some value
+            | None -> evaluate_statements local_values rest)
+        | If_statement conditional :: rest -> (
+            let rec choose = function
+              | [] -> None
+              | branch :: branches -> (
+                  match branch.branch_condition with
+                  | None -> Some branch
+                  | Some condition -> (
+                      match evaluate_condition condition with
+                      | Some true -> Some branch
+                      | Some false -> choose branches
+                      | None -> None))
+            in
+            match choose conditional.conditional_branches with
+            | Some branch -> (
+                match evaluate_statements local_values branch.branch_body with
+                | Some value -> Some value
+                | None -> evaluate_statements local_values rest)
+            | None -> evaluate_statements local_values rest)
+        | Loop_statement loop :: rest -> (
+            match evaluate_loop local_values loop with
+            | Some returned -> Some returned
+            | None -> evaluate_statements local_values rest)
+        | Break transfer :: _ ->
+            let label = Option.map fst transfer.break_label in
+            let value =
+              Option.map
+                (fun value -> Option.value ~default:value (evaluate_expression local_values value))
+                transfer.break_value
+            in
+            raise (Compile_time_break (label, value))
+        | Continue transfer :: _ ->
+            raise (Compile_time_continue (Option.map fst transfer.continue_label))
+        | Nested_function _ :: rest -> evaluate_statement_sequence local_values rest
+      and evaluate_loop local_values loop =
+        let own_label = Option.map fst loop.loop_label in
+        let catches label = label = None || label = own_label in
+        let item_state =
+          match loop.loop_kind with
+          | For_loop range -> Some (range.item_name, Hashtbl.find_opt local_values range.item_name)
+          | _ -> None
+        in
+        Fun.protect
+          ~finally:(fun () ->
+            match item_state with
+            | Some (name, Some prior) -> Hashtbl.replace local_values name prior
+            | Some (name, None) -> Hashtbl.remove local_values name
+            | None -> ())
+          (fun () ->
+            let for_range =
+              match loop.loop_kind with
+              | For_loop range -> (
+                  let get_integer expr =
+                    Option.bind (evaluate_expression local_values expr) (fun value ->
+                        match fold_integer_constant (substitute value) with
+                        | Integer lit -> Some (lit.negative, Opal_integer.literal_value lit)
+                        | _ -> None)
+                  in
+                  match
+                    ( get_integer range.start_value,
+                      get_integer range.end_value,
+                      get_integer
+                        (Option.value
+                           ~default:
+                             (Integer { negative = false; digits = "1"; span = loop.loop_span })
+                           range.step_value) )
+                  with
+                  | Some first, Some last, Some step ->
+                      Some (range.item_name, range.item_span, range.inclusive, ref first, last, step)
+                  | _ -> None)
+              | _ -> None
+            in
+            let range_continue inclusive current last step =
+              let compare (an, av) (bn, bv) =
+                if an <> bn then if an then -1 else 1
+                else
+                  let c = Opal_integer.compare av bv in
+                  if an then -c else c
+              in
+              let c = compare current last in
+              if snd step = "0" then false
+              else if fst step then if inclusive then c >= 0 else c > 0
+              else if inclusive then c <= 0
+              else c < 0
+            in
+            let rec iterate () =
+              tick ();
+              active_values := local_values;
+              let allowed =
+                match (loop.loop_kind, for_range) with
+                | Infinite_loop, _ -> true
+                | While_loop condition, _ -> evaluate_condition (substitute condition) = Some true
+                | For_loop _, Some (_, _, inclusive, current, last, step) ->
+                    range_continue inclusive !current last step
+                | For_loop _, None -> false
+              in
+              if not allowed then None
+              else begin
+                (match for_range with
+                | Some (item_name, item_span, _, current, _, _) ->
+                    let lit =
+                      { negative = fst !current; digits = snd !current; span = item_span }
+                    in
+                    Hashtbl.replace local_values item_name (ref (Some (Integer lit)))
+                | None -> ());
+                let body_result =
+                  try
+                    match evaluate_statements (Hashtbl.copy local_values) loop.loop_body with
+                    | Some returned -> `Return returned
+                    | None -> `Normal
+                  with
+                  | Compile_time_break (label, value) when catches label -> `Break value
+                  | Compile_time_continue label when catches label -> `Continue
+                in
+                match body_result with
+                | `Return returned -> Some returned
+                | `Break value -> Option.bind value (evaluate_expression local_values)
+                | `Continue | `Normal -> (
+                    match (loop.loop_kind, for_range) with
+                    | For_loop range, Some (_, item_span, _, current, _, step) ->
+                        let next = Opal_integer.signed_add !current step in
+                        let item_type =
+                          match Expression_table.find_opt expression_types range.start_value with
+                          | Some term -> (
+                              match Opal_types.resolve term with
+                              | Some typ -> typ
+                              | None -> Signed 32)
+                          | None -> Signed 32
+                        in
+                        let fits =
+                          match item_type with
+                          | Signed _ | Unsigned _ ->
+                              Opal_integer.literal_fits item_type
+                                { negative = fst next; digits = snd next; span = item_span }
+                          | _ -> true
+                        in
+                        if fits then (
+                          current := next;
+                          iterate ())
+                        else None
+                    | _ -> iterate ())
+              end
+            in
+            try iterate () with
+            | Compile_time_break (label, value) when catches label ->
+                Option.bind value (evaluate_expression local_values)
+            | Compile_time_continue label when catches label -> iterate ())
+      in
+      match
+        try evaluate_statements values callee.declaration.body
+        with Compile_time_fuel_exhausted ->
+          fuel_exhausted := true;
+          report ~code:"V0017" ~span
+            ("compile-time evaluation exceeded its 1,000,000-step budget while evaluating '" ^ name
+           ^ "'");
+          None
+      with
+      | Some expanded ->
+          let actual = with_constant (fun () -> expression caller environment expanded) in
+          constrain ~code:"V0015" span
+            (Printf.sprintf "compile-time result of '%s'" name)
+            actual (Opal_types.Variable callee.return_type);
+          Expression_table.replace constant_references expr expanded;
+          actual
+      | None when not !fuel_exhausted ->
+          report ~code:"V0016" ~span
+            (Printf.sprintf "pure function '%s' did not produce a compile-time value" name);
+          Opal_types.Variable callee.return_type
+      | None -> Opal_types.Variable callee.return_type
+  end
+  else Opal_types.Variable callee.return_type

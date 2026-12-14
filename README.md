@@ -6,7 +6,7 @@ The first-version implementation plan is in [docs/specs/v1-implementation-plan.m
 
 ## Build and run
 
-Build requirements: OCaml, Dune, and Clang with LLVM IR input support. Local bare-metal compatibility tests also need QEMU (including OVMF for x86-64 UEFI); the Linux CI job tests Windows PE/COFF with Wine and MinGW.
+Build requirements: OCaml, Dune, and Clang with LLVM IR input support. Opal emits LLVM's textual IR with opaque pointers and saturating conversion intrinsics, so clang must be LLVM 17 or newer (Apple clang 16 or newer); `opc` says so when an older clang rejects its output. Formatting uses ocamlformat 0.28.1 (`dune fmt`), which the CI checks. Local bare-metal compatibility tests also need QEMU (including OVMF for x86-64 UEFI); the Linux CI job tests Windows PE/COFF with Wine and MinGW.
 
 ```sh
 dune build
@@ -31,9 +31,9 @@ Compiler source is grouped by responsibility under `src/`:
 - `source/`: source locations and diagnostics
 - `lexer/`: token definitions and lexical analysis
 - `parser/`: AST definitions and parsing
-- `semantic/`: name and type checks
-- `ir/`: backend-independent Opal IR and AST lowering
-- `backend/`: backend interface, LLVM text emitter, and native linker driver
+- `semantic/`: name and type checks. `opal_semantic.ml` only sequences the phases; each phase is its own module over the shared `Opal_semantic_context` (declarations, constants, expressions, conditionals, loops, statements, functions, literals, operators, conversions, results, and the typed-program builder)
+- `ir/`: backend-independent Opal IR, a generic IR walker, and AST lowering
+- `backend/`: backend interface, the LLVM emitter (text layer, runtime text, arithmetic, conversions, debug intrinsics, control flow), and the native linker driver
 - `pipeline/`: compiler orchestration
 - `cli/`: `opc` command line
 

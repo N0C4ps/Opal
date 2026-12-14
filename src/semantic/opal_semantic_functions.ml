@@ -3,57 +3,159 @@ open Opal_ast
 open Opal_semantic_context
 
 let check (ctx : Opal_semantic_context.t) =
-  let { infos; report; fresh; constrain; active_function; all_locals; captured_parent_ids; current_flow_events; emit_flow; fresh_local_id; statements_hook; _ } = ctx in
-  let statements info environment unreachable list = !statements_hook info environment unreachable list in
-  List.iter(fun info->
-    let f=info.declaration and environment=Hashtbl.create 16 in
-    active_function:=Some info;
-    current_flow_events:=[];
-    List.iter(fun (capture:Opal_ast.binding_decl)->
-      let local_type=match capture.binding_type with Some typ->Opal_types.Primitive typ|None->Opal_types.Variable(fresh()) in
-      let parent=List.find_opt(fun outer->outer.local_name=capture.binding_name && outer.local_span=capture.binding_name_span && not outer.is_parameter)!all_locals in
-      let binding={local_id=fresh_local_id();local_name="_capture_"^capture.binding_name;local_kind=Constant;local_type;
-        initialized=true;assigned=false;used=false;local_span=capture.binding_name_span;is_parameter=false;
-        constant_value=capture.binding_initializer;constant_state=0} in
-      all_locals:=binding::!all_locals;
-      Option.iter(fun parent->Hashtbl.replace captured_parent_ids binding.local_id parent.local_id)parent;
-      Hashtbl.replace environment capture.binding_name binding
-    )info.captured_constants;
-    List.iteri(fun i (parameter:Opal_ast.parameter)->
-      if Hashtbl.mem environment parameter.name then report ~code:"S0021" ~span:parameter.span (Printf.sprintf "duplicate parameter '%s'" parameter.name)
-      else let binding={local_id=fresh_local_id();local_name=parameter.name;local_kind=(if parameter.mutable_parameter then Mutable else Immutable);
-        local_type=Opal_types.Variable info.parameter_types.(i);initialized=true;assigned=false;used=false;
-        local_span=parameter.span;is_parameter=true;constant_value=None;constant_state=0} in
-        all_locals:=binding::!all_locals;Hashtbl.add environment parameter.name binding;
-        emit_flow(Opal_flow.Declare{id=binding.local_id;kind=(if parameter.mutable_parameter then Opal_flow.Var else Opal_flow.Val);initialized=true;span=parameter.span}))f.parameters;
-    let rec contains_value_return statements=List.exists(function
-      |Return(Some _,_)->true
-      |Block(body,_)|Loop_statement{loop_body=body;_}->contains_value_return body
-      |If_statement conditional->List.exists(fun branch->contains_value_return branch.branch_body)conditional.conditional_branches
-      |_->false)statements in
-    let has_value_return=contains_value_return f.body in
-    let returns=statements info environment false f.body in
-    let must_return_value=match f.return_type with Some Void->false|Some _->true|None when f.name="main"&&f.parent_path=[]->true|None->has_value_return in
-    if must_return_value then begin
-      if not returns then report ~code:"S0022" ~span:f.span (Printf.sprintf "not every path in function '%s' returns a value" f.name)
-    end else constrain ~code:"S0026" f.name_span ("inferred return type of '"^f.name^"'") (Opal_types.Variable info.return_type) (Opal_types.Primitive Void);
-    let graph=Opal_semantic_flow_graph.build (List.rev !current_flow_events) in
-    List.iter(fun issue->
-      let code=match issue.Opal_flow.code with "FL0010"->"V0001"|"FL0011"->"V0007"|code->code in
-      report ~code ~span:issue.span issue.message)(Opal_flow.analyze graph)
-  )infos;
+  let {
+    infos;
+    report;
+    fresh;
+    constrain;
+    active_function;
+    all_locals;
+    captured_parent_ids;
+    current_flow_events;
+    emit_flow;
+    fresh_local_id;
+    statements_hook;
+    _;
+  } =
+    ctx
+  in
+  let statements info environment unreachable list =
+    !statements_hook info environment unreachable list
+  in
+  List.iter
+    (fun info ->
+      let f = info.declaration and environment = Hashtbl.create 16 in
+      active_function := Some info;
+      current_flow_events := [];
+      List.iter
+        (fun (capture : Opal_ast.binding_decl) ->
+          let local_type =
+            match capture.binding_type with
+            | Some typ -> Opal_types.Primitive typ
+            | None -> Opal_types.Variable (fresh ())
+          in
+          let parent =
+            List.find_opt
+              (fun outer ->
+                outer.local_name = capture.binding_name
+                && outer.local_span = capture.binding_name_span
+                && not outer.is_parameter)
+              !all_locals
+          in
+          let binding =
+            {
+              local_id = fresh_local_id ();
+              local_name = "_capture_" ^ capture.binding_name;
+              local_kind = Constant;
+              local_type;
+              initialized = true;
+              assigned = false;
+              used = false;
+              local_span = capture.binding_name_span;
+              is_parameter = false;
+              constant_value = capture.binding_initializer;
+              constant_state = 0;
+            }
+          in
+          all_locals := binding :: !all_locals;
+          Option.iter
+            (fun parent -> Hashtbl.replace captured_parent_ids binding.local_id parent.local_id)
+            parent;
+          Hashtbl.replace environment capture.binding_name binding)
+        info.captured_constants;
+      List.iteri
+        (fun i (parameter : Opal_ast.parameter) ->
+          if Hashtbl.mem environment parameter.name then
+            report ~code:"S0021" ~span:parameter.span
+              (Printf.sprintf "duplicate parameter '%s'" parameter.name)
+          else
+            let binding =
+              {
+                local_id = fresh_local_id ();
+                local_name = parameter.name;
+                local_kind = (if parameter.mutable_parameter then Mutable else Immutable);
+                local_type = Opal_types.Variable info.parameter_types.(i);
+                initialized = true;
+                assigned = false;
+                used = false;
+                local_span = parameter.span;
+                is_parameter = true;
+                constant_value = None;
+                constant_state = 0;
+              }
+            in
+            all_locals := binding :: !all_locals;
+            Hashtbl.add environment parameter.name binding;
+            emit_flow
+              (Opal_flow.Declare
+                 {
+                   id = binding.local_id;
+                   kind = (if parameter.mutable_parameter then Opal_flow.Var else Opal_flow.Val);
+                   initialized = true;
+                   span = parameter.span;
+                 }))
+        f.parameters;
+      let rec contains_value_return statements =
+        List.exists
+          (function
+            | Return (Some _, _) -> true
+            | Block (body, _) | Loop_statement { loop_body = body; _ } -> contains_value_return body
+            | If_statement conditional ->
+                List.exists
+                  (fun branch -> contains_value_return branch.branch_body)
+                  conditional.conditional_branches
+            | _ -> false)
+          statements
+      in
+      let has_value_return = contains_value_return f.body in
+      let returns = statements info environment false f.body in
+      let must_return_value =
+        match f.return_type with
+        | Some Void -> false
+        | Some _ -> true
+        | None when f.name = "main" && f.parent_path = [] -> true
+        | None -> has_value_return
+      in
+      if must_return_value then begin
+        if not returns then
+          report ~code:"S0022" ~span:f.span
+            (Printf.sprintf "not every path in function '%s' returns a value" f.name)
+      end
+      else
+        constrain ~code:"S0026" f.name_span
+          ("inferred return type of '" ^ f.name ^ "'")
+          (Opal_types.Variable info.return_type) (Opal_types.Primitive Void);
+      let graph = Opal_semantic_flow_graph.build (List.rev !current_flow_events) in
+      List.iter
+        (fun issue ->
+          let code =
+            match issue.Opal_flow.code with
+            | "FL0010" -> "V0001"
+            | "FL0011" -> "V0007"
+            | code -> code
+          in
+          report ~code ~span:issue.span issue.message)
+        (Opal_flow.analyze graph))
+    infos;
   ()
 
 let check_unevaluated_constants (ctx : Opal_semantic_context.t) =
   let { infos; constrain; all_locals; with_constant; expression_hook; _ } = ctx in
   let expression caller environment expr = !expression_hook caller environment expr in
   (match infos with
-   |caller::_ -> List.iter(fun binding->match binding.constant_value with
-       |None->()
-       |Some value when binding.constant_state=0 -> binding.constant_state<-1;
-           let actual=with_constant(fun()->expression caller (Hashtbl.create 0) value) in
-           constrain ~code:"V0004" binding.local_span ("constant '"^binding.local_name^"'") actual binding.local_type;
-           binding.constant_state<-2
-       |Some _->()) (List.rev !all_locals)
-   |[]->());
+  | caller :: _ ->
+      List.iter
+        (fun binding ->
+          match binding.constant_value with
+          | None -> ()
+          | Some value when binding.constant_state = 0 ->
+              binding.constant_state <- 1;
+              let actual = with_constant (fun () -> expression caller (Hashtbl.create 0) value) in
+              constrain ~code:"V0004" binding.local_span
+                ("constant '" ^ binding.local_name ^ "'")
+                actual binding.local_type;
+              binding.constant_state <- 2
+          | Some _ -> ())
+        (List.rev !all_locals)
+  | [] -> ());
   ()

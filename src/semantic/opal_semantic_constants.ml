@@ -2,47 +2,111 @@ open Opal_ast
 open Opal_semantic_context
 
 (* Compile-time constant support: folding, eligibility and global constant declarations. *)
-  let rec fold_integer_constant expr =
-    let mk value span = Integer {negative=(String.length value>0 && value.[0]='-');digits=(if String.length value>0 && value.[0]='-' then String.sub value 1 (String.length value-1) else value);span} in
-    match expr with
-    |Grouped(inner,span)->(match fold_integer_constant inner with Integer _ as value->value|_->Grouped(inner,span))
-    |Mut_argument(inner,span)->Mut_argument(fold_integer_constant inner,span)
-    |Unary_negate(Integer literal,_span)->Integer{literal with negative=not literal.negative}
-    |Binary node ->
-        (match fold_integer_constant node.left,fold_integer_constant node.right with
-         |Integer left,Integer right when node.operator=Add || node.operator=Subtract || node.operator=Multiply || node.operator=Divide || node.operator=Remainder ->
-             (try let a=left.negative,Opal_integer.literal_value left and b=right.negative,Opal_integer.literal_value right in
-               let negative,digits=match node.operator with
-                 |Add->Opal_integer.signed_add a b|Subtract->Opal_integer.signed_sub a b|Multiply->Opal_integer.signed_multiply a b
-                 |Divide->Opal_integer.signed_divide a b |> fst|Remainder->Opal_integer.signed_divide a b |> snd|_->raise Exit in
-               mk ((if negative && digits<>"0" then "-" else "")^digits) node.span
-             with _->Binary{node with left=fold_integer_constant node.left;right=fold_integer_constant node.right})
-         |left,right->Binary{node with left;right})
-    |_->expr
+let rec fold_integer_constant expr =
+  let mk value span =
+    Integer
+      {
+        negative = String.length value > 0 && value.[0] = '-';
+        digits =
+          (if String.length value > 0 && value.[0] = '-' then
+             String.sub value 1 (String.length value - 1)
+           else value);
+        span;
+      }
+  in
+  match expr with
+  | Grouped (inner, span) -> (
+      match fold_integer_constant inner with
+      | Integer _ as value -> value
+      | _ -> Grouped (inner, span))
+  | Mut_argument (inner, span) -> Mut_argument (fold_integer_constant inner, span)
+  | Unary_negate (Integer literal, _span) ->
+      Integer { literal with negative = not literal.negative }
+  | Binary node -> (
+      match (fold_integer_constant node.left, fold_integer_constant node.right) with
+      | Integer left, Integer right
+        when node.operator = Add || node.operator = Subtract || node.operator = Multiply
+             || node.operator = Divide || node.operator = Remainder -> (
+          try
+            let a = (left.negative, Opal_integer.literal_value left)
+            and b = (right.negative, Opal_integer.literal_value right) in
+            let negative, digits =
+              match node.operator with
+              | Add -> Opal_integer.signed_add a b
+              | Subtract -> Opal_integer.signed_sub a b
+              | Multiply -> Opal_integer.signed_multiply a b
+              | Divide -> Opal_integer.signed_divide a b |> fst
+              | Remainder -> Opal_integer.signed_divide a b |> snd
+              | _ -> raise Exit
+            in
+            mk ((if negative && digits <> "0" then "-" else "") ^ digits) node.span
+          with _ ->
+            Binary
+              {
+                node with
+                left = fold_integer_constant node.left;
+                right = fold_integer_constant node.right;
+              })
+      | left, right -> Binary { node with left; right })
+  | _ -> expr
 
 let compile_time_argument (ctx : Opal_semantic_context.t) =
   let { resolve_signature; active_function; global_constants; _ } = ctx in
   let rec compile_time_argument environment = function
-    |Integer _|Float _|Boolean _|Character _|Float_constant _->true
-    |Format_string _->false
-    |Mut_argument _->false
-    |Name(name,_)->(match Hashtbl.find_opt environment name with Some binding->binding.local_kind=Constant || (binding.local_kind=Immutable && binding.constant_value<>None)|None->Hashtbl.mem global_constants name)
-    |Grouped(inner,_)|Unary_negate(inner,_)|Unary(_,inner,_)->compile_time_argument environment inner
-    |Binary node->compile_time_argument environment node.left && compile_time_argument environment node.right
-    |Convert(_,operand,_,_)->compile_time_argument environment operand
-    |If_expression conditional->List.for_all(fun branch->Option.fold ~none:true ~some:(compile_time_argument environment)branch.branch_condition && Option.fold ~none:true ~some:(compile_time_argument environment)branch.branch_result)conditional.conditional_branches
-    |Loop_expression loop->(match loop.loop_kind with Infinite_loop->true|_->false) && List.for_all(compile_time_statement environment)loop.loop_body
-    |Call(name,args,_)->(match !active_function with Some caller->(match resolve_signature caller name with Some target->target.declaration.permission=Pure && List.for_all(compile_time_argument environment)args|None->false)|None->false)
+    | Integer _ | Float _ | Boolean _ | Character _ | Float_constant _ -> true
+    | Format_string _ -> false
+    | Mut_argument _ -> false
+    | Name (name, _) -> (
+        match Hashtbl.find_opt environment name with
+        | Some binding ->
+            binding.local_kind = Constant
+            || (binding.local_kind = Immutable && binding.constant_value <> None)
+        | None -> Hashtbl.mem global_constants name)
+    | Grouped (inner, _) | Unary_negate (inner, _) | Unary (_, inner, _) ->
+        compile_time_argument environment inner
+    | Binary node ->
+        compile_time_argument environment node.left && compile_time_argument environment node.right
+    | Convert (_, operand, _, _) -> compile_time_argument environment operand
+    | If_expression conditional ->
+        List.for_all
+          (fun branch ->
+            Option.fold ~none:true ~some:(compile_time_argument environment) branch.branch_condition
+            && Option.fold ~none:true ~some:(compile_time_argument environment) branch.branch_result)
+          conditional.conditional_branches
+    | Loop_expression loop ->
+        (match loop.loop_kind with Infinite_loop -> true | _ -> false)
+        && List.for_all (compile_time_statement environment) loop.loop_body
+    | Call (name, args, _) -> (
+        match !active_function with
+        | Some caller -> (
+            match resolve_signature caller name with
+            | Some target ->
+                target.declaration.permission = Pure
+                && List.for_all (compile_time_argument environment) args
+            | None -> false)
+        | None -> false)
   and compile_time_statement environment = function
-    |Nested_function _->true
-    |Return(value,_)->Option.fold ~none:true ~some:(compile_time_argument environment)value
-    |Block(body,_) ->List.for_all(compile_time_statement environment)body
-    |Define declaration->Option.fold ~none:true ~some:(compile_time_argument environment)declaration.binding_initializer
-    |Assign assignment->compile_time_argument environment assignment.assignment_value
-    |If_statement conditional->List.for_all(fun branch->Option.fold ~none:true ~some:(compile_time_argument environment)branch.branch_condition && List.for_all(compile_time_statement environment)branch.branch_body && Option.fold ~none:true ~some:(compile_time_argument environment)branch.branch_result)conditional.conditional_branches
-    |Loop_statement loop->(match loop.loop_kind with Infinite_loop->true|_->false)&&List.for_all(compile_time_statement environment)loop.loop_body
-    |Break value->Option.fold ~none:true ~some:(compile_time_argument environment)value.break_value
-    |Continue _|Expression _->false
+    | Nested_function _ -> true
+    | Return (value, _) -> Option.fold ~none:true ~some:(compile_time_argument environment) value
+    | Block (body, _) -> List.for_all (compile_time_statement environment) body
+    | Define declaration ->
+        Option.fold ~none:true
+          ~some:(compile_time_argument environment)
+          declaration.binding_initializer
+    | Assign assignment -> compile_time_argument environment assignment.assignment_value
+    | If_statement conditional ->
+        List.for_all
+          (fun branch ->
+            Option.fold ~none:true ~some:(compile_time_argument environment) branch.branch_condition
+            && List.for_all (compile_time_statement environment) branch.branch_body
+            && Option.fold ~none:true ~some:(compile_time_argument environment) branch.branch_result)
+          conditional.conditional_branches
+    | Loop_statement loop ->
+        (match loop.loop_kind with Infinite_loop -> true | _ -> false)
+        && List.for_all (compile_time_statement environment) loop.loop_body
+    | Break value ->
+        Option.fold ~none:true ~some:(compile_time_argument environment) value.break_value
+    | Continue _ | Expression _ -> false
   in
   compile_time_argument
 
@@ -50,48 +114,115 @@ let expand_known_constants (ctx : Opal_semantic_context.t) =
   let { global_constants; _ } = ctx in
   let expand_known_constants environment expr =
     let rec aux seen = function
-      |Name(name,_) as expr ->
-          let binding=match Hashtbl.find_opt environment name with Some local when local.local_kind=Constant->Some local
-            |_->Hashtbl.find_opt global_constants name in
-          (match binding with Some ({constant_value=Some value;_} as local) when not(List.memq local seen)->aux(local::seen)value|_->expr)
-      |Grouped(value,span)->Grouped(aux seen value,span)
-      |Mut_argument(value,span)->Mut_argument(aux seen value,span)
-      |Convert(policy,value,typ,span)->Convert(policy,aux seen value,typ,span)
-      |Unary_negate(value,span)->Unary_negate(aux seen value,span)
-      |Unary(op,value,span)->Unary(op,aux seen value,span)
-      |Binary node->Binary{node with left=aux seen node.left;right=aux seen node.right}
-      |Call(name,args,span)->Call(name,List.map(aux seen)args,span)
-      |Loop_expression loop->Loop_expression{loop with loop_body=List.map (fun statement->aux_statement seen statement)loop.loop_body}
-      |expr->expr
+      | Name (name, _) as expr -> (
+          let binding =
+            match Hashtbl.find_opt environment name with
+            | Some local when local.local_kind = Constant -> Some local
+            | _ -> Hashtbl.find_opt global_constants name
+          in
+          match binding with
+          | Some ({ constant_value = Some value; _ } as local) when not (List.memq local seen) ->
+              aux (local :: seen) value
+          | _ -> expr)
+      | Grouped (value, span) -> Grouped (aux seen value, span)
+      | Mut_argument (value, span) -> Mut_argument (aux seen value, span)
+      | Convert (policy, value, typ, span) -> Convert (policy, aux seen value, typ, span)
+      | Unary_negate (value, span) -> Unary_negate (aux seen value, span)
+      | Unary (op, value, span) -> Unary (op, aux seen value, span)
+      | Binary node -> Binary { node with left = aux seen node.left; right = aux seen node.right }
+      | Call (name, args, span) -> Call (name, List.map (aux seen) args, span)
+      | Loop_expression loop ->
+          Loop_expression
+            {
+              loop with
+              loop_body = List.map (fun statement -> aux_statement seen statement) loop.loop_body;
+            }
+      | expr -> expr
     and aux_statement seen = function
-      |Nested_function _ as statement->statement
-      |Return(value,span)->Return(Option.map(aux seen)value,span)
-      |Expression(value,span)->Expression(aux seen value,span)
-      |Block(body,span)->Block(List.map(aux_statement seen)body,span)
-      |Define declaration->Define{declaration with binding_initializer=Option.map(aux seen)declaration.binding_initializer}
-      |Assign assignment->Assign{assignment with assignment_value=aux seen assignment.assignment_value}
-      |If_statement conditional->If_statement{conditional with conditional_branches=List.map(fun branch->{branch with branch_condition=Option.map(aux seen)branch.branch_condition;branch_body=List.map(aux_statement seen)branch.branch_body;branch_result=Option.map(aux seen)branch.branch_result})conditional.conditional_branches}
-      |Loop_statement nested->Loop_statement{nested with loop_body=List.map(aux_statement seen)nested.loop_body}
-      |Break transfer->Break{transfer with break_value=Option.map(aux seen)transfer.break_value}
-      |Continue _ as statement->statement
-    in aux [] expr
+      | Nested_function _ as statement -> statement
+      | Return (value, span) -> Return (Option.map (aux seen) value, span)
+      | Expression (value, span) -> Expression (aux seen value, span)
+      | Block (body, span) -> Block (List.map (aux_statement seen) body, span)
+      | Define declaration ->
+          Define
+            {
+              declaration with
+              binding_initializer = Option.map (aux seen) declaration.binding_initializer;
+            }
+      | Assign assignment ->
+          Assign { assignment with assignment_value = aux seen assignment.assignment_value }
+      | If_statement conditional ->
+          If_statement
+            {
+              conditional with
+              conditional_branches =
+                List.map
+                  (fun branch ->
+                    {
+                      branch with
+                      branch_condition = Option.map (aux seen) branch.branch_condition;
+                      branch_body = List.map (aux_statement seen) branch.branch_body;
+                      branch_result = Option.map (aux seen) branch.branch_result;
+                    })
+                  conditional.conditional_branches;
+            }
+      | Loop_statement nested ->
+          Loop_statement { nested with loop_body = List.map (aux_statement seen) nested.loop_body }
+      | Break transfer ->
+          Break { transfer with break_value = Option.map (aux seen) transfer.break_value }
+      | Continue _ as statement -> statement
+    in
+    aux [] expr
   in
   expand_known_constants
 
 let declare_globals (ctx : Opal_semantic_context.t) =
-  let { constants; program; report; warn; fresh; all_locals; fresh_local_id; global_constants; _ } = ctx in
+  let { constants; program; report; warn; fresh; all_locals; fresh_local_id; global_constants; _ } =
+    ctx
+  in
   let fold_integer_constant = fold_integer_constant in
-  List.iter(fun declaration ->
-    if Hashtbl.mem global_constants declaration.binding_name || List.exists(fun fn->fn.parent_path=[]&&fn.name=declaration.binding_name)program then
-      report ~code:"V0012" ~span:declaration.binding_name_span (Printf.sprintf "duplicate name '%s' in module scope" declaration.binding_name)
-    else let name=declaration.binding_name in
-      let rec doubled i=i+1<String.length name && ((name.[i]='_'&&name.[i+1]='_')||doubled(i+1)) in
-      if String.exists(fun c->c>='a'&&c<='z')name || (String.length name>0 && (name.[0]='_' || name.[String.length name-1]='_')) || doubled 0 then
-        warn ~span:declaration.binding_name_span (Printf.sprintf "constant name '%s' does not follow the GEMlang SCREAMING_SNAKE_CASE standard" name);
-      let typ=match declaration.binding_type with Some typ->Opal_types.Primitive typ|None->Opal_types.Variable(fresh()) in
-      let binding={local_id=fresh_local_id();local_name=declaration.binding_name;local_kind=Constant;local_type=typ;
-        initialized=true;assigned=false;used=false;local_span=declaration.binding_name_span;is_parameter=false;
-        constant_value=Option.map fold_integer_constant declaration.binding_initializer;constant_state=0} in
-      all_locals:=binding::!all_locals;Hashtbl.add global_constants declaration.binding_name binding
-  ) constants;
+  List.iter
+    (fun declaration ->
+      if
+        Hashtbl.mem global_constants declaration.binding_name
+        || List.exists (fun fn -> fn.parent_path = [] && fn.name = declaration.binding_name) program
+      then
+        report ~code:"V0012" ~span:declaration.binding_name_span
+          (Printf.sprintf "duplicate name '%s' in module scope" declaration.binding_name)
+      else
+        let name = declaration.binding_name in
+        let rec doubled i =
+          i + 1 < String.length name && ((name.[i] = '_' && name.[i + 1] = '_') || doubled (i + 1))
+        in
+        if
+          String.exists (fun c -> c >= 'a' && c <= 'z') name
+          || (String.length name > 0 && (name.[0] = '_' || name.[String.length name - 1] = '_'))
+          || doubled 0
+        then
+          warn ~span:declaration.binding_name_span
+            (Printf.sprintf
+               "constant name '%s' does not follow the GEMlang SCREAMING_SNAKE_CASE standard" name);
+        let typ =
+          match declaration.binding_type with
+          | Some typ -> Opal_types.Primitive typ
+          | None -> Opal_types.Variable (fresh ())
+        in
+        let binding =
+          {
+            local_id = fresh_local_id ();
+            local_name = declaration.binding_name;
+            local_kind = Constant;
+            local_type = typ;
+            initialized = true;
+            assigned = false;
+            used = false;
+            local_span = declaration.binding_name_span;
+            is_parameter = false;
+            constant_value = Option.map fold_integer_constant declaration.binding_initializer;
+            constant_state = 0;
+          }
+        in
+        all_locals := binding :: !all_locals;
+        Hashtbl.add global_constants declaration.binding_name binding)
+    constants;
   ()

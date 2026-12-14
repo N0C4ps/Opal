@@ -9,6 +9,19 @@ permissions:
   contents: read
 
 jobs:
+  format:
+    name: Formatting
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.4
+      - name: Install Dune and ocamlformat
+        run: opam install dune ocamlformat.0.28.1 --yes
+      - name: Check formatting
+        run: opam exec -- dune build @fmt
+
   linux-elf-windows-pe:
     name: Linux ELF and Windows PE/COFF
     runs-on: ubuntu-24.04

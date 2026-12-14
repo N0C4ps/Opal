@@ -1,30 +1,34 @@
 let read path =
   let ic = open_in_bin path in
-  Fun.protect ~finally:(fun () -> close_in_noerr ic)
+  Fun.protect
+    ~finally:(fun () -> close_in_noerr ic)
     (fun () -> really_input_string ic (in_channel_length ic))
 
 let write path contents =
   let oc = open_out_bin path in
-  Fun.protect ~finally:(fun () -> close_out_noerr oc)
-    (fun () -> output_string oc contents)
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc contents)
 
 let require condition message = if not condition then failwith message
+
 let contains haystack needle =
   let h = String.length haystack and n = String.length needle in
   let rec loop i = i + n <= h && (String.sub haystack i n = needle || loop (i + 1)) in
   loop 0
+
 let status_code = function
   | Unix.WEXITED code -> code
   | Unix.WSIGNALED signal | Unix.WSTOPPED signal -> 128 + signal
 
 let run argv =
   let output = Filename.temp_file "opal-compatibility-" ".log" in
-  Fun.protect ~finally:(fun () -> try Sys.remove output with _ -> ()) (fun () ->
-    let fd = Unix.openfile output [Unix.O_WRONLY; Unix.O_TRUNC] 0o600 in
-    let pid = Unix.create_process argv.(0) argv Unix.stdin fd fd in
-    Unix.close fd;
-    let _, status = Unix.waitpid [] pid in
-    status_code status, read output)
+  Fun.protect
+    ~finally:(fun () -> try Sys.remove output with _ -> ())
+    (fun () ->
+      let fd = Unix.openfile output [ Unix.O_WRONLY; Unix.O_TRUNC ] 0o600 in
+      let pid = Unix.create_process argv.(0) argv Unix.stdin fd fd in
+      Unix.close fd;
+      let _, status = Unix.waitpid [] pid in
+      (status_code status, read output))
 
 let command_output argv =
   let code, output = run argv in
@@ -32,7 +36,7 @@ let command_output argv =
   String.trim output
 
 let tool name =
-  let code, _ = run [|"sh"; "-c"; "command -v \"$1\" >/dev/null"; "sh"; name|] in
+  let code, _ = run [| "sh"; "-c"; "command -v \"$1\" >/dev/null"; "sh"; name |] in
   require (code = 0) ("required compatibility tool is missing: " ^ name)
 
 let with_workspace f =
@@ -51,37 +55,72 @@ let with_workspace f =
     (fun () -> f root)
 
 let source_for path expected =
-  write path (Printf.sprintf
-    "fn signed_min(): i8 { return -128 }\nfn wide(): u128 { return 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF }\nfn pointer_sized(value: usize): usize { return value }\nfn signed_pointer_sized(value: isize): isize { return value }\nfn float32(): f32 { return 0x1.fp3 }\nfn float64(): f64 { return 3.141592653589793 }\nfn nan_value(): f64 { return f64.NAN }\nfn infinity_value(): f32 { return f32.INFINITY }\nfn enabled(): bool { return true }\nfn rocket(): char { return '\\u{1F680}' }\nfn! no_value(): void { return }\nfn! consume_unit(unit: void): void { return }\nfn add_one(value: u8): u8 { return value + 1 }\nfn next(mut count: i32): i32 { count += 1 return count }\nfn combine(left: i32, right: i32): i32 { return left * 10 + right }\nfn touch(mut value: i32): void { value += 1 return }\nfn loop_sum(): i32 { var total = 0 @outer for item in 0..10 { while item == 2 { continue @outer } total += item } return total }\nfn nested_probe(): bool { const OFFSET: u8 = 40 fn add_offset(value: u8): u8 { return value + OFFSET } return add_offset(2) == 42 }\nfn conversion_probe(): bool { val signed: i16 = -129 val wide = signed to i32 val wrapped = signed wrap to u8 val clamped = signed saturate to u8 val raw = (1.0 to f32) bits to u32 val restored = raw bits to f32 val infinity = f64.INFINITY saturate to i32 var sequence: i32 = 0 val order = combine(next(mut sequence), next(mut sequence)) var changed: i32 = 0 touch(mut changed) return wide == -129 and wrapped == 127 and clamped == 0 and restored == 1.0 and infinity == 2147483647 and order == 12 and sequence == 2 and changed == 1 }\nconst LOOP_CHECK: bool = loop_sum() == 43\nfn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give true } break give false } if found and conversion_probe() and nested_probe() { var output: u8 = 0 while output < %d { output += 1 } return output } return 1 }\n" expected)
+  write path
+    (Printf.sprintf
+       "fn signed_min(): i8 { return -128 }\n\
+        fn wide(): u128 { return 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF }\n\
+        fn pointer_sized(value: usize): usize { return value }\n\
+        fn signed_pointer_sized(value: isize): isize { return value }\n\
+        fn float32(): f32 { return 0x1.fp3 }\n\
+        fn float64(): f64 { return 3.141592653589793 }\n\
+        fn nan_value(): f64 { return f64.NAN }\n\
+        fn infinity_value(): f32 { return f32.INFINITY }\n\
+        fn enabled(): bool { return true }\n\
+        fn rocket(): char { return '\\u{1F680}' }\n\
+        fn! no_value(): void { return }\n\
+        fn! consume_unit(unit: void): void { return }\n\
+        fn add_one(value: u8): u8 { return value + 1 }\n\
+        fn next(mut count: i32): i32 { count += 1 return count }\n\
+        fn combine(left: i32, right: i32): i32 { return left * 10 + right }\n\
+        fn touch(mut value: i32): void { value += 1 return }\n\
+        fn loop_sum(): i32 { var total = 0 @outer for item in 0..10 { while item == 2 { continue \
+        @outer } total += item } return total }\n\
+        fn nested_probe(): bool { const OFFSET: u8 = 40 fn add_offset(value: u8): u8 { return \
+        value + OFFSET } return add_offset(2) == 42 }\n\
+        fn conversion_probe(): bool { val signed: i16 = -129 val wide = signed to i32 val wrapped \
+        = signed wrap to u8 val clamped = signed saturate to u8 val raw = (1.0 to f32) bits to u32 \
+        val restored = raw bits to f32 val infinity = f64.INFINITY saturate to i32 var sequence: \
+        i32 = 0 val order = combine(next(mut sequence), next(mut sequence)) var changed: i32 = 0 \
+        touch(mut changed) return wide == -129 and wrapped == 127 and clamped == 0 and restored == \
+        1.0 and infinity == 2147483647 and order == 12 and sequence == 2 and changed == 1 }\n\
+        const LOOP_CHECK: bool = loop_sum() == 43\n\
+        fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
+        true } break give false } if found and conversion_probe() and nested_probe() { var output: \
+        u8 = 0 while output < %d { output += 1 } return output } return 1 }\n"
+       expected)
 
 let test_binaries opc root source target inspect =
   List.iter
     (fun expected ->
       source_for source expected;
       let binary = Filename.concat root (Printf.sprintf "opal-%d" expected) in
-      let args = [opc; "build"; "-O2"; "-o"; binary; source] in
-      let args = if target = "host" then args else [opc; "build"; "--target=" ^ target; "-O2"; "-o"; binary; source] in
+      let args = [ opc; "build"; "-O2"; "-o"; binary; source ] in
+      let args =
+        if target = "host" then args
+        else [ opc; "build"; "--target=" ^ target; "-O2"; "-o"; binary; source ]
+      in
       let code, detail = run (Array.of_list args) in
       require (code = 0 && Sys.file_exists binary) ("opc build failed: " ^ detail);
       inspect binary;
-      let actual, detail = run [|binary|] in
+      let actual, detail = run [| binary |] in
       require (actual = expected)
         (Printf.sprintf "expected exit code %d, got %d: %s" expected actual detail))
-    [0; 42; 255]
+    [ 0; 42; 255 ]
 
 let test_baremetal opc source target =
   List.iter
     (fun expected ->
       source_for source expected;
-      let code, detail = run [|opc; "run"; "--target=" ^ target; source|] in
+      let code, detail = run [| opc; "run"; "--target=" ^ target; source |] in
       require (code = expected)
         (Printf.sprintf "%s: expected exit code %d, got %d: %s" target expected code detail))
-    [0; 42; 255]
+    [ 0; 42; 255 ]
 
 let test_macos_x86_64_build opc root source output_dir =
   tool "clang";
   tool "file";
-  require (not (Sys.file_exists output_dir))
+  require
+    (not (Sys.file_exists output_dir))
     ("cross-build output directory already exists: " ^ output_dir);
   Unix.mkdir output_dir 0o755;
   let wrapper = Filename.concat root "clang-x86_64.sh" in
@@ -91,24 +130,22 @@ let test_macos_x86_64_build opc root source output_dir =
     (fun expected ->
       source_for source expected;
       let binary = Filename.concat output_dir (Printf.sprintf "opal-%d" expected) in
-      let code, detail =
-        run [|opc; "build"; "--clang"; wrapper; "-O2"; "-o"; binary; source|]
-      in
-      require (code = 0 && Sys.file_exists binary)
-        ("macOS x86_64 cross-link failed: " ^ detail);
-      let description = command_output [|"file"; binary|] in
-      require (contains description "Mach-O" && contains description "x86_64")
+      let code, detail = run [| opc; "build"; "--clang"; wrapper; "-O2"; "-o"; binary; source |] in
+      require (code = 0 && Sys.file_exists binary) ("macOS x86_64 cross-link failed: " ^ detail);
+      let description = command_output [| "file"; binary |] in
+      require
+        (contains description "Mach-O" && contains description "x86_64")
         ("expected x86_64 Mach-O executable, got: " ^ description))
-    [0; 42; 255]
+    [ 0; 42; 255 ]
 
 let test_windows opc root source =
   tool "clang";
   tool "wine";
   tool "x86_64-w64-mingw32-gcc";
   let gcc = "x86_64-w64-mingw32-gcc" in
-  let sysroot = command_output [|gcc; "-print-sysroot"|] in
-  let mingw_lib = Filename.dirname (command_output [|gcc; "-print-file-name=libmingw32.a"|]) in
-  let gcc_lib = Filename.dirname (command_output [|gcc; "-print-file-name=libgcc.a"|]) in
+  let sysroot = command_output [| gcc; "-print-sysroot" |] in
+  let mingw_lib = Filename.dirname (command_output [| gcc; "-print-file-name=libmingw32.a" |]) in
+  let gcc_lib = Filename.dirname (command_output [| gcc; "-print-file-name=libgcc.a" |]) in
   let sysroot =
     let mingw = Filename.concat sysroot "mingw" in
     if Sys.file_exists (Filename.concat mingw "lib") then mingw else sysroot
@@ -117,81 +154,92 @@ let test_windows opc root source =
   let wrapper = Filename.concat root "clang-windows.sh" in
   write wrapper
     ("#!/bin/sh\nexec clang --no-default-config --target=x86_64-w64-windows-gnu --sysroot="
-    ^ quote sysroot ^ " -fuse-ld=lld -L" ^ quote mingw_lib ^ " -L" ^ quote gcc_lib
-    ^ " -Wno-override-module \"$@\"\n");
+   ^ quote sysroot ^ " -fuse-ld=lld -L" ^ quote mingw_lib ^ " -L" ^ quote gcc_lib
+   ^ " -Wno-override-module \"$@\"\n");
   Unix.chmod wrapper 0o700;
   let wine_prefix = Filename.concat root "wine-prefix" in
   let run_wine binary =
-    let stdout = Filename.concat root "wine.stdout" and stderr = Filename.concat root "wine.stderr" in
-    let out_fd = Unix.openfile stdout [Unix.O_CREAT; Unix.O_TRUNC; Unix.O_WRONLY] 0o600 in
-    let err_fd = Unix.openfile stderr [Unix.O_CREAT; Unix.O_TRUNC; Unix.O_WRONLY] 0o600 in
-    let env = Unix.environment () |> Array.to_list
-      |> List.filter (fun x -> not (String.starts_with ~prefix:"WINEPREFIX=" x || String.starts_with ~prefix:"WINEDEBUG=" x))
-      |> fun xs -> Array.of_list (("WINEPREFIX=" ^ wine_prefix) :: ("WINEDEBUG=-all") :: xs) in
-    let pid = Unix.create_process_env "wine" [|"wine"; binary|] env Unix.stdin out_fd err_fd in
-    Unix.close out_fd; Unix.close err_fd;
+    let stdout = Filename.concat root "wine.stdout"
+    and stderr = Filename.concat root "wine.stderr" in
+    let out_fd = Unix.openfile stdout [ Unix.O_CREAT; Unix.O_TRUNC; Unix.O_WRONLY ] 0o600 in
+    let err_fd = Unix.openfile stderr [ Unix.O_CREAT; Unix.O_TRUNC; Unix.O_WRONLY ] 0o600 in
+    let env =
+      Unix.environment () |> Array.to_list
+      |> List.filter (fun x ->
+          not
+            (String.starts_with ~prefix:"WINEPREFIX=" x || String.starts_with ~prefix:"WINEDEBUG=" x))
+      |> fun xs -> Array.of_list (("WINEPREFIX=" ^ wine_prefix) :: "WINEDEBUG=-all" :: xs)
+    in
+    let pid = Unix.create_process_env "wine" [| "wine"; binary |] env Unix.stdin out_fd err_fd in
+    Unix.close out_fd;
+    Unix.close err_fd;
     let _, status = Unix.waitpid [] pid in
-    status_code status, read stdout, read stderr
+    (status_code status, read stdout, read stderr)
   in
   List.iter
     (fun expected ->
       source_for source expected;
       let binary = Filename.concat root (Printf.sprintf "windows-%d.exe" expected) in
-      let code, detail = run [|opc; "build"; "--clang"; wrapper; "-O2"; "-o"; binary; source|] in
-      require (code = 0 && Sys.file_exists binary) (Printf.sprintf "Windows link failed (opc exit %d): %s" code detail);
-      let file = command_output [|"file"; binary|] in
+      let code, detail = run [| opc; "build"; "--clang"; wrapper; "-O2"; "-o"; binary; source |] in
+      require
+        (code = 0 && Sys.file_exists binary)
+        (Printf.sprintf "Windows link failed (opc exit %d): %s" code detail);
+      let file = command_output [| "file"; binary |] in
       require (contains file "PE32") ("expected a PE/COFF executable, got: " ^ file);
-      let actual,_,err=run_wine binary in
+      let actual, _, err = run_wine binary in
       require (actual = expected)
         (Printf.sprintf "Wine: expected exit code %d, got %d: %s" expected actual err))
-    [0; 42; 255];
+    [ 0; 42; 255 ];
   write source "fn! main() { debug_print(\"windows = {}\\n\", 42) return 0 }\n";
-  let binary=Filename.concat root "windows-debug-print.exe" in
-  let code,detail=run [|opc;"build";"--clang";wrapper;"-O2";"-o";binary;source|] in
-  require(code=0 && Sys.file_exists binary)("Windows debug_print link failed: "^detail);
-  let code,output,err=run_wine binary in
-  require(code=0 && (output="windows = 42\n" || output="windows = 42\r\n"))
-    ("Windows debug_print output mismatch: "^output^err)
+  let binary = Filename.concat root "windows-debug-print.exe" in
+  let code, detail = run [| opc; "build"; "--clang"; wrapper; "-O2"; "-o"; binary; source |] in
+  require (code = 0 && Sys.file_exists binary) ("Windows debug_print link failed: " ^ detail);
+  let code, output, err = run_wine binary in
+  require
+    (code = 0 && (output = "windows = 42\n" || output = "windows = 42\r\n"))
+    ("Windows debug_print output mismatch: " ^ output ^ err)
 
 let main () =
-  if Array.length Sys.argv < 3 then failwith "usage: compatibility_tests PROFILE OPC [TARGET_OR_ARCH]";
+  if Array.length Sys.argv < 3 then
+    failwith "usage: compatibility_tests PROFILE OPC [TARGET_OR_ARCH]";
   let profile = Sys.argv.(1) and opc = Sys.argv.(2) in
   let arg n = if Array.length Sys.argv > n then Sys.argv.(n) else "" in
   require (Sys.file_exists opc) ("opc executable not found: " ^ opc);
   with_workspace (fun root ->
-    let source = Filename.concat root "program.op" in
-    match profile with
-    | "linux" ->
-        tool "file";
-        test_binaries opc root source "host" (fun binary ->
-          let file = command_output [|"file"; binary|] in
-          require (contains file "ELF")
-            ("expected ELF executable, got: " ^ file));
-        test_windows opc root source;
-        print_endline "Linux ELF and Windows PE/COFF via Wine passed"
-    | "macos" | "macos-arch" ->
-        let expected_arch = if profile = "macos-arch" then arg 3 else "" in
-        if expected_arch <> "" then (
-          let actual = command_output [|"uname"; "-m"|] in
-          let actual = if actual = "aarch64" then "arm64" else actual in
-          require (actual = expected_arch) (Printf.sprintf "expected architecture %s, got %s" expected_arch actual));
-        test_binaries opc root source "host" (fun binary ->
-          let file = command_output [|"file"; binary|] in
-          require (contains file "Mach-O")
-            ("expected Mach-O executable, got: " ^ file));
-        print_endline "macOS Mach-O execution passed"
-    | "macos-x86_64-build" ->
-        let output_dir = arg 3 in
-        require (output_dir <> "") "macos-x86_64-build profile requires an output directory";
-        test_macos_x86_64_build opc root source output_dir;
-        print_endline "macOS x86_64 Mach-O cross-build passed"
-    | "baremetal" ->
-        let target = arg 3 in
-        require (target <> "") "baremetal profile requires a target";
-        test_baremetal opc source target;
-        print_endline (target ^ " QEMU execution passed")
-    | _ -> failwith ("unknown compatibility profile: " ^ profile))
+      let source = Filename.concat root "program.op" in
+      match profile with
+      | "linux" ->
+          tool "file";
+          test_binaries opc root source "host" (fun binary ->
+              let file = command_output [| "file"; binary |] in
+              require (contains file "ELF") ("expected ELF executable, got: " ^ file));
+          test_windows opc root source;
+          print_endline "Linux ELF and Windows PE/COFF via Wine passed"
+      | "macos" | "macos-arch" ->
+          let expected_arch = if profile = "macos-arch" then arg 3 else "" in
+          (if expected_arch <> "" then
+             let actual = command_output [| "uname"; "-m" |] in
+             let actual = if actual = "aarch64" then "arm64" else actual in
+             require (actual = expected_arch)
+               (Printf.sprintf "expected architecture %s, got %s" expected_arch actual));
+          test_binaries opc root source "host" (fun binary ->
+              let file = command_output [| "file"; binary |] in
+              require (contains file "Mach-O") ("expected Mach-O executable, got: " ^ file));
+          print_endline "macOS Mach-O execution passed"
+      | "macos-x86_64-build" ->
+          let output_dir = arg 3 in
+          require (output_dir <> "") "macos-x86_64-build profile requires an output directory";
+          test_macos_x86_64_build opc root source output_dir;
+          print_endline "macOS x86_64 Mach-O cross-build passed"
+      | "baremetal" ->
+          let target = arg 3 in
+          require (target <> "") "baremetal profile requires a target";
+          test_baremetal opc source target;
+          print_endline (target ^ " QEMU execution passed")
+      | _ -> failwith ("unknown compatibility profile: " ^ profile))
 
 let () =
-  try main () with
-  | Failure message -> prerr_endline ("compatibility test failed: " ^ message); exit 1
+  try main ()
+  with Failure message ->
+    prerr_endline ("compatibility test failed: " ^ message);
+    exit 1

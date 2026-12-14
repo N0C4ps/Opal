@@ -13,7 +13,9 @@ let c_format format arguments =
       List.iter
         (function
           | Opal_debug_format.Text text ->
-              String.iter (fun c -> if c = '%' then Buffer.add_string b "%%" else Buffer.add_char b c) text
+              String.iter
+                (fun c -> if c = '%' then Buffer.add_string b "%%" else Buffer.add_char b c)
+                text
           | Opal_debug_format.Hole ->
               let typ = Opal_ir.expression_type (List.nth arguments !index) in
               incr index;
@@ -39,7 +41,9 @@ let register_formats formats module_ =
     module_
 
 let uses_read module_ =
-  Opal_ir_walk.exists_in_module ~expression:(function Opal_ir.Debug_read_i32 _ -> true | _ -> false) module_
+  Opal_ir_walk.exists_in_module
+    ~expression:(function Opal_ir.Debug_read_i32 _ -> true | _ -> false)
+    module_
 
 let uses_any module_ =
   Opal_ir_walk.exists_in_module
@@ -51,19 +55,24 @@ let print (st : State.t) ~evaluate format (arguments : Opal_ir.expression list) 
   let out = st.out in
   let global_pointer name length =
     let pointer = State.fresh st in
-    instruction out "%s = getelementptr inbounds [%d x i8], ptr %s, i64 0, i64 0" pointer length name;
+    instruction out "%s = getelementptr inbounds [%d x i8], ptr %s, i64 0, i64 0" pointer length
+      name;
     pointer
   in
   let text = c_format format arguments in
   let format_pointer =
-    global_pointer (Opal_llvm_runtime.debug_format_name st.debug_formats text) (String.length text + 1)
+    global_pointer
+      (Opal_llvm_runtime.debug_format_name st.debug_formats text)
+      (String.length text + 1)
   in
   (* Every value is widened to what printf's variadic conversions read. *)
   let widen_integer ~signed width (value : operand) =
     if width = 64 then "i64 " ^ value.name
     else begin
       let dst = State.fresh st in
-      instruction out "%s = %s i%d %s to i64" dst (if signed then "sext" else "zext") width value.name;
+      instruction out "%s = %s i%d %s to i64" dst
+        (if signed then "sext" else "zext")
+        width value.name;
       "i64 " ^ dst
     end
   in
@@ -92,7 +101,9 @@ let print (st : State.t) ~evaluate format (arguments : Opal_ir.expression list) 
         | _ -> failwith "unsupported debug_print argument type")
       arguments
   in
-  let parameters = "ptr " ^ format_pointer ^ if rendered = [] then "" else ", " ^ String.concat ", " rendered in
+  let parameters =
+    "ptr " ^ format_pointer ^ if rendered = [] then "" else ", " ^ String.concat ", " rendered
+  in
   instruction out "call i32 (ptr, ...) @printf(%s)" parameters
 
 let read_i32 (st : State.t) =

@@ -3,7 +3,12 @@ open Opal_llvm_text
 module State = Opal_llvm_state
 
 (* Largest finite value and the infinities of a float type, as LLVM constants. *)
-type float_limits = { maximum : string; negative_maximum : string; infinity : string; negative_infinity : string }
+type float_limits = {
+  maximum : string;
+  negative_maximum : string;
+  infinity : string;
+  negative_infinity : string;
+}
 
 let float_limits target_type =
   if target_type = Opal_ir.F32 then
@@ -11,7 +16,8 @@ let float_limits target_type =
       maximum = float_constant Opal_ir.F32 "3.40282346638528859811704183484516925440e38";
       negative_maximum = float_constant Opal_ir.F32 "-3.40282346638528859811704183484516925440e38";
       infinity = Printf.sprintf "0x%016LX" (Int64.bits_of_float (Int32.float_of_bits 0x7f800000l));
-      negative_infinity = Printf.sprintf "0x%016LX" (Int64.bits_of_float (Int32.float_of_bits 0xff800000l));
+      negative_infinity =
+        Printf.sprintf "0x%016LX" (Int64.bits_of_float (Int32.float_of_bits 0xff800000l));
     }
   else
     {
@@ -22,7 +28,8 @@ let float_limits target_type =
     }
 
 (* Emits the conversion of [value] from [source_type] to [target_type] under [policy]. *)
-let convert (st : State.t) (policy : Opal_ir.conversion_policy) ~source_type ~target_type (value : operand) =
+let convert (st : State.t) (policy : Opal_ir.conversion_policy) ~source_type ~target_type
+    (value : operand) =
   let target = st.target in
   let out = st.out in
   let source = value.name in
@@ -31,7 +38,9 @@ let convert (st : State.t) (policy : Opal_ir.conversion_policy) ~source_type ~ta
   let source_width = type_width target source_type in
   let destination_width = type_width target target_type in
   let dst = State.fresh st in
-  let simple opcode from_type v to_type = instruction out "%s = %s %s %s to %s" dst opcode from_type v to_type in
+  let simple opcode from_type v to_type =
+    instruction out "%s = %s %s %s to %s" dst opcode from_type v to_type
+  in
   let signed_source = signed_type source_type in
   let cast_numeric () =
     if source_llvm = destination_llvm then source
@@ -40,11 +49,16 @@ let convert (st : State.t) (policy : Opal_ir.conversion_policy) ~source_type ~ta
       || (source_type = Opal_ir.Char && integer_type target_type)
       || (integer_type source_type && target_type = Opal_ir.Char)
     then begin
-      let opcode = if source_width > destination_width then "trunc" else if signed_source then "sext" else "zext" in
+      let opcode =
+        if source_width > destination_width then "trunc"
+        else if signed_source then "sext"
+        else "zext"
+      in
       simple opcode source_llvm source destination_llvm;
       dst
     end
-    else if (source_type = Opal_ir.Bool || source_type = Opal_ir.Char) && integer_type target_type then begin
+    else if (source_type = Opal_ir.Bool || source_type = Opal_ir.Char) && integer_type target_type
+    then begin
       simple "zext" source_llvm source destination_llvm;
       dst
     end
@@ -56,18 +70,24 @@ let convert (st : State.t) (policy : Opal_ir.conversion_policy) ~source_type ~ta
       compare_floats out ~dst "one" source_llvm source "0.0";
       dst
     end
-    else if integer_type source_type || source_type = Opal_ir.Char || source_type = Opal_ir.Bool then begin
+    else if integer_type source_type || source_type = Opal_ir.Char || source_type = Opal_ir.Bool
+    then begin
       simple (if signed_source then "sitofp" else "uitofp") source_llvm source destination_llvm;
       dst
     end
     else if float_type source_type && float_type target_type then begin
-      simple (if source_width < destination_width then "fpext" else "fptrunc") source_llvm source destination_llvm;
+      simple
+        (if source_width < destination_width then "fpext" else "fptrunc")
+        source_llvm source destination_llvm;
       dst
     end
     else if
-      (float_type source_type && integer_type target_type) || (float_type source_type && target_type = Opal_ir.Char)
+      (float_type source_type && integer_type target_type)
+      || (float_type source_type && target_type = Opal_ir.Char)
     then begin
-      simple (if signed_type target_type then "fptosi" else "fptoui") source_llvm source destination_llvm;
+      simple
+        (if signed_type target_type then "fptosi" else "fptoui")
+        source_llvm source destination_llvm;
       dst
     end
     else failwith "unsupported numeric conversion in LLVM backend"
@@ -86,7 +106,8 @@ let convert (st : State.t) (policy : Opal_ir.conversion_policy) ~source_type ~ta
       match target_type with
       | Opal_ir.Signed _ | Opal_ir.Isize ->
           let bits = destination_width in
-          ("-" ^ Opal_integer.power_of_two (bits - 1), Opal_integer.subtract_one (Opal_integer.power_of_two (bits - 1)))
+          ( "-" ^ Opal_integer.power_of_two (bits - 1),
+            Opal_integer.subtract_one (Opal_integer.power_of_two (bits - 1)) )
       | _ -> ("0", Opal_integer.subtract_one (Opal_integer.power_of_two destination_width))
     in
     compare_integers out ~dst:low "slt" wide extended low_value;
@@ -115,16 +136,20 @@ let convert (st : State.t) (policy : Opal_ir.conversion_policy) ~source_type ~ta
     let positive_clamp = State.fresh st in
     let infinity_clamp = State.fresh st in
     compare_floats out ~dst:positive_infinity "oeq" destination_llvm converted limits.infinity;
-    compare_floats out ~dst:negative_infinity_test "oeq" destination_llvm converted limits.negative_infinity;
+    compare_floats out ~dst:negative_infinity_test "oeq" destination_llvm converted
+      limits.negative_infinity;
     select out ~dst:positive_clamp positive_infinity destination_llvm limits.maximum converted;
-    select out ~dst:infinity_clamp negative_infinity_test destination_llvm limits.negative_maximum positive_clamp;
+    select out ~dst:infinity_clamp negative_infinity_test destination_llvm limits.negative_maximum
+      positive_clamp;
     infinity_clamp
   in
   let saturate_float_to_float () =
     let converted =
       if source_type = target_type then source
       else begin
-        simple (if source_width < destination_width then "fpext" else "fptrunc") source_llvm source destination_llvm;
+        simple
+          (if source_width < destination_width then "fpext" else "fptrunc")
+          source_llvm source destination_llvm;
         dst
       end
     in
@@ -137,22 +162,26 @@ let convert (st : State.t) (policy : Opal_ir.conversion_policy) ~source_type ~ta
     let limits = float_limits target_type in
     compare_floats out ~dst:nan "uno" destination_llvm converted converted;
     compare_floats out ~dst:positive_infinity "oeq" destination_llvm converted limits.infinity;
-    compare_floats out ~dst:negative_infinity_test "oeq" destination_llvm converted limits.negative_infinity;
+    compare_floats out ~dst:negative_infinity_test "oeq" destination_llvm converted
+      limits.negative_infinity;
     select out ~dst:positive_clamp positive_infinity destination_llvm limits.maximum converted;
-    select out ~dst:infinity_clamp negative_infinity_test destination_llvm limits.negative_maximum positive_clamp;
+    select out ~dst:infinity_clamp negative_infinity_test destination_llvm limits.negative_maximum
+      positive_clamp;
     select out ~dst:clamped_nan nan destination_llvm "0.0" infinity_clamp;
     clamped_nan
   in
   let saturate_integer_to_float () =
     let converted = State.fresh st in
-    instruction out "%s = %s %s %s to %s" converted (if signed_source then "sitofp" else "uitofp") source_llvm source
-      destination_llvm;
+    instruction out "%s = %s %s %s to %s" converted
+      (if signed_source then "sitofp" else "uitofp")
+      source_llvm source destination_llvm;
     clamp_infinities converted
   in
   let result =
     match policy with
     | Opal_ir.Safe_conversion | Opal_ir.Wrap_conversion | Opal_ir.Bits_conversion ->
-        if policy = Opal_ir.Bits_conversion && (float_type source_type || float_type target_type) then
+        if policy = Opal_ir.Bits_conversion && (float_type source_type || float_type target_type)
+        then
           if source_type = target_type then source
           else begin
             simple "bitcast" source_llvm source destination_llvm;
