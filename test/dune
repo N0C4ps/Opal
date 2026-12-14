@@ -35,3 +35,33 @@
   (glob_files diagnostics/*))
  (action
   (run %{test} %{exe:../src/opc.exe} diagnostics)))
+
+; The freestanding runtime is compiled for the host under a different symbol prefix and compared
+; with the host's own arithmetic on random and edge-case inputs.
+
+(rule
+ (alias runtest)
+ (deps
+  runtime/runtime_fuzz.c
+  ../src/backend/runtime/opal_runtime.c)
+ (action
+  (progn
+   (run
+    clang
+    -O2
+    -ffreestanding
+    -fno-builtin
+    -DRT_PREFIX=t__
+    -c
+    ../src/backend/runtime/opal_runtime.c
+    -o
+    opal_runtime_host.o)
+   (run
+    clang
+    -O2
+    runtime/runtime_fuzz.c
+    opal_runtime_host.o
+    -lm
+    -o
+    runtime_fuzz.exe)
+   (system ./runtime_fuzz.exe))))

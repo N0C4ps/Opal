@@ -75,7 +75,7 @@ let x86_linker_script =
    }\n"
 
 let x86_startup =
-  ".section .multiboot\n\
+  ".section .multiboot,\"a\"\n\
    .align 4\n\
    .long 0x1BADB002\n\
    .long 0x00000003\n\
@@ -159,6 +159,9 @@ let aarch64_startup =
    .globl _start\n\
    .type _start,%function\n\
    _start:\n\
+  \  mov x9, #0x300000\n\
+  \  msr cpacr_el1, x9\n\
+  \  isb\n\
   \  ldr x9, =__opal_stack_top\n\
   \  mov sp, x9\n\
   \  bl opal_entry\n\
@@ -361,7 +364,8 @@ let link_llvm ?(target = Opal_target.Hosted) ~clang ~optimization ~output ir =
     match target_profile target with
     | None -> []
     | Some profile -> (
-        [ Filename.temp_file "opal-start-" ".S" ]
+        [ Filename.temp_file "opal-start-" ".S"; Filename.temp_file "opal-runtime-" ".c";
+          Filename.temp_file "opal-runtime-" ".o" ]
         @
         match profile.script with
         | None -> []
@@ -371,26 +375,41 @@ let link_llvm ?(target = Opal_target.Hosted) ~clang ~optimization ~output ir =
     ~finally:(fun () ->
       List.iter (fun path -> try Sys.remove path with _ -> ()) (ll :: extra_files))
     (fun () ->
-      write_file ll
-        (if target = Opal_target.Hosted then Opal_clang.with_host_triple clang ir else ir);
       let status =
         match (target_profile target, extra_files) with
         | None, [] ->
+            write_file ll (Opal_clang.with_host_triple clang ir);
             run [| clang; "-x"; "ir"; ll; "-O" ^ string_of_int optimization; "-o"; output |]
-        | Some profile, startup :: _ ->
+        | Some profile, startup :: runtime_source :: runtime_object :: rest ->
+            let win64 = target = Opal_target.X86_64_qemu_uefi
+            and arm = target = Opal_target.Armv7_qemu_virt in
+            write_file ll (ir ^ Opal_baremetal_runtime.wrappers ~win64 ~arm);
             write_file startup profile.startup;
-            let script_args =
-              match (profile.script, List.rev extra_files) with
-              | Some contents, script :: _ ->
-                  write_file script contents;
-                  [ "-Wl,-T," ^ script ]
-              | _ -> []
+            write_file runtime_source Opal_baremetal_runtime.c_source;
+            let compiled =
+              run
+                (Array.of_list
+                   ((clang
+                    :: List.filter
+                         (fun argument -> not (String.starts_with ~prefix:"-fuse-ld" argument))
+                         profile.clang_args)
+                   @ Opal_baremetal_runtime.c_flags
+                   @ [ runtime_source; "-o"; runtime_object ]))
             in
-            let arguments =
-              profile.clang_args @ script_args @ profile.link_args
-              @ [ ll; startup; "-O" ^ string_of_int optimization; "-o"; output ]
-            in
-            run (Array.of_list (clang :: arguments))
+            if compiled <> 0 then compiled
+            else
+              let script_args =
+                match (profile.script, rest) with
+                | Some contents, script :: _ ->
+                    write_file script contents;
+                    [ "-Wl,-T," ^ script ]
+                | _ -> []
+              in
+              let arguments =
+                profile.clang_args @ script_args @ profile.link_args
+                @ [ ll; startup; runtime_object; "-O" ^ string_of_int optimization; "-o"; output ]
+              in
+              run (Array.of_list (clang :: arguments))
         | _ -> 2
       in
       if status <> 0 then Opal_clang.explain_failure clang;

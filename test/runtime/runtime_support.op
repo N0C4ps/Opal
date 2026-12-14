@@ -1,0 +1,94 @@
+fn! div32(a: i32, b: i32): i32 { return a / b }
+fn! rem32(a: i32, b: i32): i32 { return a % b }
+fn! udiv32(a: u32, b: u32): u32 { return a / b }
+fn! div64(a: i64, b: i64): i64 { return a / b }
+fn! rem64(a: i64, b: i64): i64 { return a % b }
+fn! udiv64(a: u64, b: u64): u64 { return a / b }
+fn! urem64(a: u64, b: u64): u64 { return a % b }
+fn! div128(a: i128, b: i128): i128 { return a / b }
+fn! rem128(a: i128, b: i128): i128 { return a % b }
+fn! udiv128(a: u128, b: u128): u128 { return a / b }
+fn! urem128(a: u128, b: u128): u128 { return a % b }
+fn! add32(a: f32, b: f32): f32 { return a + b }
+fn! sub32(a: f32, b: f32): f32 { return a - b }
+fn! mul32(a: f32, b: f32): f32 { return a * b }
+fn! div32f(a: f32, b: f32): f32 { return a / b }
+fn! add64(a: f64, b: f64): f64 { return a + b }
+fn! sub64(a: f64, b: f64): f64 { return a - b }
+fn! mul64(a: f64, b: f64): f64 { return a * b }
+fn! div64f(a: f64, b: f64): f64 { return a / b }
+fn! less32(a: f32, b: f32): bool { return a < b }
+fn! less64(a: f64, b: f64): bool { return a < b }
+fn! equal64(a: f64, b: f64): bool { return a == b }
+fn! widen(a: f32): f64 { return a to f64 }
+fn! narrow(a: f64): f32 { return a saturate to f32 }
+fn! f64_to_i32(a: f64): i32 { return a saturate to i32 }
+fn! f64_to_u32(a: f64): u32 { return a saturate to u32 }
+fn! f64_to_i64(a: f64): i64 { return a saturate to i64 }
+fn! f32_to_i64(a: f32): i64 { return a saturate to i64 }
+fn! f64_to_i128(a: f64): i128 { return a saturate to i128 }
+fn! f32_to_u128(a: f32): u128 { return a saturate to u128 }
+fn! i32_to_f32(a: i32): f32 { return a saturate to f32 }
+fn! i64_to_f64(a: i64): f64 { return a saturate to f64 }
+fn! u64_to_f32(a: u64): f32 { return a saturate to f32 }
+fn! i128_to_f64(a: i128): f64 { return a saturate to f64 }
+fn! u128_to_f32(a: u128): f32 { return a saturate to f32 }
+
+fn! integer_checks(): u8 {
+    if div32(-85, 5) != -17 { return 1 }
+    if rem32(-85, 8) != -5 { return 2 }
+    if udiv32(4000000000, 7) != 571428571 { return 3 }
+    if div64(-8500000000000, 100000) != -85000000 { return 4 }
+    if rem64(8500000000007, 100000) != 7 { return 5 }
+    if udiv64(0xFFFF_FFFF_FFFF_FFFF, 3) != 0x5555_5555_5555_5555 { return 6 }
+    if urem64(0xFFFF_FFFF_FFFF_FFFF, 10) != 5 { return 7 }
+    if div128(-0x10000000000000000000000, 0x1000000) != -0x10000000000000000 { return 8 }
+    if rem128(0x10000000000000000000007, 0x1000000) != 7 { return 9 }
+    if udiv128(0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF, 0x10000000000000000) != 0xFFFF_FFFF_FFFF_FFFF { return 10 }
+    if urem128(0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF, 1000) != 455 { return 11 }
+    return 0
+}
+
+fn! float_checks(): u8 {
+    if add32(1.5, 2.25) != 3.75 { return 20 }
+    if sub32(1.5, 2.25) != -0.75 { return 21 }
+    if mul32(1.5, 3.0) != 4.5 { return 22 }
+    if div32f(1.0, 4.0) != 0.25 { return 23 }
+    if add64(0.5, 0.25) != 0.75 { return 24 }
+    if sub64(1.0, 0.75) != 0.25 { return 25 }
+    if mul64(1.5, 1.5) != 2.25 { return 26 }
+    if div64f(3.0, 8.0) != 0.375 { return 27 }
+    if not less32(1.0, 2.0) { return 28 }
+    if less64(2.0, 1.0) { return 29 }
+    if equal64(f64.NAN, f64.NAN) { return 30 }
+    if widen(0.5) != 0.5 { return 31 }
+    if narrow(0.25) != 0.25 { return 32 }
+    return 0
+}
+
+fn! conversion_checks(): u8 {
+    if f64_to_i32(3.9) != 3 { return 40 }
+    if f64_to_i32(-3.9) != -3 { return 41 }
+    if f64_to_i32(1.0e30) != 2147483647 { return 42 }
+    if f64_to_u32(-5.0) != 0 { return 43 }
+    if f64_to_i64(1.0e10) != 10000000000 { return 44 }
+    if f32_to_i64(-2.5) != -2 { return 45 }
+    if f64_to_i128(1.0e20) != 100000000000000000000 { return 46 }
+    if f32_to_u128(65536.0) != 65536 { return 47 }
+    if i32_to_f32(-100) != -100.0 { return 48 }
+    if i64_to_f64(10000000000) != 1.0e10 { return 49 }
+    if u64_to_f32(16777216) != 16777216.0 { return 50 }
+    if i128_to_f64(100000000000000000000) != 1.0e20 { return 51 }
+    if u128_to_f32(65536) != 65536.0 { return 52 }
+    return 0
+}
+
+fn! main(): u8 {
+    val integers = integer_checks()
+    if integers != 0 { return integers }
+    val floats = float_checks()
+    if floats != 0 { return floats }
+    val conversions = conversion_checks()
+    if conversions != 0 { return conversions }
+    return 42
+}

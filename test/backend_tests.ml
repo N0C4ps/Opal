@@ -124,6 +124,9 @@ let () =
   in
   check (Opal_llvm_debug.uses_any nested) "walker missed a debug_print nested in a while and an if";
   check (not (Opal_llvm_debug.uses_read nested)) "walker invented a debug_read_i32";
+  (* An if without else whose only condition is provably false leaves no branch to lower. *)
+  let dead_if = "fn! main(): u8 {\n    if 1 > 2 { return 1 }\n    return 42\n}\n" in
+  check (build_and_run ~optimization:0 dead_if = Unix.WEXITED 42) "dead 'if' did not lower away";
   (* 'try to' is rejected by semantic analysis and must never reach lowering. *)
   let lowering_rejects_try =
     let span = Opal_span.point "test" { Opal_span.offset = 0; line = 1; column = 1 } in

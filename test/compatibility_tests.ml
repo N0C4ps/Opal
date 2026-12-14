@@ -123,6 +123,20 @@ let test_baremetal opc source target =
         (Printf.sprintf "%s: expected exit code %d, got %d: %s" target expected code detail))
     [ 0; 42; 255 ]
 
+(* Runs the runtime-support program, which needs the compiler support routines of each target
+   (soft-float, wide division, 128-bit conversions). It is built without optimization so that
+   clang cannot fold the operations away, and every helper is effectful for the same reason. *)
+let test_runtime_support opc target =
+  let source = "test/runtime/runtime_support.op" in
+  require (Sys.file_exists source) ("missing " ^ source ^ " (run from the repository root)");
+  List.iter
+    (fun optimization ->
+      let code, detail = run [| opc; "run"; optimization; "--target=" ^ target; source |] in
+      require (code = 42)
+        (Printf.sprintf "%s runtime support at %s: expected exit code 42, got %d: %s" target
+           optimization code detail))
+    [ "-O0"; "-O2" ]
+
 let test_macos_x86_64_build opc root source output_dir =
   tool "clang";
   tool "file";
@@ -242,6 +256,7 @@ let main () =
           let target = arg 3 in
           require (target <> "") "baremetal profile requires a target";
           test_baremetal opc source target;
+          test_runtime_support opc target;
           print_endline (target ^ " QEMU execution passed")
       | _ -> failwith ("unknown compatibility profile: " ^ profile))
 

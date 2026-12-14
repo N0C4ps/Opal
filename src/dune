@@ -15,3 +15,14 @@
  (modules opc)
  (public_name opc)
  (libraries opal_compiler unix))
+
+(rule
+ (targets opal_baremetal_runtime_source.ml)
+ (deps backend/runtime/opal_runtime.c)
+ (action
+  (with-stdout-to
+   %{targets}
+   (progn
+    (echo "let c = {opal_c|")
+    (cat backend/runtime/opal_runtime.c)
+    (echo "|opal_c}\n")))))

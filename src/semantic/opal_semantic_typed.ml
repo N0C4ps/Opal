@@ -205,8 +205,11 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                     local_span = d.binding_span;
                   };
               ]
-        | If_statement conditional ->
-            [ Typed_if_statement (typed_conditional conditional Void false) ]
+        | If_statement conditional -> (
+            (* Every branch was proven unreachable: nothing remains to execute. *)
+            match Conditional_table.find_opt reachable_conditional_branches conditional with
+            | Some [] -> []
+            | _ -> [ Typed_if_statement (typed_conditional conditional Void false) ])
         | Loop_statement loop -> [ Typed_loop_statement (typed_loop loop) ]
         | Break transfer ->
             [
