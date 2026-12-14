@@ -41,9 +41,7 @@
 
 (rule
  (alias runtest)
- (deps
-  runtime/runtime_fuzz.c
-  ../src/backend/runtime/opal_runtime.c)
+ (deps runtime/runtime_fuzz.c ../src/backend/runtime/opal_runtime.c)
  (action
   (progn
    (run

@@ -58,8 +58,7 @@ let divide_wrapper ~win64 (name, flags) =
   let ty = wide ~win64 in
   Printf.sprintf
     "define %s @%s(%s %%a, %s %%b) {\n\
-     %s%s\
-    \  %%out = alloca [2 x i64], align 8\n\
+     %s%s  %%out = alloca [2 x i64], align 8\n\
     \  call void @opal_int128_divide(i32 %d, i64 %%a.lo, i64 %%a.hi, i64 %%b.lo, i64 %%b.hi, ptr \
      %%out)\n\
      %s}\n"
@@ -74,8 +73,7 @@ let float_to_integer_wrapper ~win64 (name, is_double, is_signed) =
   in
   Printf.sprintf
     "define %s @%s(%s %%x) {\n\
-     %s\
-    \  %%out = alloca [2 x i64], align 8\n\
+     %s  %%out = alloca [2 x i64], align 8\n\
     \  call void @opal_float_to_int128(i64 %%bits, i32 %d, i32 %d, ptr %%out)\n\
      %s}\n"
     ty name float_ty bits (Bool.to_int is_double) (Bool.to_int is_signed) (join ~win64)
@@ -86,12 +84,13 @@ let integer_to_float_wrapper ~win64 (name, is_double, is_signed) =
   let result =
     if is_double then "  %float = bitcast i64 %bits to double\n  ret double %float\n"
     else
-      "  %narrow = trunc i64 %bits to i32\n  %float = bitcast i32 %narrow to float\n  ret float %float\n"
+      "  %narrow = trunc i64 %bits to i32\n\
+      \  %float = bitcast i32 %narrow to float\n\
+      \  ret float %float\n"
   in
   Printf.sprintf
     "define %s @%s(%s %%a) {\n\
-     %s\
-    \  %%bits = call i64 @opal_int128_to_float(i64 %%a.lo, i64 %%a.hi, i32 %d, i32 %d)\n\
+     %s  %%bits = call i64 @opal_int128_to_float(i64 %%a.lo, i64 %%a.hi, i32 %d, i32 %d)\n\
      %s}\n"
     float_ty name ty (split ~win64 "a") (Bool.to_int is_double) (Bool.to_int is_signed) result
 
@@ -113,13 +112,11 @@ let arm_divmod_wrapper (name, is_signed) =
 (* LLVM IR for the entry points that cannot be written in C, appended to the program's module. *)
 let wrappers ~win64 ~arm =
   let divides =
-    List.map
-      (divide_wrapper ~win64)
+    List.map (divide_wrapper ~win64)
       [ ("__udivti3", 0); ("__divti3", 1); ("__umodti3", 2); ("__modti3", 3) ]
   in
   let to_integer =
-    List.map
-      (float_to_integer_wrapper ~win64)
+    List.map (float_to_integer_wrapper ~win64)
       [
         ("__fixsfti", false, true);
         ("__fixunssfti", false, false);
@@ -128,8 +125,7 @@ let wrappers ~win64 ~arm =
       ]
   in
   let to_float =
-    List.map
-      (integer_to_float_wrapper ~win64)
+    List.map (integer_to_float_wrapper ~win64)
       [
         ("__floattisf", false, true);
         ("__floatuntisf", false, false);
@@ -138,7 +134,8 @@ let wrappers ~win64 ~arm =
       ]
   in
   let arm_wrappers =
-    if arm then List.map arm_divmod_wrapper [ ("__aeabi_ldivmod", true); ("__aeabi_uldivmod", false) ]
+    if arm then
+      List.map arm_divmod_wrapper [ ("__aeabi_ldivmod", true); ("__aeabi_uldivmod", false) ]
     else []
   in
   "\n" ^ declarations ^ "\n" ^ String.concat "\n" (divides @ to_integer @ to_float @ arm_wrappers)

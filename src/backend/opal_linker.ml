@@ -364,8 +364,11 @@ let link_llvm ?(target = Opal_target.Hosted) ~clang ~optimization ~output ir =
     match target_profile target with
     | None -> []
     | Some profile -> (
-        [ Filename.temp_file "opal-start-" ".S"; Filename.temp_file "opal-runtime-" ".c";
-          Filename.temp_file "opal-runtime-" ".o" ]
+        [
+          Filename.temp_file "opal-start-" ".S";
+          Filename.temp_file "opal-runtime-" ".c";
+          Filename.temp_file "opal-runtime-" ".o";
+        ]
         @
         match profile.script with
         | None -> []
@@ -389,10 +392,10 @@ let link_llvm ?(target = Opal_target.Hosted) ~clang ~optimization ~output ir =
             let compiled =
               run
                 (Array.of_list
-                   ((clang
+                   (clang
                     :: List.filter
                          (fun argument -> not (String.starts_with ~prefix:"-fuse-ld" argument))
-                         profile.clang_args)
+                         profile.clang_args
                    @ Opal_baremetal_runtime.c_flags
                    @ [ runtime_source; "-o"; runtime_object ]))
             in

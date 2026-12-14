@@ -409,10 +409,7 @@ let install (ctx : Opal_semantic_context.t) =
                 (fun mutable_id (_, local_name, _, _) ->
                   List.iteri
                     (fun i (is_mutable, value) ->
-                      if
-                        (not is_mutable)
-                        && List.mem mutable_id (referenced_locals value)
-                      then
+                      if (not is_mutable) && List.mem mutable_id (referenced_locals value) then
                         report ~code:"S0043"
                           ~span:(expression_span argument_array.(i))
                           ~notes:
