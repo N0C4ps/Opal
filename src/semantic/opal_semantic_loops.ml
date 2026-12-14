@@ -68,52 +68,13 @@ let install (ctx : Opal_semantic_context.t) =
         | Call _ when compile_time_argument environment condition ->
             ignore (with_constant (fun () -> expression caller environment condition))
         | _ -> ());
-        let rec evaluate_bool = function
-          | Boolean (value, _) -> Some value
-          | Grouped (value, _) -> evaluate_bool value
-          | Name _ as value ->
-              Option.bind (Expression_table.find_opt constant_references value) evaluate_bool
-          | Unary (Logical_not, value, _) -> Option.map not (evaluate_bool value)
-          | Binary node when node.operator = Logical_and -> (
-              match evaluate_bool node.left with
-              | Some false -> Some false
-              | Some true -> evaluate_bool node.right
-              | None -> None)
-          | Binary node when node.operator = Logical_or -> (
-              match evaluate_bool node.left with
-              | Some true -> Some true
-              | Some false -> evaluate_bool node.right
-              | None -> None)
-          | Binary node
-            when List.mem node.operator
-                   [ Equal; Not_equal; Less_than; Less_equal; Greater_than; Greater_equal ] -> (
-              let value expr =
-                match fold_integer_constant expr with
-                | Integer literal -> Some (literal.negative, Opal_integer.literal_value literal)
-                | _ -> None
-              in
-              match (value node.left, value node.right) with
-              | Some (ln, lv), Some (rn, rv) ->
-                  let cmp =
-                    if ln <> rn then if ln then -1 else 1
-                    else
-                      let c = Opal_integer.compare lv rv in
-                      if ln then -c else c
-                  in
-                  Some
-                    (match node.operator with
-                    | Equal -> cmp = 0
-                    | Not_equal -> cmp <> 0
-                    | Less_than -> cmp < 0
-                    | Less_equal -> cmp <= 0
-                    | Greater_than -> cmp > 0
-                    | Greater_equal -> cmp >= 0
-                    | _ -> false)
-              | _ ->
-                  Option.bind
-                    (Expression_table.find_opt constant_references condition)
-                    evaluate_bool)
-          | _ -> Option.bind (Expression_table.find_opt constant_references condition) evaluate_bool
+        let evaluate_bool =
+          Opal_semantic_condition_eval.evaluate
+            ~lookup:(fun expression -> Expression_table.find_opt constant_references expression)
+            ~integer:(fun expr ->
+              match fold_integer_constant expr with
+              | Integer literal -> Some (literal.negative, Opal_integer.literal_value literal)
+              | _ -> None)
         in
         static_condition := evaluate_bool condition
     | For_loop range ->
@@ -189,12 +150,7 @@ let install (ctx : Opal_semantic_context.t) =
         (match (start_value, end_value, step_value) with
         | Some (sn, sv), Some (en, ev), Some (pn, _pv) ->
             static_range_known := true;
-            let compare_signed (an, av) (bn, bv) =
-              if an <> bn then if an then -1 else 1
-              else
-                let c = Opal_integer.compare av bv in
-                if an then -c else c
-            in
+            let compare_signed = Opal_semantic_condition_eval.compare_signed in
             let direction = if pn then -1 else 1 in
             let comparison = compare_signed (sn, sv) (en, ev) in
             static_empty :=

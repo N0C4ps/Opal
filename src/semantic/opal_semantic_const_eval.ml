@@ -61,51 +61,16 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
         | Call (fn, args, sp) -> Call (fn, List.map substitute args, sp)
         | other -> other
       in
-      let rec evaluate_condition = function
-        | Boolean (value, _) -> Some value
-        | Grouped (value, _) -> evaluate_condition value
-        | Unary (Logical_not, value, _) -> Option.map not (evaluate_condition value)
-        | Binary node when node.operator = Logical_and -> (
-            match evaluate_condition node.left with
-            | Some false -> Some false
-            | Some true -> evaluate_condition node.right
-            | None -> None)
-        | Binary node when node.operator = Logical_or -> (
-            match evaluate_condition node.left with
-            | Some true -> Some true
-            | Some false -> evaluate_condition node.right
-            | None -> None)
-        | Binary node
-          when List.mem node.operator
-                 [ Equal; Not_equal; Less_than; Less_equal; Greater_than; Greater_equal ] -> (
-            let a = fold_integer_constant (substitute node.left)
-            and b = fold_integer_constant (substitute node.right) in
-            match (a, b) with
-            | Integer x, Integer y ->
-                let cmp =
-                  if x.negative <> y.negative then if x.negative then -1 else 1
-                  else
-                    let c =
-                      Opal_integer.compare (Opal_integer.literal_value x)
-                        (Opal_integer.literal_value y)
-                    in
-                    if x.negative then -c else c
-                in
-                Some
-                  (match node.operator with
-                  | Equal -> cmp = 0
-                  | Not_equal -> cmp <> 0
-                  | Less_than -> cmp < 0
-                  | Less_equal -> cmp <= 0
-                  | Greater_than -> cmp > 0
-                  | Greater_equal -> cmp >= 0
-                  | _ -> false)
+      let evaluate_condition condition =
+        Opal_semantic_condition_eval.evaluate
+          ~lookup:(function
+            | Name (name, _) -> Option.bind (Hashtbl.find_opt !active_values name) ( ! )
             | _ -> None)
-        | Name (name, _) -> (
-            match Hashtbl.find_opt !active_values name with
-            | Some value -> Option.bind !value evaluate_condition
-            | None -> None)
-        | _ -> None
+          ~integer:(fun expr ->
+            match fold_integer_constant (substitute expr) with
+            | Integer literal -> Some (literal.negative, Opal_integer.literal_value literal)
+            | _ -> None)
+          condition
       in
       let rec evaluate_expression local_values expr_value =
         tick ();
@@ -303,12 +268,7 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
               | _ -> None
             in
             let range_continue inclusive current last step =
-              let compare (an, av) (bn, bv) =
-                if an <> bn then if an then -1 else 1
-                else
-                  let c = Opal_integer.compare av bv in
-                  if an then -c else c
-              in
+              let compare = Opal_semantic_condition_eval.compare_signed in
               let c = compare current last in
               if snd step = "0" then false
               else if fst step then if inclusive then c >= 0 else c > 0

@@ -28,10 +28,8 @@ let check (ctx : Opal_semantic_context.t) =
           let compare_signed a b =
             let negative x = String.length x > 0 && x.[0] = '-' in
             let magnitude x = if negative x then String.sub x 1 (String.length x - 1) else x in
-            if negative a <> negative b then if negative a then -1 else 1
-            else
-              let order = Opal_integer.compare (magnitude a) (magnitude b) in
-              if negative a then -order else order
+            Opal_semantic_condition_eval.compare_signed (negative a, magnitude a)
+              (negative b, magnitude b)
           in
           compare_signed sl dl >= 0 && compare_signed sh dh <= 0
       | _, Some _ when source = Bool -> true

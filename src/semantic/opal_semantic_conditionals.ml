@@ -99,70 +99,14 @@ let install (ctx : Opal_semantic_context.t) =
           | _ -> None)
       | _ -> None
     in
-    let rec bool_constant expression =
-      match expression with
-      | Boolean (value, _) -> Some value
-      | Grouped (inner, _) -> bool_constant inner
-      | Unary (Logical_not, inner, _) -> Option.map not (bool_constant inner)
-      | Name _ as name ->
-          Option.bind (Expression_table.find_opt constant_references name) bool_constant
-      | Binary node -> (
-          match node.operator with
-          | Logical_and -> (
-              match bool_constant node.left with
-              | Some false -> Some false
-              | Some true -> bool_constant node.right
-              | None -> None)
-          | Logical_or -> (
-              match bool_constant node.left with
-              | Some true -> Some true
-              | Some false -> bool_constant node.right
-              | None -> None)
-          | Equal | Not_equal | Less_than | Less_equal | Greater_than | Greater_equal -> (
-              let integer expr =
-                match fold_integer_constant expr with
-                | Integer literal -> Some (literal.negative, Opal_integer.literal_value literal)
-                | _ -> None
-              in
-              match (integer node.left, integer node.right) with
-              | Some (ln, lv), Some (rn, rv) ->
-                  let cmp =
-                    if ln <> rn then if ln then -1 else 1
-                    else
-                      let c = Opal_integer.compare lv rv in
-                      if ln then -c else c
-                  in
-                  Some
-                    (match node.operator with
-                    | Equal -> cmp = 0
-                    | Not_equal -> cmp <> 0
-                    | Less_than -> cmp < 0
-                    | Less_equal -> cmp <= 0
-                    | Greater_than -> cmp > 0
-                    | Greater_equal -> cmp >= 0
-                    | _ -> false)
-              | _ -> (
-                  match (floating_constant node.left, floating_constant node.right) with
-                  | Some left, Some right ->
-                      let unordered =
-                        classify_float left = FP_nan || classify_float right = FP_nan
-                      in
-                      Some
-                        (if unordered then node.operator = Not_equal
-                         else
-                           match node.operator with
-                           | Equal -> left = right
-                           | Not_equal -> left <> right
-                           | Less_than -> left < right
-                           | Less_equal -> left <= right
-                           | Greater_than -> left > right
-                           | Greater_equal -> left >= right
-                           | _ -> false)
-                  | _ -> None))
+    let bool_constant =
+      Opal_semantic_condition_eval.evaluate
+        ~lookup:(fun expression -> Expression_table.find_opt constant_references expression)
+        ~integer:(fun expr ->
+          match fold_integer_constant expr with
+          | Integer literal -> Some (literal.negative, Opal_integer.literal_value literal)
           | _ -> None)
-      | Call _ as call ->
-          Option.bind (Expression_table.find_opt constant_references call) bool_constant
-      | _ -> None
+        ~floating:floating_constant
     in
     let rec condition_key expression =
       match expression with

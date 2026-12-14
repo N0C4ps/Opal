@@ -83,9 +83,15 @@ let source_for path expected =
         i32 = 0 val order = combine(next(mut sequence), next(mut sequence)) var changed: i32 = 0 \
         touch(mut changed) return wide == -129 and wrapped == 127 and clamped == 0 and restored == \
         1.0 and infinity == 2147483647 and order == 12 and sequence == 2 and changed == 1 }\n\
+        fn quotient(left: i32): i32 { return left / 5 }\n\
+        fn remainder(left: i32): i32 { return left %% 8 }\n\
+        fn unsigned_quotient(left: u32): u32 { return left / 2 }\n\
+        fn arithmetic_probe(): bool { var total: i32 = 85 total /= 5 total %%= 5 return \
+        quotient(-85) == -17 and remainder(85) == 5 and unsigned_quotient(85) == 42 and \
+        total == 2 }\n\
         const LOOP_CHECK: bool = loop_sum() == 43\n\
         fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
-        true } break give false } if found and conversion_probe() and nested_probe() { var output: \
+        true } break give false } if found and conversion_probe() and arithmetic_probe() and nested_probe() { var output: \
         u8 = 0 while output < %d { output += 1 } return output } return 1 }\n"
        expected)
 
