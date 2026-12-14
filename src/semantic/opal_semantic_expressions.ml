@@ -309,16 +309,19 @@ let install (ctx : Opal_semantic_context.t) =
                      (Array.length callee.parameter_types)
                      (if Array.length callee.parameter_types = 1 then "" else "s")
                      (List.length args));
+              let argument_array = Array.of_list args in
+              let argument_type_array = Array.of_list argument_types in
+              let parameter_array = Array.of_list callee.declaration.parameters in
               let mutable_bindings = Hashtbl.create 4 in
               let mutable_arguments_seen = Hashtbl.create 4 in
               List.iteri
                 (fun i (mutable_argument, value) ->
                   if i < Array.length callee.parameter_types then begin
-                    let parameter = List.nth callee.declaration.parameters i in
-                    let arg_span = expression_span (List.nth args i) in
+                    let parameter = parameter_array.(i) in
+                    let arg_span = expression_span argument_array.(i) in
                     constrain ~code:"S0013" arg_span
                       (Printf.sprintf "argument %d to '%s'" (i + 1) name)
-                      (List.nth argument_types i)
+                      argument_type_array.(i)
                       (Opal_types.Variable callee.parameter_types.(i));
                     if mutable_argument <> parameter.mutable_parameter then
                       report ~code:"S0041" ~span:arg_span
@@ -405,13 +408,13 @@ let install (ctx : Opal_semantic_context.t) =
               Hashtbl.iter
                 (fun mutable_id (_, local_name, _, _) ->
                   List.iteri
-                    (fun i (_, value) ->
+                    (fun i (is_mutable, value) ->
                       if
-                        (not (match List.nth arguments i with true, _ -> true | _ -> false))
+                        (not is_mutable)
                         && List.mem mutable_id (referenced_locals value)
                       then
                         report ~code:"S0043"
-                          ~span:(expression_span (List.nth args i))
+                          ~span:(expression_span argument_array.(i))
                           ~notes:
                             [
                               Printf.sprintf "the mutable argument '%s' is supplied here" local_name;

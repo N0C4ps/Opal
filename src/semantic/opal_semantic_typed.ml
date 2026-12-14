@@ -21,6 +21,12 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     ctx
   in
   let fold_constant = Opal_constant_fold.make ~pointer_bits in
+  let local_index = Hashtbl.create 64 in
+  List.iter
+    (fun local ->
+      let key = (local.local_name, local.local_span, local.is_parameter) in
+      if not (Hashtbl.mem local_index key) then Hashtbl.add local_index key local)
+    !all_locals;
   let resolve variable =
     Option.value ~default:(Signed 32) (Opal_types.resolve (Opal_types.Variable variable))
   in
@@ -184,14 +190,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
         | Expression (value, span) -> [ Typed_expression (typed_expression value, span) ]
         | Block (body, span) -> [ Typed_block (typed_statements body, span) ]
         | Define d ->
-            let binding =
-              List.find
-                (fun local ->
-                  local.local_name = d.binding_name
-                  && local.local_span = d.binding_name_span
-                  && not local.is_parameter)
-                !all_locals
-            in
+            let binding = Hashtbl.find local_index (d.binding_name, d.binding_name_span, false) in
             if binding.local_kind = Constant then []
             else
               [
@@ -287,13 +286,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
           typed_parameters =
             List.mapi
               (fun i (parameter : Opal_ast.parameter) ->
-                let local =
-                  List.find_opt
-                    (fun local ->
-                      local.is_parameter && local.local_name = parameter.name
-                      && local.local_span = parameter.span)
-                    !all_locals
-                in
+                let local = Hashtbl.find_opt local_index (parameter.name, parameter.span, true) in
                 {
                   typed_name = parameter.name;
                   typed_type = resolve info.parameter_types.(i);

@@ -98,14 +98,14 @@ let install (ctx : Opal_semantic_context.t) =
                 conditional.conditional_branches
             in
             let branch_events =
-              List.filteri
-                (fun i _ -> branch_live (List.nth conditional.conditional_branches i))
-                (List.map fst branch_results)
+              List.filter_map
+                (fun (branch, result) -> if branch_live branch then Some (fst result) else None)
+                (List.combine conditional.conditional_branches branch_results)
             in
             let branch_returns =
-              List.filteri
-                (fun i _ -> branch_live (List.nth conditional.conditional_branches i))
-                (List.map snd branch_results)
+              List.filter_map
+                (fun (branch, result) -> if branch_live branch then Some (snd result) else None)
+                (List.combine conditional.conditional_branches branch_results)
             in
             let has_else =
               match List.rev live with { branch_condition = None; _ } :: _ -> true | _ -> false
