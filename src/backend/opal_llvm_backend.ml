@@ -17,7 +17,7 @@ let float_type = function Opal_ir.F32|Opal_ir.F64->true|_->false
 let signed_type = function Opal_ir.Signed _|Opal_ir.Isize->true|_->false
 
 type loop_codegen_context = { target_loop_id : int; target_continue : string; target_exit : string;
-  target_is_expression : bool; target_result_type : Opal_ir.integer_type; mutable target_values : (string * string) list;
+  target_is_expression : bool; target_result_type : Opal_ir.primitive_type; mutable target_values : (string * string) list;
   mutable target_has_exit : bool }
 
 let rec expression_has_debug = function

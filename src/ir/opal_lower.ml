@@ -1,5 +1,5 @@
 let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
-  let integer_type = function
+  let primitive_type = function
     | Opal_ast.Signed width -> Opal_ir.Signed width | Opal_ast.Unsigned width -> Opal_ir.Unsigned width
     | Opal_ast.Isize -> Opal_ir.Isize | Opal_ast.Usize -> Opal_ir.Usize | Opal_ast.F32 -> Opal_ir.F32
     | Opal_ast.F64 -> Opal_ir.F64 | Opal_ast.Bool -> Opal_ir.Bool | Opal_ast.Char -> Opal_ir.Char | Opal_ast.Void -> Opal_ir.Void in
@@ -9,59 +9,59 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
   in
   let rec expression = function
     | Opal_ast.Typed_integer (literal, typ) ->
-        Opal_ir.Integer_constant { negative=literal.negative; digits=literal.digits; typ=integer_type typ; span=literal.span }
-    | Opal_ast.Typed_float (literal,typ) -> Opal_ir.Float_constant {spelling=literal.spelling;typ=integer_type typ;span=literal.span}
+        Opal_ir.Integer_constant { negative=literal.negative; digits=literal.digits; typ=primitive_type typ; span=literal.span }
+    | Opal_ast.Typed_float (literal,typ) -> Opal_ir.Float_constant {spelling=literal.spelling;typ=primitive_type typ;span=literal.span}
     | Opal_ast.Typed_boolean (value,span) -> Opal_ir.Boolean_constant {value;span}
     | Opal_ast.Typed_character (scalar,span) -> Opal_ir.Character_constant {scalar;span}
-    | Opal_ast.Typed_unary_negate (operand,typ,span) -> Opal_ir.Unary_negate {operand=expression operand;typ=integer_type typ;span}
+    | Opal_ast.Typed_unary_negate (operand,typ,span) -> Opal_ir.Unary_negate {operand=expression operand;typ=primitive_type typ;span}
     | Opal_ast.Typed_unary (operator,operand,typ,span) ->
         let operator=match operator with Opal_ast.Bitwise_not->Opal_ir.Bitwise_not|Logical_not->Logical_not in
-        Opal_ir.Unary {operator;operand=expression operand;typ=integer_type typ;span}
+        Opal_ir.Unary {operator;operand=expression operand;typ=primitive_type typ;span}
     | Opal_ast.Typed_binary (left,operator,right,typ,span) ->
         let operator=match operator with
         |Opal_ast.Add->Opal_ir.Add|Subtract->Subtract|Multiply->Multiply|Divide->Divide|Remainder->Remainder
         |Shift_left->Shift_left|Shift_right->Shift_right|Bitwise_and->Bitwise_and|Bitwise_xor->Bitwise_xor|Bitwise_or->Bitwise_or
         |Equal->Equal|Not_equal->Not_equal|Less_than->Less_than|Less_equal->Less_equal|Greater_than->Greater_than|Greater_equal->Greater_equal
         |Logical_and->Logical_and|Logical_or->Logical_or in
-        Opal_ir.Binary {left=expression left;operator;right=expression right;typ=integer_type typ;span}
-    | Opal_ast.Typed_parameter (name, typ, span) -> Opal_ir.Parameter {name;typ=integer_type typ;span}
-    | Opal_ast.Typed_local (id,name,typ,span) -> Opal_ir.Local_variable {id;name;typ=integer_type typ;span}
+        Opal_ir.Binary {left=expression left;operator;right=expression right;typ=primitive_type typ;span}
+    | Opal_ast.Typed_parameter (name, typ, span) -> Opal_ir.Parameter {name;typ=primitive_type typ;span}
+    | Opal_ast.Typed_local (id,name,typ,span) -> Opal_ir.Local_variable {id;name;typ=primitive_type typ;span}
     | Opal_ast.Typed_call (callee, arguments, typ, span) ->
         Opal_ir.Call {callee;arguments=List.map(fun argument->{Opal_ir.mutable_argument=argument.Opal_ast.typed_argument_mutable;
-          value=expression argument.typed_argument_value})arguments;typ=integer_type typ;span}
+          value=expression argument.typed_argument_value})arguments;typ=primitive_type typ;span}
     | Opal_ast.Typed_debug_print (format,arguments,span) ->
         Opal_ir.Debug_print {format;arguments=List.map expression arguments;span}
     | Opal_ast.Typed_debug_read_i32 span -> Opal_ir.Debug_read_i32 span
     | Opal_ast.Typed_convert(policy,operand,target,span) ->
-        let policy=match policy with Opal_ast.Safe_conversion->Opal_ir.Safe_conversion|Wrap_conversion->Wrap_conversion|Saturate_conversion->Saturate_conversion|Bits_conversion->Bits_conversion|Try_conversion->Opal_ir.Safe_conversion in
-        Opal_ir.Convert{policy;operand=expression operand;target_type=integer_type target;span}
-    | Opal_ast.Typed_float_constant (typ,name,span) -> Opal_ir.Float_constant {spelling=name;typ=integer_type typ;span}
+        let policy=match policy with Opal_ast.Safe_conversion->Opal_ir.Safe_conversion|Wrap_conversion->Wrap_conversion|Saturate_conversion->Saturate_conversion|Bits_conversion->Bits_conversion|Try_conversion->invalid_arg "'try to' reaches lowering: semantic analysis must reject it (T0020) until Opal has result types" in
+        Opal_ir.Convert{policy;operand=expression operand;target_type=primitive_type target;span}
+    | Opal_ast.Typed_float_constant (typ,name,span) -> Opal_ir.Float_constant {spelling=name;typ=primitive_type typ;span}
     | Opal_ast.Typed_if_expression conditional -> Opal_ir.Conditional(conditional_node conditional)
     | Opal_ast.Typed_loop_expression loop -> Opal_ir.Loop_expression(loop_node loop)
   and conditional_node conditional =
     {Opal_ir.branches=List.map(fun branch->{Opal_ir.condition=Option.map expression branch.Opal_ast.typed_branch_condition;
        body=List.map statement branch.typed_branch_body;result=Option.map expression branch.typed_branch_result;span=branch.typed_branch_span}) conditional.typed_conditional_branches;
-     typ=integer_type conditional.typed_conditional_type;is_expression=conditional.typed_conditional_is_expression;conditional_span=conditional.typed_conditional_span}
+     typ=primitive_type conditional.typed_conditional_type;is_expression=conditional.typed_conditional_is_expression;conditional_span=conditional.typed_conditional_span}
   and loop_node loop =
     let kind=match loop.Opal_ast.typed_loop_kind with
       |Opal_ast.Typed_infinite_loop->Opal_ir.Infinite_loop
       |Opal_ast.Typed_while_loop condition->Opal_ir.While_loop(expression condition)
       |Opal_ast.Typed_for_loop range->Opal_ir.For_loop{item_id=range.typed_item_id;item_name=range.typed_item_name;
-          item_type=integer_type range.typed_item_type;start_value=expression range.typed_start_value;inclusive=range.typed_inclusive;
+          item_type=primitive_type range.typed_item_type;start_value=expression range.typed_start_value;inclusive=range.typed_inclusive;
           end_value=expression range.typed_end_value;step_value=expression range.typed_step_value} in
     {Opal_ir.loop_id=loop.typed_loop_id;label=Option.map fst loop.typed_loop_label;kind;
      loop_body=List.map statement loop.typed_loop_body;loop_is_expression=loop.typed_loop_is_expression;
-     result_type=integer_type loop.typed_loop_result_type;loop_span=loop.typed_loop_span}
+     result_type=primitive_type loop.typed_loop_result_type;loop_span=loop.typed_loop_span}
   and statement = function
     | Opal_ast.Typed_return (value, span) -> Opal_ir.Return (Option.map expression value, span)
     | Opal_ast.Typed_expression (value,span) -> Opal_ir.Expression (expression value,span)
     | Opal_ast.Typed_block (body, span) -> Opal_ir.Block (List.map statement body, span)
-    | Opal_ast.Typed_define d -> Opal_ir.Define_local{id=d.local_id;name=d.local_name;kind=d.local_kind;typ=integer_type d.local_type;initial_value=Option.map expression d.local_initializer;span=d.local_span}
+    | Opal_ast.Typed_define d -> Opal_ir.Define_local{id=d.local_id;name=d.local_name;kind=d.local_kind;typ=primitive_type d.local_type;initial_value=Option.map expression d.local_initializer;span=d.local_span}
     | Opal_ast.Typed_assign a ->
         let operator=match a.target_operator with
         |Opal_ast.Set->Opal_ir.Set|Add_assign->Add_assign|Subtract_assign->Subtract_assign|Multiply_assign->Multiply_assign|Divide_assign->Divide_assign|Remainder_assign->Remainder_assign
         |Bitwise_and_assign->Bitwise_and_assign|Bitwise_or_assign->Bitwise_or_assign|Bitwise_xor_assign->Bitwise_xor_assign|Shift_left_assign->Shift_left_assign|Shift_right_assign->Shift_right_assign in
-        Opal_ir.Assign_local{id=a.target_id;name=a.target_name;operator;value=expression a.target_value;typ=integer_type a.target_type;span=a.target_span}
+        Opal_ir.Assign_local{id=a.target_id;name=a.target_name;operator;value=expression a.target_value;typ=primitive_type a.target_type;span=a.target_span}
     | Opal_ast.Typed_if_statement conditional -> Opal_ir.If(conditional_node conditional)
     | Opal_ast.Typed_loop_statement loop -> Opal_ir.Loop(loop_node loop)
     | Opal_ast.Typed_break transfer->Opal_ir.Break{target_id=transfer.typed_break_target;value=Option.map expression transfer.typed_break_value;span=transfer.typed_break_span}
@@ -70,6 +70,6 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
   List.map (fun (fn : Opal_ast.typed_function_decl) ->
     { Opal_ir.name=fn.typed_name; permission=permission fn.typed_permission;
       parameters=List.map (fun (p : Opal_ast.typed_parameter) ->
-        {Opal_ir.name=p.typed_name;typ=integer_type p.typed_type;mutable_parameter=p.typed_mutable;
+        {Opal_ir.name=p.typed_name;typ=primitive_type p.typed_type;mutable_parameter=p.typed_mutable;
          local_id=p.typed_local_id;span=p.typed_span}) fn.typed_parameters;
-      result=integer_type fn.typed_return_type; body=List.map statement fn.typed_body; span=fn.typed_span }) program.typed_functions
+      result=primitive_type fn.typed_return_type; body=List.map statement fn.typed_body; span=fn.typed_span }) program.typed_functions

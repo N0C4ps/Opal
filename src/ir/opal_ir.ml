@@ -1,7 +1,7 @@
 (* Backend-independent, typed Opal IR. LLVM types and instructions do not belong here. *)
-type integer_type = Signed of int | Unsigned of int | Isize | Usize | F32 | F64 | Bool | Char | Void
+type primitive_type = Signed of int | Unsigned of int | Isize | Usize | F32 | F64 | Bool | Char | Void
 type effect_permission = Pure | General_effects
-type value_type = integer_type
+type value_type = primitive_type
 type unary_operator = Bitwise_not | Logical_not
 type binary_operator = Add | Subtract | Multiply | Divide | Remainder | Shift_left | Shift_right
   | Bitwise_and | Bitwise_xor | Bitwise_or | Equal | Not_equal | Less_than | Less_equal
@@ -11,41 +11,41 @@ type assignment_operator = Set | Add_assign | Subtract_assign | Multiply_assign 
 type conversion_policy = Safe_conversion | Wrap_conversion | Saturate_conversion | Bits_conversion
 
 type expression =
-  | Integer_constant of { negative : bool; digits : string; typ : integer_type; span : Opal_span.t }
-  | Float_constant of { spelling : string; typ : integer_type; span : Opal_span.t }
+  | Integer_constant of { negative : bool; digits : string; typ : primitive_type; span : Opal_span.t }
+  | Float_constant of { spelling : string; typ : primitive_type; span : Opal_span.t }
   | Boolean_constant of { value : bool; span : Opal_span.t }
   | Character_constant of { scalar : int; span : Opal_span.t }
-  | Unary_negate of { operand : expression; typ : integer_type; span : Opal_span.t }
-  | Unary of { operator : unary_operator; operand : expression; typ : integer_type; span : Opal_span.t }
-  | Binary of { left : expression; operator : binary_operator; right : expression; typ : integer_type; span : Opal_span.t }
-  | Parameter of { name : string; typ : integer_type; span : Opal_span.t }
-  | Local_variable of { id : int; name : string; typ : integer_type; span : Opal_span.t }
-  | Call of { callee : string; arguments : call_argument list; typ : integer_type; span : Opal_span.t }
+  | Unary_negate of { operand : expression; typ : primitive_type; span : Opal_span.t }
+  | Unary of { operator : unary_operator; operand : expression; typ : primitive_type; span : Opal_span.t }
+  | Binary of { left : expression; operator : binary_operator; right : expression; typ : primitive_type; span : Opal_span.t }
+  | Parameter of { name : string; typ : primitive_type; span : Opal_span.t }
+  | Local_variable of { id : int; name : string; typ : primitive_type; span : Opal_span.t }
+  | Call of { callee : string; arguments : call_argument list; typ : primitive_type; span : Opal_span.t }
   | Debug_print of { format : string; arguments : expression list; span : Opal_span.t }
   | Debug_read_i32 of Opal_span.t
-  | Convert of { policy : conversion_policy; operand : expression; target_type : integer_type; span : Opal_span.t }
+  | Convert of { policy : conversion_policy; operand : expression; target_type : primitive_type; span : Opal_span.t }
   | Conditional of conditional | Loop_expression of loop
 and conditional_branch = { condition : expression option; body : statement list; result : expression option; span : Opal_span.t }
-and conditional = { branches : conditional_branch list; typ : integer_type; is_expression : bool; conditional_span : Opal_span.t }
+and conditional = { branches : conditional_branch list; typ : primitive_type; is_expression : bool; conditional_span : Opal_span.t }
 and loop_kind = Infinite_loop | While_loop of expression
-  | For_loop of { item_id : int; item_name : string; item_type : integer_type; start_value : expression;
+  | For_loop of { item_id : int; item_name : string; item_type : primitive_type; start_value : expression;
                   inclusive : bool; end_value : expression; step_value : expression }
 and loop = { loop_id : int; label : string option; kind : loop_kind; loop_body : statement list;
-             loop_is_expression : bool; result_type : integer_type; loop_span : Opal_span.t }
+             loop_is_expression : bool; result_type : primitive_type; loop_span : Opal_span.t }
 and statement = Return of expression option * Opal_span.t | Expression of expression * Opal_span.t | Block of statement list * Opal_span.t
-  | Define_local of { id : int; name : string; kind : Opal_ast.binding_kind; typ : integer_type; initial_value : expression option; span : Opal_span.t }
-  | Assign_local of { id : int; name : string; operator : assignment_operator; value : expression; typ : integer_type; span : Opal_span.t }
+  | Define_local of { id : int; name : string; kind : Opal_ast.binding_kind; typ : primitive_type; initial_value : expression option; span : Opal_span.t }
+  | Assign_local of { id : int; name : string; operator : assignment_operator; value : expression; typ : primitive_type; span : Opal_span.t }
   | If of conditional | Loop of loop
   | Break of { target_id : int; value : expression option; span : Opal_span.t }
   | Continue of { target_id : int; span : Opal_span.t }
 and call_argument = { mutable_argument : bool; value : expression }
-type parameter = { name : string; typ : integer_type; mutable_parameter : bool; local_id : int; span : Opal_span.t }
+type parameter = { name : string; typ : primitive_type; mutable_parameter : bool; local_id : int; span : Opal_span.t }
 type function_ = {
   name : string; permission : effect_permission; parameters : parameter list;
-  result : integer_type; body : statement list; span : Opal_span.t;
+  result : primitive_type; body : statement list; span : Opal_span.t;
 }
 type module_ = function_ list
-type local_state = { local_type : integer_type; local_kind : Opal_ast.binding_kind; mutable local_initialized : bool }
+type local_state = { local_type : primitive_type; local_kind : Opal_ast.binding_kind; mutable local_initialized : bool }
 type active_loop = { active_loop : loop; active_has_break : bool ref }
 
 let expression_type = function
@@ -82,7 +82,7 @@ let verify ?(pointer_bits=Sys.word_size) (module_ : module_) =
          |_->None)
     |_->None in
   if pointer_bits<>32 && pointer_bits<>64 then error "IR pointer width must be 32 or 64 bits";
-  let ast_integer_type = function Signed n->Opal_ast.Signed n|Unsigned n->Opal_ast.Unsigned n|Isize->Opal_ast.Signed pointer_bits|Usize->Opal_ast.Unsigned pointer_bits|_->assert false in
+  let ast_primitive_type = function Signed n->Opal_ast.Signed n|Unsigned n->Opal_ast.Unsigned n|Isize->Opal_ast.Signed pointer_bits|Usize->Opal_ast.Unsigned pointer_bits|_->assert false in
   List.iter (fun fn ->
     if Hashtbl.mem functions fn.name then error ("duplicate IR function '" ^ fn.name ^ "'")
     else Hashtbl.add functions fn.name fn) module_;
@@ -95,7 +95,7 @@ let verify ?(pointer_bits=Sys.word_size) (module_ : module_) =
   let rec verify_expr fn parameters locals = function
     | Integer_constant {typ;negative;digits;span} ->
         if not(valid_integer typ) then error "integer constant has a non-integer type"
-        else (try let literal={Opal_ast.negative;digits;span} in if not(Opal_integer.literal_fits (ast_integer_type typ) literal) then error "integer constant is outside its declared type range" with _->error "integer constant has malformed digits")
+        else (try let literal={Opal_ast.negative;digits;span} in if not(Opal_integer.literal_fits (ast_primitive_type typ) literal) then error "integer constant is outside its declared type range" with _->error "integer constant has malformed digits")
     | Float_constant {typ;spelling;_} ->
         if not(valid_float typ) then error "float constant has a non-float type"
         else if not(List.mem spelling ["NAN";"INFINITY";"NEG_INFINITY"]) then
@@ -348,7 +348,7 @@ let verify ?(pointer_bits=Sys.word_size) (module_ : module_) =
     if not(verify_statements fn parameters locals false fn.body) && fn.result<>Void then error ("IR function '"^fn.name^"' can reach its end without returning")) module_;
   match List.rev !errors with [] -> Ok () | errors -> Error errors
 
-let string_of_integer_type = function
+let string_of_primitive_type = function
   | Signed n -> "i" ^ string_of_int n
   | Unsigned n -> "u" ^ string_of_int n
   | Isize -> "isize" | Usize -> "usize" | F32 -> "f32" | F64 -> "f64"

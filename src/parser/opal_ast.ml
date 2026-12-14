@@ -1,6 +1,5 @@
 type effect_permission = Pure | General_effects
 type primitive_type = Signed of int | Unsigned of int | Isize | Usize | F32 | F64 | Bool | Char | Void
-type integer_type = primitive_type
 type parameter = { name : string; typ : primitive_type option; mutable_parameter : bool; span : Opal_span.t }
 type integer_literal = { negative : bool; digits : string; span : Opal_span.t }
 type float_literal = { spelling : string; hexadecimal : bool; span : Opal_span.t }
@@ -59,7 +58,7 @@ and function_decl = {
 type program = function_decl list
 
 type typed_expression =
-  | Typed_integer of integer_literal * integer_type
+  | Typed_integer of integer_literal * primitive_type
   | Typed_float of float_literal * primitive_type
   | Typed_boolean of bool * Opal_span.t | Typed_character of int * Opal_span.t
   | Typed_unary_negate of typed_expression * primitive_type * Opal_span.t
