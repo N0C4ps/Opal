@@ -193,7 +193,87 @@ Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA
 
 ### Arrays de tamanho fixo
 
-*A especificar.*
+**Status:** especificação do autor registrada; nada implementado.
+
+#### Tipo e tamanho
+
+- **Sintaxe do tipo:** `[N]T`, lida da esquerda para a direita como "array de N elementos do tipo T": `[4]i32`, `[1024]u8`, `[3][3]f64`. A forma `[T; N]` não existe: a linguagem continua sem `;`, e `[N]T` combina com a sintaxe de slices, `T` depois do prefixo.
+- **Tamanho `N`:** obrigatoriamente uma expressão constante, resolvida em tempo de compilação, do tipo `usize`. Literais inteiros não negativos se adaptam a `usize`.
+- `[0]T` (tamanho zero) é permitido por ortogonalidade e ocupa 0 bytes semânticos.
+- Tamanho negativo, ou variável em runtime (`[n]i32` com `n` sendo `val`/`var`), é erro de compilação. Não há arrays de tamanho variável na pilha.
+
+#### Literais e inicialização
+
+Há duas formas explícitas de construir um array:
+
+1. **Lista de elementos:** `val notas = [10, 8, 9]` infere `[3]i32`. Com tipo explícito: `val bytes: [4]u8 = [0xFF, 0x00, 0x10, 0x20]`. Os elementos são avaliados estritamente da esquerda para a direita, todos têm exatamente o mesmo tipo `T`, e a quantidade tem de bater com `N`.
+   - `[]` sem anotação de tipo é erro: `val vazio = []`. Com anotação é válido: `val vazio: [0]i32 = []`.
+2. **Repetição uniforme:** `[valor repeat N]`.
+   - `val zeros = [0 repeat 1024]` infere `[1024]i32`; `var buffer: [256]u8 = [0 repeat 256]`.
+   - A expressão `valor` é avaliada **uma única vez** e copiada para as `N` posições, sem repetir efeitos colaterais de uma chamada `fn!`.
+
+#### Indexação, `.len` e limites
+
+- **Acesso:** `arr[i]`. O índice é obrigatoriamente `usize`, ou um literal inteiro não negativo que se adapta a `usize`. Um índice `i32` sem conversão explícita é erro de compilação, o que impede índices negativos silenciosos.
+- **Em compilação:** índice constante com `i >= N` é erro (`arr[5]` em `[5]i32`).
+- **Em runtime:** verifica `i < N` antes do acesso e, se falhar, dispara falha controlada (trap), o que elimina buffer overflow (critério 9). Quando o compilador prova `i < N`, como em `for i in 0..arr.len`, elimina a checagem (abstração sem custo).
+- **`arr.len`:** devolve `N` como constante `usize` em tempo de compilação, com custo zero em runtime.
+
+#### Mutabilidade, passagem e operações
+
+- **Mutabilidade integral:** se o array é `var`, os elementos podem ser alterados (`arr[0] = 42`) ou passados como `mut` (`dobrar(mut arr[0])`). Se é `val`, nenhuma posição muda.
+- **Tipo de valor contíguo:** um `[N]T` não decai para ponteiro como em C. Passado para leitura (`fn somar(dados: [100]i32)`), o compilador passa por referência somente leitura, sem cópia. Passado como `mut` (`fn zerar(mut dados: [100]i32)`), modifica o array original no lugar.
+- **Comparação:** `==` e `!=` entre dois arrays do mesmo tipo `T` e do mesmo tamanho `N`, desde que `T` suporte igualdade, elemento a elemento da esquerda para a direita. Ordenação (`<`, `>`) é proibida.
+- **`for`:** `for item in arr { ... }` percorre os elementos da esquerda para a direita, com `item` imutável (`val`).
+
+#### Exemplo
+
+```opal
+const TAMANHO: usize = 4
+
+fn somar_vetor(v: [TAMANHO]i32) : i32 {
+    var total: i32 = 0
+    for valor in v {
+        total += valor
+    }
+    return total
+}
+
+fn! main() : u8 {
+    var vetor: [TAMANHO]i32 = [10 repeat TAMANHO]
+    vetor[0] = 5
+    vetor[3] = 20
+
+    // vetor.len vale 4 (usize em tempo de compilação)
+    if vetor.len == 4 and somar_vetor(vetor) == 45 {
+        return 0
+    }
+    return 1
+}
+```
+
+#### Decisões complementares derivadas da linguagem
+
+Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA.md) e das regras já em vigor, e valem até o autor alterá-las.
+
+- **Só `repeat`:** a repetição existe apenas como `[valor repeat N]`. `repeat` passa a ser palavra reservada. `valor` é uma expressão completa (`[a + b repeat 3]`), e `N` é constante `usize`. `N = 0` ainda avalia `valor` uma vez, por determinismo.
+- **Tipos dos elementos:** literais abstratos assumem o tipo exigido pelo contexto (a anotação, ou o primeiro elemento tipado). Sem nenhum dos dois, assumem `i32`/`f64`, como hoje. `[1, 2.0]` e `[x, y]` com tipos diferentes são erros; sem conversão implícita.
+- **Elementos de qualquer tipo:** tuplas, arrays aninhados e `void` são elementos válidos. `[N]void` ocupa 0 bytes e `.len` continua `N`. `[3][3]f64` é um array de 3 elementos do tipo `[3]f64`; `m[1][2]` e `m[i][j] = x` funcionam, e `mut m[i]` passa uma linha.
+- **Inicialização definida:** um array nunca é lido sem ter sido inteiramente inicializado. `val a: [4]i32` sem inicializador só é inicializado pela atribuição do array inteiro; `a[0] = 1` sobre ele é erro. Não existe memória não inicializada observável; `[0 repeat 256]` é a forma de reservar um buffer.
+- **Índices:** além de `usize`, tipos que não são `usize` exigem conversão explícita (`i to usize`, `wrap to`, `saturate to`). `to` só serve quando a conversão é sem perda (`u8 to usize`). `try to usize` só existirá com os tipos de resultado. Um literal negativo como índice é erro.
+- **A checagem de limites não é removida por `--no-runtime-checks`:** esse flag continua removendo os traps de overflow inteiro, divisão por zero e shift, mas a verificação de `i < N` permanece, salvo quando provada desnecessária. Motivo: sem ela o acesso vira comportamento indefinido e o critério 9 deixa de valer; a eliminação por prova já cobre o caso de desempenho. **Esta é a decisão que mais pede sua confirmação.**
+- **Ordem de avaliação:** `arr[i]` avalia `arr` e depois `i`, da esquerda para a direita. Em `arr[i] = v`, os operandos do alvo (array e índice) são avaliados primeiro, depois `v`, e só então ocorrem a checagem e a gravação. Em `arr[i] op= v` o alvo é avaliado uma única vez.
+- **Aliasing em chamadas:** valem as regras das tuplas e a passagem por referência somente leitura precisa ser invisível. `f(mut a, a)` e `f(mut a, a[0])` são erros. `mut a[i]` e `mut a[j]` na mesma chamada só são permitidos quando os dois índices são constantes e distintos; com índice dinâmico não é possível provar que são elementos diferentes, então é erro.
+- **Iteração direta é somente leitura sobre o array:** dentro de `for item in arr`, atribuir a `arr` ou a seus elementos, ou passar `mut` dele, é erro de compilação. Assim a iteração percorre os valores do início ao fim sem cópia nem surpresa. Para modificar, usa-se `for i in 0..arr.len { arr[i] = ... }`.
+- **Cópia:** `val b = a` e `b = a` copiam o array (semântica de valor); o compilador pode elidir a cópia quando não há observação. Retornar um array por valor é permitido.
+- **`.len`:** é a única propriedade de arrays. O operando é avaliado pelas regras normais, preservando efeitos de chamadas `fn!`, e o resultado é a constante `N`. Pode aparecer em expressões constantes, como `[a.len]i32` e `const N: usize = a.len`.
+- **`const`:** arrays são permitidos em `const` quando todos os elementos são expressões constantes. O avaliador em compilação suporta literais, `repeat`, indexação e `.len`, com o mesmo orçamento de passos; um índice fora dos limites durante a avaliação é erro de compilação.
+- **`[0]T`:** qualquer índice é fora dos limites: erro de compilação se constante, trap se em runtime. `for x in <[0]T>` não executa nenhuma iteração.
+- **Sem desestruturação de arrays:** padrões como `val [a, b] = arr` não existem nesta etapa; só tuplas se desestruturam. Acesso é por índice.
+- **Avisos:** escrever em um elemento conta como alteração para o aviso de `var` nunca alterada. `debug_print` não suporta arrays por enquanto (`S0034`).
+- **Tamanho e pilha:** `N * tamanho(T)` que estoure `usize` é erro de compilação. Cada alvo define um limite para o tamanho de um valor na pilha; excedê-lo é erro de compilação com diagnóstico. A soma dos quadros de pilha não é verificável estaticamente e fica para o modelo de memória.
+- **Layout:** os elementos são contíguos, em ordem de índice, sem reordenação. Cada elemento segue o layout do seu próprio tipo, e uma tupla dentro do array pode reordenar internamente os seus campos. Retorno de arrays grandes é por endereço, e arrays pequenos podem seguir em registradores.
+- **Implementação de `repeat`:** a IR representa a repetição de forma compacta; a geração de código não desenrola `N` elementos.
 
 ### Slices (visões contíguas)
 
