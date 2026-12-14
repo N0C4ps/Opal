@@ -4,7 +4,9 @@
 
 let read path =
   let ic = open_in_bin path in
-  Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () -> really_input_string ic (in_channel_length ic))
+  Fun.protect
+    ~finally:(fun () -> close_in_noerr ic)
+    (fun () -> really_input_string ic (in_channel_length ic))
 
 let write path text =
   let oc = open_out_bin path in
@@ -43,7 +45,9 @@ let () =
   let failures =
     List.filter
       (fun file ->
-        let expected_path = Filename.concat directory (Filename.chop_suffix file ".op" ^ ".expected") in
+        let expected_path =
+          Filename.concat directory (Filename.chop_suffix file ".op" ^ ".expected")
+        in
         let actual = run_check ~opc ~directory file in
         if update then (
           write expected_path actual;
@@ -52,10 +56,12 @@ let () =
           Printf.eprintf "missing %s; run with UPDATE_GOLDEN=1\n" expected_path;
           true)
         else if read expected_path <> actual then (
-          Printf.eprintf "--- %s differs\n--- expected\n%s--- actual\n%s" file (read expected_path) actual;
+          Printf.eprintf "--- %s differs\n--- expected\n%s--- actual\n%s" file (read expected_path)
+            actual;
           true)
         else false)
       sources
   in
-  if failures <> [] then failwith (Printf.sprintf "%d golden diagnostic test(s) failed" (List.length failures));
+  if failures <> [] then
+    failwith (Printf.sprintf "%d golden diagnostic test(s) failed" (List.length failures));
   print_endline "golden diagnostic tests passed"
