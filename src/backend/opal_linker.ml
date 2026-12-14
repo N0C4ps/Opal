@@ -51,15 +51,17 @@ let link_llvm ?(target=Opal_target.Hosted) ~clang ~optimization ~output ir =
   let ll=Filename.temp_file "opal-" ".ll" in
   let extra_files = match target_profile target with None -> [] | Some profile -> [Filename.temp_file "opal-start-" ".S"] @ (match profile.script with None -> [] | Some _ -> [Filename.temp_file "opal-link-" ".ld"]) in
   Fun.protect ~finally:(fun()->List.iter(fun path->try Sys.remove path with _->()) (ll::extra_files)) (fun()->
-    write_file ll ir;
-    match target_profile target,extra_files with
+    write_file ll (if target=Opal_target.Hosted then Opal_clang.with_host_triple clang ir else ir);
+    let status=match target_profile target,extra_files with
     | None,[] -> run [|clang;"-x";"ir";ll;"-O"^string_of_int optimization;"-o";output|]
     | Some profile,startup::_ ->
         write_file startup profile.startup;
         let script_args=match profile.script,List.rev extra_files with Some contents,script::_ -> write_file script contents;["-Wl,-T,"^script]|_->[] in
         let arguments=profile.clang_args @ script_args @ profile.link_args @ [ll;startup;"-O"^string_of_int optimization;"-o";output] in
         run (Array.of_list (clang::arguments))
-    | _ -> 2)
+    | _ -> 2 in
+    if status<>0 then Opal_clang.explain_failure clang;
+    status)
 
 let run_with_env argv key value =
   let env=Unix.environment() |> Array.to_list |> List.filter(fun item->not(String.starts_with ~prefix:(key^"=")item)) in

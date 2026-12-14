@@ -19,3 +19,8 @@
  (name compatibility_tests)
  (modules compatibility_tests)
  (libraries unix))
+
+(test
+ (name backend_tests)
+ (modules backend_tests)
+ (libraries opal_compiler unix))
