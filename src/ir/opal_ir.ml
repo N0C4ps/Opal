@@ -20,7 +20,7 @@ type expression =
   | Binary of { left : expression; operator : binary_operator; right : expression; typ : integer_type; span : Opal_span.t }
   | Parameter of { name : string; typ : integer_type; span : Opal_span.t }
   | Local_variable of { id : int; name : string; typ : integer_type; span : Opal_span.t }
-  | Call of { callee : string; arguments : expression list; typ : integer_type; span : Opal_span.t }
+  | Call of { callee : string; arguments : call_argument list; typ : integer_type; span : Opal_span.t }
   | Debug_print of { format : string; arguments : expression list; span : Opal_span.t }
   | Debug_read_i32 of Opal_span.t
   | Convert of { policy : conversion_policy; operand : expression; target_type : integer_type; span : Opal_span.t }
@@ -38,7 +38,8 @@ and statement = Return of expression option * Opal_span.t | Expression of expres
   | If of conditional | Loop of loop
   | Break of { target_id : int; value : expression option; span : Opal_span.t }
   | Continue of { target_id : int; span : Opal_span.t }
-type parameter = { name : string; typ : integer_type; span : Opal_span.t }
+and call_argument = { mutable_argument : bool; value : expression }
+type parameter = { name : string; typ : integer_type; mutable_parameter : bool; local_id : int; span : Opal_span.t }
 type function_ = {
   name : string; permission : effect_permission; parameters : parameter list;
   result : integer_type; body : statement list; span : Opal_span.t;
@@ -145,15 +146,17 @@ let verify ?(pointer_bits=Sys.word_size) (module_ : module_) =
          | Shift_left|Shift_right when not(valid_integer r && ((match r with Unsigned _|Usize->true|_->false) || (match right with Integer_constant{negative=false;_}->true|_->false))) -> error "shift count must be unsigned or a nonnegative integer literal"
          | _ -> ())
     | Call {callee;arguments;typ;_} ->
-        List.iter (verify_expr fn parameters locals) arguments;
+        List.iter (fun argument->verify_expr fn parameters locals argument.value) arguments;
         (match Hashtbl.find_opt functions callee with
          | None -> error ("IR call references unknown function '" ^ callee ^ "'")
          | Some target ->
              if List.length arguments <> List.length target.parameters then error ("IR call to '" ^ callee ^ "' has incorrect arity");
              List.iteri (fun i arg -> if i < List.length target.parameters then
                let param = List.nth target.parameters i in
-               let actual = expression_type arg in
-               if actual <> param.typ then error ("IR call to '" ^ callee ^ "' has an argument type mismatch")) arguments;
+               let actual = expression_type arg.value in
+               if actual <> param.typ then error ("IR call to '" ^ callee ^ "' has an argument type mismatch");
+               if arg.mutable_argument<>param.mutable_parameter then error ("IR call to '"^callee^"' has an argument mode mismatch");
+               if arg.mutable_argument && (match arg.value with Local_variable _->false|_->true) then error "IR mutable argument is not a mutable local slot") arguments;
              if typ <> target.result then error ("IR call result type mismatch for '" ^ callee ^ "'");
              if fn.permission = Pure && target.permission = General_effects then error "pure IR function calls an effectful function")
     | Debug_print {format;arguments;span} ->
@@ -240,7 +243,7 @@ let verify ?(pointer_bits=Sys.word_size) (module_ : module_) =
                let typ = expression_type value in
                if typ <> fn.result then error ("return type mismatch in IR function '" ^ fn.name ^ "'"));
           terminated := true
-      | Expression ((Call {typ=Void;_}|Debug_print _) as value,_) -> verify_expr fn parameters locals value
+      | Expression ((Call _|Debug_print _) as value,_) -> verify_expr fn parameters locals value
       | Expression (_,_) -> error ("non-void expression used as a statement in IR function '" ^ fn.name ^ "'")
       | Block (body, _) ->
           let nested=Hashtbl.copy locals in
@@ -332,11 +335,17 @@ let verify ?(pointer_bits=Sys.word_size) (module_ : module_) =
   List.iter (fun fn ->
     if not(valid_type fn.result) then error ("IR function '"^fn.name^"' has an invalid return type");
     let parameters = Hashtbl.create (List.length fn.parameters) in
+    let locals = Hashtbl.create (List.length fn.parameters) in
     List.iter (fun (parameter : parameter) ->
       if not(valid_type parameter.typ) then error ("IR parameter '"^parameter.name^"' has an invalid type");
       if Hashtbl.mem parameters parameter.name then error ("duplicate IR parameter '" ^ parameter.name ^ "'");
-      Hashtbl.replace parameters parameter.name parameter.typ) fn.parameters;
-    if not(verify_statements fn parameters (Hashtbl.create 16) false fn.body) then error ("IR function '"^fn.name^"' can reach its end without returning")) module_;
+      Hashtbl.replace parameters parameter.name parameter.typ;
+      if parameter.mutable_parameter then begin
+        if parameter.typ=Void then error "IR mutable parameter cannot have void type";
+        if Hashtbl.mem locals parameter.local_id then error "duplicate IR local ID for mutable parameter";
+        Hashtbl.replace locals parameter.local_id {local_type=parameter.typ;local_kind=Opal_ast.Mutable;local_initialized=true}
+      end) fn.parameters;
+    if not(verify_statements fn parameters locals false fn.body) && fn.result<>Void then error ("IR function '"^fn.name^"' can reach its end without returning")) module_;
   match List.rev !errors with [] -> Ok () | errors -> Error errors
 
 let string_of_integer_type = function

@@ -72,10 +72,14 @@ let () =
   (match parameter_parse.program with
    | [{name="calculate";parameters=[{name="value";typ=Some(Signed 16);_}];return_type=Some(Signed 32);body=[Return(Some(Unary_negate(Integer{negative=false;digits="2";_},_)),_)];_}]->check (parameter_parse.diagnostics=[]) "parser diagnosed valid typed function"
    | _->failwith "parser failed to retain parameter and signed integer types");
-  let inferred_parameter="fn identity(value): u8 { return value }" in
+  let inferred_parameter="fn identity(value: u8): u8 { return value }" in
   let inferred_parameter_parse=Opal_parser.parse (Opal_lexer.lex ~file:"inferred-parameter.op" inferred_parameter).tokens in
-  (match inferred_parameter_parse.program with [{parameters=[{name="value";typ=None;_}];_}]->check (inferred_parameter_parse.diagnostics=[]) "parser diagnosed unannotated parameter"
-   | _->failwith "parser failed to preserve an unannotated parameter for inference");
+  (match inferred_parameter_parse.program with [{parameters=[{name="value";typ=Some(Unsigned 8);mutable_parameter=false;_}];_}]->check (inferred_parameter_parse.diagnostics=[]) "parser diagnosed typed parameter"
+   | _->failwith "parser failed to preserve an explicitly typed parameter");
+  let untyped_parameter="fn identity(value) { return value }" in
+  let untyped_parameter_parse=Opal_parser.parse (Opal_lexer.lex ~file:"untyped-parameter.op" untyped_parameter).tokens in
+  check (List.exists(fun d->d.Opal_diagnostic.code=Some "P0015")untyped_parameter_parse.diagnostics)
+    "parser accepted a parameter without its required explicit type";
   let nested="fn! main(): u8 { { return 0 } }" in
   let nested_parse=Opal_parser.parse (Opal_lexer.lex ~file:"nested.op" nested).tokens in
   (match nested_parse.program with [{body=[Block([Return _],_)];_}]->()|_->failwith "parser failed to preserve nested lexical scope");
@@ -190,7 +194,7 @@ let () =
   verify_fails "result type mismatch" [main_with [Opal_ir.Return(Some(invalid_conditional [
     branch ~condition:(bool true) ~result:(constant (Opal_ir.Unsigned 8) 1) [];
     branch ~result:(constant (Opal_ir.Unsigned 16) 2) []]),warning_span)]];
-  let bad_shift_function={Opal_ir.name="bad_shift";permission=Opal_ir.Pure;parameters=[{Opal_ir.name="count";typ=Opal_ir.Signed 32;span=warning_span}];
+  let bad_shift_function={Opal_ir.name="bad_shift";permission=Opal_ir.Pure;parameters=[{Opal_ir.name="count";typ=Opal_ir.Signed 32;mutable_parameter=false;local_id=(-1);span=warning_span}];
     result=Opal_ir.Unsigned 8;body=[Opal_ir.Return(Some(Opal_ir.Binary{left=constant (Opal_ir.Unsigned 8) 1;
     operator=Opal_ir.Shift_left;right=Opal_ir.Parameter{name="count";typ=Opal_ir.Signed 32;span=warning_span};typ=Opal_ir.Unsigned 8;span=warning_span}),warning_span)];span=warning_span} in
   verify_fails "shift count must be unsigned" [bad_shift_function;main_with [Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span)]];
@@ -212,16 +216,16 @@ let () =
     body=[Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span)];span=warning_span} in
   verify_fails "pure IR function calls an effectful function" [pure_bad;effectful;main_with [Opal_ir.Return(Some(constant (Opal_ir.Unsigned 8) 0),warning_span)]];
   verify_fails "unknown function 'absent'" [main_with [Opal_ir.Return(Some(Opal_ir.Call{callee="absent";arguments=[];typ=Opal_ir.Unsigned 8;span=warning_span}),warning_span)]];
-  let helper={Opal_ir.name="helper";permission=Opal_ir.Pure;parameters=[{Opal_ir.name="value";typ=Opal_ir.Unsigned 16;span=warning_span}];result=Opal_ir.Unsigned 16;
+  let helper={Opal_ir.name="helper";permission=Opal_ir.Pure;parameters=[{Opal_ir.name="value";typ=Opal_ir.Unsigned 16;mutable_parameter=false;local_id=(-1);span=warning_span}];result=Opal_ir.Unsigned 16;
     body=[Opal_ir.Return(Some(Opal_ir.Parameter{name="value";typ=Opal_ir.Unsigned 16;span=warning_span}),warning_span)];span=warning_span} in
-  verify_fails "argument type mismatch" [helper;main_with [Opal_ir.Return(Some(Opal_ir.Call{callee="helper";arguments=[constant (Opal_ir.Unsigned 8) 1];typ=Opal_ir.Unsigned 8;span=warning_span}),warning_span)]];
+  verify_fails "argument type mismatch" [helper;main_with [Opal_ir.Return(Some(Opal_ir.Call{callee="helper";arguments=[{Opal_ir.mutable_argument=false;value=constant (Opal_ir.Unsigned 8) 1}];typ=Opal_ir.Unsigned 8;span=warning_span}),warning_span)]];
   let native_call=Filename.temp_file "opal-call-test-" "" in
   Fun.protect ~finally:(fun()->try Sys.remove native_call with _->()) (fun()->
     check (Opal_linker.link_llvm ~clang:"clang" ~optimization:0 ~output:native_call called_llvm=0) "native function-call program failed to link";
     let pid=Unix.create_process native_call [|native_call|] Unix.stdin Unix.stdout Unix.stderr in
     let _,status=Unix.waitpid [] pid in
     check (status=Unix.WEXITED 42) "native function-call program returned an unexpected status");
-  let orthogonality_source = "/// Passes a value through a pure function with globally inferred types.\nfn identity(value) { /* outer /* nested */ comment */ { return value } }\nfn pass_through(value: u8) { return identity(value) }\nfn! effectful_bridge(value) { { return pass_through(value) } }\nfn! main() { return effectful_bridge(42) }\n" in
+  let orthogonality_source = "/// Passes a value through a pure function with globally inferred return types.\nfn identity(value: u8) { /* outer /* nested */ comment */ { return value } }\nfn pass_through(value: u8) { return identity(value) }\nfn! effectful_bridge(value: u8) { { return pass_through(value) } }\nfn! main() { return effectful_bridge(42) }\n" in
   let orthogonal = Opal_compiler.compile_source ~file:"orthogonality.op" orthogonality_source in
   check (orthogonal.diagnostics=[]) "combined functions, effects, inference, scopes, comments, and main did not compose";
   (match orthogonal.typed_ast.typed_functions with

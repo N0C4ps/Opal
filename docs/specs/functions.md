@@ -4,7 +4,9 @@ Este documento descreve o recorte de funções implementado no frontend. A etapa
 
 ## Declarações
 
-Uma função pode ser pura (`fn`) ou permitir efeitos (`fn!`). Parâmetros podem ter tipo primitivo explícito após `:` ou ficar sem anotação para a inferência global. O retorno também pode ser anotado depois de `)` com `:`; se omitido, será inferido. Funções `: void` usam `return` sem expressão.
+Uma função pode ser pura (`fn`) ou permitir efeitos (`fn!`). Cada parâmetro exige tipo explícito e usa um dos modos `x: Tipo` (leitura imutável) ou `mut x: Tipo` (mutação explícita do argumento). O retorno pode ser anotado depois de `)` com `:`; se omitido, será inferido. Funções `: void` usam `return` sem expressão, e funções sem `return` com valor inferem `void`.
+
+Chamadas que descartam um resultado não-`void` geram warning; use `val _ = chamada()` para declarar o descarte intencional. A análise verifica os caminhos de retorno de funções não-`void`. O sistema completo, incluindo recursão, funções aninhadas, aliases de parâmetros mutáveis e detalhes de fluxo, está em [function-reinforcement.md](function-reinforcement.md).
 
 As funções e constantes de arquivo formam o escopo global do arquivo. Seus nomes podem ser usados antes da posição em que foram declarados; não é necessária declaração de protótipo. Regras de constantes e visibilidade: [variables-and-constants.md](variables-and-constants.md).
 

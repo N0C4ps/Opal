@@ -22,6 +22,8 @@ These `.op` examples use only syntax currently implemented by the compiler.
 
 `loops.op` demonstrates descending ranges, labels, `continue`, loop expressions, and `break give`. It prints the sum and exits with status `42`.
 
+`function_reinforcement.op` demonstrates typed parameters, direct recursion evaluated by `const`, explicit mutable arguments, inferred returns, explicit result discard, and early return. It exits with status `0`.
+
 ```sh
 dune exec opc -- check examples/hello.op
 dune exec opc -- check examples/orthogonality.op
@@ -43,6 +45,8 @@ dune exec opc -- check examples/conditional_effects.op
 dune exec opc -- run examples/conditional_effects.op
 dune exec opc -- check examples/loops.op
 dune exec opc -- run examples/loops.op
+dune exec opc -- check examples/function_reinforcement.op
+dune exec opc -- run examples/function_reinforcement.op
 dune exec opc -- emit-llvm examples/exit_code.op
 dune exec opc -- build -o /tmp/opal-exit-code examples/exit_code.op
 dune exec opc -- run examples/exit_code.op

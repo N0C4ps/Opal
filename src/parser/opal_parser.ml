@@ -15,6 +15,8 @@ let parse (tokens : Opal_token.t list) =
   let take ()=let t=current() in if !index<Array.length a-1 then incr index;t in
   let cover first last={first with Opal_span.end_pos=last.Opal_span.end_pos} in
   let diagnostics=ref [] in
+  let current_function_scope=ref [] in
+  let function_decl_ref : (string list -> string list -> Opal_ast.function_decl) ref = ref (fun _ _->assert false) in
   let report_at ?(code="P0001") span message=
     diagnostics:=Opal_diagnostic.error ~code ~span message::!diagnostics in
   let fail_at ?(code="P0001") span message=raise(Parse_error(Opal_diagnostic.error ~code ~span message)) in
@@ -24,7 +26,7 @@ let parse (tokens : Opal_token.t list) =
   let parse_loop_ref : ((string * Opal_span.t) option -> Opal_ast.loop) ref = ref (fun _->assert false) in
   let expect_symbol s=match accept_symbol s with Some t->t|None->fail ~code:"P0002" (Printf.sprintf "expected '%s', found %s" s (Opal_token.describe(kind()))) in
   let expect_word s=match kind() with Word found when found=s->take()|_->fail ~code:"P0002" (Printf.sprintf "expected '%s', found %s" s (Opal_token.describe(kind()))) in
-  let reserved=["fn";"return";"const";"val";"var";"if";"else";"give";"and";"or";"not";"loop";"while";"for";"in";"step";"break";"continue";"i8";"i16";"i32";"i64";"i128";"u8";"u16";"u32";"u64";"u128";"isize";"usize";"f32";"f64";"bool";"char";"void";"true";"false"] in
+  let reserved=["fn";"mut";"return";"const";"val";"var";"if";"else";"give";"and";"or";"not";"loop";"while";"for";"in";"step";"break";"continue";"i8";"i16";"i32";"i64";"i128";"u8";"u16";"u32";"u64";"u128";"isize";"usize";"f32";"f64";"bool";"char";"void";"true";"false"] in
   let identifier ()=match take() with
     | {kind=Word name;_} when not(List.mem name reserved)->name
     | token->fail_at ~code:"P0003" token.span (Printf.sprintf "expected an identifier, found %s" (Opal_token.describe token.kind)) in
@@ -173,6 +175,8 @@ let parse (tokens : Opal_token.t list) =
         Loop_expression loop
     |{kind=Word "true";span}->Boolean(true,span)
     |{kind=Word "false";span}->Boolean(false,span)
+    |{kind=Word "mut";span}->
+        let value=parse_expression 0 in Mut_argument(value,cover span (expression_span value))
     |{kind=Word ("f32"|"f64" as name);span} when accept_symbol "."<>None ->
         let typ=if name="f32" then F32 else F64 in
         (match take() with
@@ -218,7 +222,7 @@ let parse (tokens : Opal_token.t list) =
     |None when kind()=Symbol "!"->fail ~code:"P0032" "logical negation uses 'not'; '!' is reserved for function effect permission"
     |_->left
   and expression_span = function
-    |Integer x->x.span|Float x->x.span|Boolean(_,s)|Character(_,s)|Unary_negate(_,s)|Unary(_,_,s)|Grouped(_,s)|Format_string(_,s)|Name(_,s)|Call(_,_,s)|Float_constant(_,_,s)->s
+    |Integer x->x.span|Float x->x.span|Boolean(_,s)|Character(_,s)|Unary_negate(_,s)|Unary(_,_,s)|Grouped(_,s)|Format_string(_,s)|Name(_,s)|Mut_argument(_,s)|Call(_,_,s)|Float_constant(_,_,s)->s
     |If_expression conditional->conditional.conditional_span
     |Loop_expression loop->loop.loop_span
     |Convert(_,_,_,span)->span
@@ -281,7 +285,7 @@ let parse (tokens : Opal_token.t list) =
   in
   let starts_statement () =
     match kind() with
-    | Word ("return"|"const"|"val"|"var"|"if"|"loop"|"while"|"for"|"break"|"continue") | Symbol "{" | Symbol "@" -> true
+    | Word ("fn"|"return"|"const"|"val"|"var"|"if"|"loop"|"while"|"for"|"break"|"continue") | Symbol "{" | Symbol "@" -> true
     | Word name when not(List.mem name reserved) ->
         !index+1<Array.length a && a.(!index+1).kind=Symbol "("
     | _ -> false
@@ -313,6 +317,7 @@ let parse (tokens : Opal_token.t list) =
          |Symbol ";"->let token=take() in report_at ~code:"P0024" token.span "Opal statements do not end with ';'; remove the semicolon"
          |_ ->());
         result
+    | Word "fn" -> Nested_function((!function_decl_ref) !current_function_scope [])
     | Word ("const"|"val"|"var" as keyword) ->
         let binding_kind=match keyword with "const"->Constant|"val"->Immutable|_->Mutable in
         Define(parse_binding binding_kind)
@@ -428,7 +433,7 @@ let parse (tokens : Opal_token.t list) =
     {loop_label=label;loop_kind;loop_body;loop_body_span;loop_span=cover start_span close_span}
   in
   parse_loop_ref:=parse_loop;
-  let function_decl docs =
+  let function_decl parent_path docs =
     let fn_token=take() in
     let permission=if accept_symbol "!"<>None then General_effects else Pure in
     let name_span=(current()).span in
@@ -437,23 +442,30 @@ let parse (tokens : Opal_token.t list) =
     let rec parameters acc=match kind() with
       | Symbol ")"->List.rev acc
       | Eof->fail ~code:"P0008" "expected ')' after function parameters"
-      | _->let name_token=current() in let pname=identifier() in
+      | _->let mutable_parameter=match kind() with Word "mut"->ignore(take());true|_->false in
+        let name_token=current() in let pname=identifier() in
         let typ=if accept_symbol ":"<>None then Some(primitive_type()) else None in
-        let param={name=pname;typ;span=(match typ with None->name_token.span|Some _->cover name_token.span (a.(!index-1).span))} in
+        (match typ with None->fail_at ~code:"P0015" name_token.span (Printf.sprintf "parameter '%s' requires an explicit type" pname)|Some _->());
+        let param={name=pname;typ;mutable_parameter;span=(match typ with None->name_token.span|Some _->cover name_token.span (a.(!index-1).span))} in
         (match kind() with Symbol ","->ignore(take());parameters(param::acc)|Symbol ")"->List.rev(param::acc)|_->fail ~code:"P0009" "expected ',' or ')' after parameter")
     in
     let parameters=parameters [] in
     ignore(expect_symbol ")");
     let return_type=if accept_symbol ":"<>None then Some(primitive_type()) else None in
-    let body,body_span=match statement() with Block(items,span)->items,span|_->assert false in
-    {name;name_span;permission;parameters;return_type;body;documentation=docs;span=cover fn_token.span body_span}
+    let previous_scope= !current_function_scope in
+    current_function_scope:=parent_path@[name];
+    let parsed_body=Fun.protect ~finally:(fun()->current_function_scope:=previous_scope) (fun()->statement()) in
+    let body,body_span=match parsed_body with Block(items,span)->items,span|_->assert false in
+    let symbol_name=String.concat "$" (parent_path@[name]) in
+    {name;symbol_name;parent_path;name_span;permission;parameters;return_type;body;documentation=docs;span=cover fn_token.span body_span}
   in
+  function_decl_ref:=function_decl;
   let synchronize ()=while kind()<>Eof && kind()<>Word "fn" && kind()<>Word "const" do ignore(take()) done in
   let rec declarations docs acc constants = match kind() with
     | Eof->{program=List.rev acc;constants=List.rev constants;diagnostics=List.rev !diagnostics}
     | Doc_comment text->ignore(take());declarations (text::docs) acc constants
     | Word "fn" ->
-        (try let f=function_decl (List.rev docs) in declarations [] (f::acc) constants
+        (try let f=function_decl [] (List.rev docs) in declarations [] (f::acc) constants
          with Parse_error d->diagnostics:=d::!diagnostics;synchronize();declarations [] acc constants)
     | Word "const" ->
         (try let constant=parse_binding Constant in declarations [] acc (constant::constants)

@@ -1,7 +1,8 @@
 open Opal_ast
 
 type result = { diagnostics : Opal_diagnostic.t list; typed_program : Opal_ast.typed_program }
-type function_info = { declaration : function_decl; parameter_types : Opal_types.variable array; return_type : Opal_types.variable }
+type function_info = { declaration : function_decl; parameter_types : Opal_types.variable array; return_type : Opal_types.variable;
+  captured_constants : binding_decl list; forbidden_captures : (string * Opal_span.t) list }
 type local_info = { local_id : int; local_name : string; local_kind : binding_kind; local_type : Opal_types.term;
   mutable initialized : bool; mutable assigned : bool; mutable used : bool; local_span : Opal_span.t; is_parameter : bool;
   constant_value : Opal_ast.expression option; mutable constant_state : int }
@@ -38,14 +39,55 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
   let warn ?(code="GEM0001") ?span ?notes message = diagnostics:=Opal_diagnostic.warning ~code ?span ?notes message::!diagnostics in
   let solver=Opal_types.create() in
   let fresh ()=match Opal_types.fresh solver with Opal_types.Variable v->v|_->assert false in
+  let rec nested_in_statement = function
+    |Nested_function function_ -> [function_]
+    |Block(body,_)|Loop_statement{loop_body=body;_}->nested_in_statements body
+    |If_statement conditional->List.concat_map(fun branch->nested_in_statements branch.branch_body)conditional.conditional_branches
+    |_->[]
+  and nested_in_statements statements=List.concat_map nested_in_statement statements in
+  let rec flatten_function function_=function_::List.concat_map flatten_function(nested_in_statements function_.body) in
+  let program=List.concat_map flatten_function program in
+  let captured_constants=Hashtbl.create 16 and forbidden_captures=Hashtbl.create 16 in
+  let rec capture_nested inherited_constants inherited_values function_ =
+    let inherited_values=inherited_values@List.map(fun (parameter:Opal_ast.parameter)->parameter.name,parameter.span)function_.parameters in
+    let rec visit constants values = function
+      |[]->()
+      |Define({binding_kind=Constant;_} as declaration)::rest->visit(constants@[declaration])values rest
+      |Define declaration::rest->visit constants (values@[declaration.binding_name,declaration.binding_name_span]) rest
+      |Nested_function child::rest->
+          Hashtbl.replace captured_constants child.symbol_name constants;
+          Hashtbl.replace forbidden_captures child.symbol_name values;
+          capture_nested constants values child;
+          visit constants values rest
+      |Block(body,_)::rest->visit constants values body;visit constants values rest
+      |If_statement conditional::rest->List.iter(fun branch->visit constants values branch.branch_body)conditional.conditional_branches;visit constants values rest
+      |Loop_statement loop::rest->visit constants values loop.loop_body;visit constants values rest
+      |_::rest->visit constants values rest
+    in visit inherited_constants inherited_values function_.body
+  in
+  List.iter(capture_nested [] []) (List.filter(fun function_->function_.parent_path=[])program);
   let signatures=Hashtbl.create(List.length program) in
-  let infos=List.map(fun declaration->{declaration;parameter_types=Array.of_list(List.map(fun _->fresh())declaration.parameters);return_type=fresh()})program in
+  let infos=List.map(fun declaration->{declaration;parameter_types=Array.of_list(List.map(fun _->fresh())declaration.parameters);
+    return_type=fresh();captured_constants=Option.value ~default:[] (Hashtbl.find_opt captured_constants declaration.symbol_name);
+    forbidden_captures=Option.value ~default:[] (Hashtbl.find_opt forbidden_captures declaration.symbol_name)})program in
+  let active_function : function_info option ref=ref None in
+  let resolve_signature caller name =
+    let owner_path=caller.declaration.parent_path@[caller.declaration.name] in
+    let rec parent_scopes path = path::(match path with []->[]|_->parent_scopes(List.rev(List.tl(List.rev path)))) in
+    let scopes=parent_scopes owner_path @ parent_scopes caller.declaration.parent_path in
+    let rec lookup=function
+      |[]->None
+      |scope::rest->
+          let key=if scope=[] then name else String.concat "$" (scope@[name]) in
+          (match Hashtbl.find_opt signatures key with Some fn->Some fn|None->lookup rest)
+    in lookup scopes
+  in
   List.iter(fun info->
     let f=info.declaration in
     if f.name="debug_print" then report ~code:"S0004" ~span:f.name_span "'debug_print' is a compiler intrinsic and cannot be declared as a function";
     if f.name="debug_read_i32" then report ~code:"S0004" ~span:f.name_span "'debug_read_i32' is a compiler intrinsic and cannot be declared as a function";
-    if Hashtbl.mem signatures f.name then report ~code:"S0002" ~span:f.name_span (Printf.sprintf "duplicate function name '%s'; function overloading is not supported" f.name)
-    else Hashtbl.add signatures f.name info;
+    if Hashtbl.mem signatures f.symbol_name then report ~code:"S0002" ~span:f.name_span (Printf.sprintf "duplicate function name '%s' in the same scope; function overloading is not supported" f.name)
+    else Hashtbl.add signatures f.symbol_name info;
     let lower c=c>='a'&&c<='z' and digit c=c>='0'&&c<='9' in
     let rec has_double_underscore i=i+1<String.length f.name && ((f.name.[i]='_'&&f.name.[i+1]='_')||has_double_underscore(i+1)) in
     let style_ok=String.length f.name>0 && f.name.[0]<>'_' && f.name.[String.length f.name-1]<>'_' && not(has_double_underscore 0)
@@ -65,7 +107,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
     |None->()
     |Some typ->constrain f.name_span ("return type of '"^f.name^"'") (Opal_types.Variable info.return_type) (Opal_types.Integer_type typ)
   )infos;
-  (match List.filter(fun i->i.declaration.name="main")infos with
+  (match List.filter(fun i->i.declaration.name="main"&&i.declaration.parent_path=[])infos with
    |[]->report "program must define fn! main()"
    |info::_->let f=info.declaration in
        if f.permission<>General_effects then
@@ -76,10 +118,38 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
         |Some typ when typ<>Unsigned 8->report ~span:f.name_span "main must return u8"
         |Some _->()
         |None->constrain f.name_span "inferred return type of main" (Opal_types.Variable info.return_type) (Opal_types.Integer_type(Unsigned 8))));
-  let literals=ref [] and float_variables=ref [] and unary_constraints=ref [] and void_returns=ref [] in
+  let rec calls_in_expression = function
+    |Call(name,args,_)->name::List.concat_map calls_in_expression args
+    |Mut_argument(value,_)|Grouped(value,_)|Unary_negate(value,_)|Unary(_,value,_)|Convert(_,value,_,_)->calls_in_expression value
+    |Binary node->calls_in_expression node.left@calls_in_expression node.right
+    |If_expression conditional->List.concat_map(fun branch->Option.fold ~none:[] ~some:calls_in_expression branch.branch_condition @ calls_in_statements branch.branch_body @ Option.fold ~none:[] ~some:calls_in_expression branch.branch_result)conditional.conditional_branches
+    |Loop_expression loop->calls_in_statements loop.loop_body
+    |_->[]
+  and calls_in_statements statements=List.concat_map(function
+    |Nested_function _->[]
+    |Return(value,_)->Option.fold ~none:[] ~some:calls_in_expression value
+    |Expression(value,_) ->calls_in_expression value
+    |Block(body,_)|Loop_statement{loop_body=body;_}->calls_in_statements body
+    |Define declaration->Option.fold ~none:[] ~some:calls_in_expression declaration.binding_initializer
+    |Assign assignment->calls_in_expression assignment.assignment_value
+    |If_statement conditional->List.concat_map(fun branch->Option.fold ~none:[] ~some:calls_in_expression branch.branch_condition @ calls_in_statements branch.branch_body)conditional.conditional_branches
+    |Break transfer->Option.fold ~none:[] ~some:calls_in_expression transfer.break_value
+    |Continue _->[])statements in
+  let call_graph=Hashtbl.create(List.length infos) in
+  List.iter(fun info->Hashtbl.replace call_graph info.declaration.symbol_name
+    (List.filter_map(fun name->Option.map(fun target->target.declaration.symbol_name)(resolve_signature info name))(calls_in_statements info.declaration.body)))infos;
+  let rec reaches_self origin current visited =
+    let next=Option.value ~default:[](Hashtbl.find_opt call_graph current) in
+    List.exists(fun callee->callee=origin || not(List.mem callee visited)&&reaches_self origin callee (current::visited))next in
+  List.iter(fun info->let name=info.declaration.symbol_name in
+    if info.declaration.return_type=None && reaches_self name name [] then
+      report ~code:"S0044" ~span:info.declaration.name_span
+        (Printf.sprintf "recursive function '%s' must declare its return type explicitly" name))infos;
+  let literals=ref [] and float_variables=ref [] and unary_constraints=ref [] and void_returns=ref [] and discarded_results=ref [] in
   let operator_constraints=ref [] and unary_operator_constraints=ref [] in
   let compound_zero_checks=ref [] in
   let expression_types=Expression_table.create 128 in
+  let resolved_calls=Expression_table.create 32 in
   let reachable_conditional_branches=Conditional_table.create 16 in
   let checking_unreachable_branch=ref false in
   let local_references=Expression_table.create 128 in
@@ -89,6 +159,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
   let conversions=ref [] in
   let all_locals=ref [] in
   let assignment_targets=Hashtbl.create 32 in
+  let captured_parent_ids=Hashtbl.create 16 in
   let current_flow_events=ref [] in
   let check_conditional_body : (function_info -> (string,local_info) Hashtbl.t -> statement list -> bool) ref = ref (fun _ _ _ -> false) in
   let check_loop_body : (function_info -> (string,local_info) Hashtbl.t -> statement list -> bool) ref = ref (fun _ _ _ -> false) in
@@ -107,7 +178,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
   let expression_span = function
     |Integer literal->literal.span|Float literal->literal.span|Boolean(_,span)|Character(_,span)|Unary_negate(_,span)
     |Format_string(_,span)
-    |Unary(_,_,span)|Grouped(_,span)|Name(_,span)|Call(_,_,span)|Float_constant(_,_,span)->span
+    |Unary(_,_,span)|Grouped(_,span)|Name(_,span)|Call(_,_,span)|Float_constant(_,_,span)|Mut_argument(_,span)->span
     |If_expression conditional->conditional.conditional_span|Loop_expression loop->loop.loop_span|Convert(_,_,_,span)->span
     |Binary node->node.span
   in
@@ -115,6 +186,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
     let mk value span = Integer {negative=(String.length value>0 && value.[0]='-');digits=(if String.length value>0 && value.[0]='-' then String.sub value 1 (String.length value-1) else value);span} in
     match expr with
     |Grouped(inner,span)->(match fold_integer_constant inner with Integer _ as value->value|_->Grouped(inner,span))
+    |Mut_argument(inner,span)->Mut_argument(fold_integer_constant inner,span)
     |Unary_negate(Integer literal,_span)->Integer{literal with negative=not literal.negative}
     |Binary node ->
         (match fold_integer_constant node.left,fold_integer_constant node.right with
@@ -131,14 +203,16 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
   let rec compile_time_argument environment = function
     |Integer _|Float _|Boolean _|Character _|Float_constant _->true
     |Format_string _->false
+    |Mut_argument _->false
     |Name(name,_)->(match Hashtbl.find_opt environment name with Some binding->binding.local_kind=Constant || (binding.local_kind=Immutable && binding.constant_value<>None)|None->Hashtbl.mem global_constants name)
     |Grouped(inner,_)|Unary_negate(inner,_)|Unary(_,inner,_)->compile_time_argument environment inner
     |Binary node->compile_time_argument environment node.left && compile_time_argument environment node.right
     |Convert(_,operand,_,_)->compile_time_argument environment operand
     |If_expression conditional->List.for_all(fun branch->Option.fold ~none:true ~some:(compile_time_argument environment)branch.branch_condition && Option.fold ~none:true ~some:(compile_time_argument environment)branch.branch_result)conditional.conditional_branches
     |Loop_expression loop->(match loop.loop_kind with Infinite_loop->true|_->false) && List.for_all(compile_time_statement environment)loop.loop_body
-    |Call(name,args,_)->(match Hashtbl.find_opt signatures name with Some target->target.declaration.permission=Pure && List.for_all(compile_time_argument environment)args|None->false)
+    |Call(name,args,_)->(match !active_function with Some caller->(match resolve_signature caller name with Some target->target.declaration.permission=Pure && List.for_all(compile_time_argument environment)args|None->false)|None->false)
   and compile_time_statement environment = function
+    |Nested_function _->true
     |Return(value,_)->Option.fold ~none:true ~some:(compile_time_argument environment)value
     |Block(body,_) ->List.for_all(compile_time_statement environment)body
     |Define declaration->Option.fold ~none:true ~some:(compile_time_argument environment)declaration.binding_initializer
@@ -155,6 +229,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
             |_->Hashtbl.find_opt global_constants name in
           (match binding with Some ({constant_value=Some value;_} as local) when not(List.memq local seen)->aux(local::seen)value|_->expr)
       |Grouped(value,span)->Grouped(aux seen value,span)
+      |Mut_argument(value,span)->Mut_argument(aux seen value,span)
       |Convert(policy,value,typ,span)->Convert(policy,aux seen value,typ,span)
       |Unary_negate(value,span)->Unary_negate(aux seen value,span)
       |Unary(op,value,span)->Unary(op,aux seen value,span)
@@ -163,6 +238,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
       |Loop_expression loop->Loop_expression{loop with loop_body=List.map (fun statement->aux_statement seen statement)loop.loop_body}
       |expr->expr
     and aux_statement seen = function
+      |Nested_function _ as statement->statement
       |Return(value,span)->Return(Option.map(aux seen)value,span)
       |Expression(value,span)->Expression(aux seen value,span)
       |Block(body,span)->Block(List.map(aux_statement seen)body,span)
@@ -175,7 +251,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
     in aux [] expr
   in
   List.iter(fun declaration ->
-    if Hashtbl.mem global_constants declaration.binding_name || List.exists(fun fn->fn.name=declaration.binding_name)program then
+    if Hashtbl.mem global_constants declaration.binding_name || List.exists(fun fn->fn.parent_path=[]&&fn.name=declaration.binding_name)program then
       report ~code:"V0012" ~span:declaration.binding_name_span (Printf.sprintf "duplicate name '%s' in module scope" declaration.binding_name)
     else let name=declaration.binding_name in
       let rec doubled i=i+1<String.length name && ((name.[i]='_'&&name.[i+1]='_')||doubled(i+1)) in
@@ -221,6 +297,9 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
         if policy=Try_conversion then report ~code:"T0020" ~span "'try to' is reserved for fallible conversions and awaits Opal's result/error types";
         if target_type=Void then report ~code:"T0021" ~span "conversion to or from void is not defined";
         Opal_types.Integer_type target_type
+    |Mut_argument(operand,span)->
+        report ~code:"S0040" ~span "'mut' is only valid on an argument passed to a mutable parameter";
+        expression caller environment operand
     |Unary(operator,operand,span)->
         let actual=expression caller environment operand in
         let result=match operator with
@@ -242,6 +321,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
          |_->constrain ~code:"T0011" node.operator_span "operator operands" left right;left)
     |Name(name,span)->(match Hashtbl.find_opt environment name with
         |Some binding->binding.used<-true;
+            Option.iter(fun parent_id->List.iter(fun parent->if parent.local_id=parent_id then parent.used<-true)!all_locals)(Hashtbl.find_opt captured_parent_ids binding.local_id);
             if binding.local_kind<>Constant then emit_flow(Opal_flow.Read{id=binding.local_id;name;span});
             if !constant_depth>0 && binding.local_kind<>Constant && not !checking_unreachable_branch then report ~code:"V0010" ~span (Printf.sprintf "compile-time constant cannot depend on runtime value '%s'" name);
             if binding.local_kind=Constant then (match binding.constant_value with
@@ -265,13 +345,22 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
                    if binding.constant_state=1 then report ~code:"V0011" ~span (Printf.sprintf "cyclic constant definition involving '%s'" name)
                    else if binding.constant_state=0 then begin
                      binding.constant_state<-1;
-                     let actual=with_constant(fun()->expression caller environment value) in
+                     let global_caller=Option.value ~default:caller (List.find_opt(fun info->info.declaration.parent_path=[])infos) in
+                     let previous_function= !active_function in
+                     active_function:=Some global_caller;
+                     let actual=Fun.protect ~finally:(fun()->active_function:=previous_function)
+                       (fun()->with_constant(fun()->expression global_caller (Hashtbl.create 0) value)) in
                      constrain ~code:"V0004" binding.local_span ("constant '"^name^"'") actual binding.local_type;
                      binding.constant_state<-2
                    end;
                    Expression_table.replace constant_references expr value
                |None->());
               binding.local_type
+          |None when List.exists(fun(captured,_)->captured=name)caller.forbidden_captures->
+              let _,declaration_span=List.find(fun(captured,_)->captured=name)caller.forbidden_captures in
+              report ~code:"E0002" ~span ~notes:[Printf.sprintf "the value '%s' is declared in the enclosing function" name;"pass it as an explicit parameter or declare it as const"]
+                (Printf.sprintf "nested function cannot capture enclosing value '%s'" name);
+              ignore declaration_span;Opal_types.Integer_type(Signed 32)
           |None->report ~code:"S0010" ~span (Printf.sprintf "unknown parameter or value '%s'" name);Opal_types.Integer_type(Signed 32)))
     |Call("debug_read_i32",[],span)->
         if caller.declaration.permission=Pure && not !checking_unreachable_branch then report ~code:"E0001" ~span "pure functions cannot call effectful debug_read_i32; declare the caller with 'fn!'";
@@ -301,18 +390,64 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
              Opal_types.Integer_type Void
          |_->report ~code:"S0035" ~span "debug_print expects a quoted format string as its first argument";
              List.iter(fun arg->ignore(expression caller environment arg))args;Opal_types.Integer_type Void)
-    |Call(name,args,span)->
-        let argument_types=List.map(expression caller environment)args in
-        (match Hashtbl.find_opt signatures name with
+    |Call(name,args,span) as call->
+        let arguments=List.map(function Mut_argument(value,_)->true,value|value->false,value)args in
+        let argument_types=List.map(fun(_,value)->expression caller environment value)arguments in
+        (match resolve_signature caller name with
          |None->report ~code:"S0011" ~span (Printf.sprintf "call to unknown function '%s'" name);Opal_types.Integer_type(Signed 32)
          |Some callee->
+             Expression_table.replace resolved_calls call callee.declaration.symbol_name;
              if !constant_depth>0 && callee.declaration.permission=General_effects && not !checking_unreachable_branch then
                report ~code:"V0013" ~span (Printf.sprintf "compile-time constant cannot call effectful function '%s'" name);
              if List.length args<>Array.length callee.parameter_types then
                report ~code:"S0012" ~span (Printf.sprintf "function '%s' expects %d argument%s but received %d" name (Array.length callee.parameter_types) (if Array.length callee.parameter_types=1 then "" else "s") (List.length args));
-             List.iteri(fun i actual->if i<Array.length callee.parameter_types then
+             let mutable_bindings=Hashtbl.create 4 in
+             let mutable_arguments_seen=Hashtbl.create 4 in
+             List.iteri(fun i (mutable_argument,value)->if i<Array.length callee.parameter_types then begin
+               let parameter=List.nth callee.declaration.parameters i in
                let arg_span=expression_span(List.nth args i) in
-               constrain ~code:"S0013" arg_span (Printf.sprintf "argument %d to '%s'" (i+1) name) actual (Opal_types.Variable callee.parameter_types.(i)))argument_types;
+               constrain ~code:"S0013" arg_span (Printf.sprintf "argument %d to '%s'" (i+1) name) (List.nth argument_types i) (Opal_types.Variable callee.parameter_types.(i));
+               if mutable_argument<>parameter.mutable_parameter then
+                 report ~code:"S0041" ~span:arg_span (if parameter.mutable_parameter then Printf.sprintf "parameter '%s' requires an argument marked 'mut'" parameter.name else Printf.sprintf "parameter '%s' is read-only; remove 'mut' from this argument" parameter.name);
+               if mutable_argument then match value with
+                 |Name(local_name,local_span)->(match Hashtbl.find_opt environment local_name with
+                    |Some binding when binding.local_kind=Mutable->
+                        (match Hashtbl.find_opt mutable_arguments_seen binding.local_id with
+                         |Some _ -> report ~code:"S0043" ~span:local_span "the same variable cannot be passed as 'mut' more than once in a call"
+                         |None -> Hashtbl.add mutable_arguments_seen binding.local_id i);
+                        Hashtbl.replace mutable_bindings binding.local_id (i,local_name,local_span,binding)
+                    |Some _->report ~code:"S0042" ~span:local_span "a 'mut' argument must be a mutable var"
+                    |None->report ~code:"S0042" ~span:local_span "a 'mut' argument must be a local mutable var")
+                 |_->report ~code:"S0042" ~span:arg_span "a 'mut' argument must be a mutable variable name"
+             end)arguments;
+             let rec referenced_locals expression =
+               let own=match Expression_table.find_opt local_references expression with Some local->[local.local_id]|None->[] in
+               let children=match expression with
+                 |Grouped(value,_)|Unary_negate(value,_)|Unary(_,value,_)|Convert(_,value,_,_)|Mut_argument(value,_)->referenced_locals value
+                 |Binary node->referenced_locals node.left@referenced_locals node.right
+                 |Call(_,args,_)->List.concat_map referenced_locals args
+                 |If_expression conditional->List.concat_map(fun branch->Option.fold ~none:[] ~some:referenced_locals branch.branch_condition @ List.concat_map referenced_statement branch.branch_body @ Option.fold ~none:[] ~some:referenced_locals branch.branch_result)conditional.conditional_branches
+                 |Loop_expression loop->List.concat_map referenced_statement loop.loop_body
+                 |_->[]
+               in List.sort_uniq compare (own@children)
+             and referenced_statement = function
+               |Nested_function _|Continue _->[]
+               |Return(value,_)->Option.fold ~none:[] ~some:referenced_locals value
+               |Expression(value,_) -> referenced_locals value
+               |Define declaration->Option.fold ~none:[] ~some:referenced_locals declaration.binding_initializer
+               |Assign assignment->(match Hashtbl.find_opt environment assignment.assignment_name with Some local->[local.local_id]|None->[])@referenced_locals assignment.assignment_value
+               |Block(body,_)|Loop_statement {loop_body=body;_}->List.concat_map referenced_statement body
+               |If_statement conditional->List.concat_map(fun branch->Option.fold ~none:[] ~some:referenced_locals branch.branch_condition @ List.concat_map referenced_statement branch.branch_body)conditional.conditional_branches
+               |Break transfer->Option.fold ~none:[] ~some:referenced_locals transfer.break_value
+             in
+             Hashtbl.iter(fun mutable_id (_,local_name,_,_)->
+               List.iteri(fun i (_,value)->if not (match List.nth arguments i with true,_->true|_->false)
+                   && List.mem mutable_id (referenced_locals value) then
+                   report ~code:"S0043" ~span:(expression_span(List.nth args i)) ~notes:[Printf.sprintf "the mutable argument '%s' is supplied here" local_name]
+                     "the same variable cannot be mutated and read by two arguments in one call")arguments)mutable_bindings;
+             Hashtbl.iter(fun _ (_,name,span,binding)->
+               binding.assigned<-true;
+               emit_flow(Opal_flow.Write{id=binding.local_id;name;span}))mutable_bindings;
              if caller.declaration.permission=Pure && callee.declaration.permission=General_effects && not !checking_unreachable_branch then
                report ~code:"E0001" ~span (Printf.sprintf "pure function '%s' cannot call effectful function '%s'" caller.declaration.name name);
              if !constant_depth>0 && callee.declaration.permission=Pure then begin
@@ -320,7 +455,9 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
                  report ~code:"V0014" ~span (Printf.sprintf "arguments to pure function '%s' are not compile-time constants" name);
                if List.length args<>List.length callee.declaration.parameters then Opal_types.Variable callee.return_type else
                let values=Hashtbl.create(List.length args) in
-               List.iter2(fun (parameter:Opal_ast.parameter) argument->Hashtbl.replace values parameter.name (ref(Some(expand_known_constants environment argument))))callee.declaration.parameters args;
+               List.iter2(fun (parameter:Opal_ast.parameter) (_,argument)->
+                 let value=expand_known_constants environment argument |> fold_integer_constant in
+                 Hashtbl.replace values parameter.name (ref(Some value)))callee.declaration.parameters arguments;
                let active_values=ref values and fuel_exhausted=ref false in
                let tick ()=if !constant_fuel=0 then raise Compile_time_fuel_exhausted else decr constant_fuel in
                let rec substitute = function
@@ -412,6 +549,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
                      let value=Option.map(fun value->Option.value ~default:value(evaluate_expression local_values value))transfer.break_value in
                      raise(Compile_time_break(label,value))
                  |Continue transfer::_->raise(Compile_time_continue(Option.map fst transfer.continue_label))
+                 |Nested_function _::rest->evaluate_statement_sequence local_values rest
                and evaluate_loop local_values loop =
                  let own_label=Option.map fst loop.loop_label in
                  let catches label=label=None || label=own_label in
@@ -532,7 +670,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
       |Unary(Logical_not,inner,_)->Option.bind(condition_key inner)(fun x->Some("(not"^x^")"))
       |Unary(Bitwise_not,inner,_)->Option.bind(condition_key inner)(fun x->Some("(~"^x^")"))
       |Binary node->Option.bind(condition_key node.left)(fun left->Option.bind(condition_key node.right)(fun right->Some("("^(match node.operator with Add->"+"|Subtract->"-"|Multiply->"*"|Divide->"/"|Remainder->"%"|Shift_left->"<<"|Shift_right->">>"|Bitwise_and->"&"|Bitwise_xor->"^"|Bitwise_or->"|"|Equal->"=="|Not_equal->"!="|Less_than->"<"|Less_equal->"<="|Greater_than->">"|Greater_equal->">="|Logical_and->"and"|Logical_or->"or")^left^":"^right^")")))
-      |Call(name,args,_)->(match Hashtbl.find_opt signatures name with Some fn when fn.declaration.permission=Pure->
+      |Call(name,args,_)->(match resolve_signature caller name with Some fn when fn.declaration.permission=Pure->
           let keys=List.map condition_key args in if List.for_all Option.is_some keys then Some("call:"^name^String.concat ","(List.map Option.get keys))else None|_->None)
       |_->None in
     let seen_conditions=ref [] and earlier_true=ref false and live_branches=ref [] in
@@ -623,7 +761,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
          let rec expr_key = function
            |Integer x->(if x.negative then "-" else "")^x.digits|Float x->x.spelling|Boolean(x,_)->string_of_bool x|Character(x,_)->"char"^string_of_int x
            |Float_constant(t,n,_)->"float-constant:"^Opal_integer.type_to_string t^":"^n
-           |Format_string(s,_)->"format:"^s|Name(n,_)->"name:"^n|Grouped(e,_)->"group("^expr_key e^")"
+           |Format_string(s,_)->"format:"^s|Name(n,_)->"name:"^n|Mut_argument(e,_)->"mut("^expr_key e^")"|Grouped(e,_)->"group("^expr_key e^")"
            |Unary_negate(e,_)->"neg("^expr_key e^")"
            |Unary(op,e,_)->"unary:"^(match op with Bitwise_not->"~"|Logical_not->"not")^"("^expr_key e^")"
            |Binary n->"binary:"^(match n.operator with Add->"+"|Subtract->"-"|Multiply->"*"|Divide->"/"|Remainder->"%"|Shift_left->"<<"|Shift_right->">>"|Bitwise_and->"&"|Bitwise_xor->"^"|Bitwise_or->"|"|Equal->"=="|Not_equal->"!="|Less_than->"<"|Less_equal->"<="|Greater_than->">"|Greater_equal->">="|Logical_and->"and"|Logical_or->"or")^"("^expr_key n.left^","^expr_key n.right^")"
@@ -638,6 +776,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
            |Define d->"define:"^(match d.binding_kind with Constant->"const"|Immutable->"val"|Mutable->"var")^":"^d.binding_name^":"^(Option.fold ~none:"" ~some:Opal_integer.type_to_string d.binding_type)^":"^(Option.fold ~none:"" ~some:expr_key d.binding_initializer)
            |Assign a->"assign:"^a.assignment_name^":"^(match a.assignment_operator with Set->"="|Add_assign->"+="|Subtract_assign->"-="|Multiply_assign->"*="|Divide_assign->"/="|Remainder_assign->"%="|Bitwise_and_assign->"&="|Bitwise_or_assign->"|="|Bitwise_xor_assign->"^="|Shift_left_assign->"<<="|Shift_right_assign->">>=")^":"^expr_key a.assignment_value
            |If_statement c->"ifstmt("^String.concat ";"(List.map branch_key c.conditional_branches)^")"
+           |Nested_function f->"nested-fn:"^f.name
            |Loop_statement _->"loopstmt"|Break _->"break"|Continue _->"continue"
          and body_key body=String.concat ";"(List.map stmt_key body) in
          (match last.branch_condition with
@@ -777,13 +916,14 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
       current_flow_events:=Flow_terminate::!current_flow_events;
     if is_expression then result_type else Opal_types.Integer_type Void
   in
-  let statement_span = function Return(_,s)|Block(_,s)|Expression(_,s)->s|Define d->d.binding_span|Assign a->a.assignment_span|If_statement c->c.conditional_span
+  let statement_span = function Return(_,s)|Block(_,s)|Expression(_,s)->s|Define d->d.binding_span|Nested_function f->f.span|Assign a->a.assignment_span|If_statement c->c.conditional_span
     |Loop_statement loop->loop.loop_span|Break b->b.break_span|Continue c->c.continue_span in
   let rec statements info environment unreachable list =
     let terminated=ref false in
     List.iter(fun statement->
       if unreachable|| !terminated then warn ~code:"W0003" ~span:(statement_span statement) "unreachable statement after an unconditional return";
       match statement with
+      |Nested_function _->()
       |Return(value,span)->
           (match value with
            |None->constrain ~code:"S0024" span "empty return" (Opal_types.Integer_type Void) (Opal_types.Variable info.return_type)
@@ -794,7 +934,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
           terminated:=true
       |Expression(value,span)->
           let actual=expression info environment value in
-          constrain ~code:"S0025" span "standalone call must return void" actual (Opal_types.Integer_type Void)
+          discarded_results:=(actual,span)::!discarded_results
       |Block(body,_)->if statements info (Hashtbl.copy environment) (unreachable|| !terminated) body then terminated:=true
       |If_statement conditional->
           ignore(conditional_type info environment false conditional);
@@ -882,6 +1022,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
                else Printf.sprintf "value name '%s' does not follow the GEMlang snake_case standard" name)
       |Assign assignment ->
           let target_before=Hashtbl.find_opt environment assignment.assignment_name in
+          Option.iter(fun binding->binding.used<-true)target_before;
           (match assignment.assignment_operator,target_before with
            |(Add_assign|Subtract_assign|Multiply_assign|Divide_assign|Remainder_assign|Bitwise_and_assign|Bitwise_or_assign|Bitwise_xor_assign|Shift_left_assign|Shift_right_assign),Some binding when binding.local_kind=Mutable ->
                emit_flow(Opal_flow.Read{id=binding.local_id;name=binding.local_name;span=assignment.assignment_name_span})
@@ -923,16 +1064,36 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
   check_loop_body := (fun info environment body->statements info environment false body);
   List.iter(fun info->
     let f=info.declaration and environment=Hashtbl.create 16 in
+    active_function:=Some info;
     current_flow_events:=[];
+    List.iter(fun (capture:Opal_ast.binding_decl)->
+      let local_type=match capture.binding_type with Some typ->Opal_types.Integer_type typ|None->Opal_types.Variable(fresh()) in
+      let parent=List.find_opt(fun outer->outer.local_name=capture.binding_name && outer.local_span=capture.binding_name_span && not outer.is_parameter)!all_locals in
+      let binding={local_id=fresh_local_id();local_name="_capture_"^capture.binding_name;local_kind=Constant;local_type;
+        initialized=true;assigned=false;used=false;local_span=capture.binding_name_span;is_parameter=false;
+        constant_value=capture.binding_initializer;constant_state=0} in
+      all_locals:=binding::!all_locals;
+      Option.iter(fun parent->Hashtbl.replace captured_parent_ids binding.local_id parent.local_id)parent;
+      Hashtbl.replace environment capture.binding_name binding
+    )info.captured_constants;
     List.iteri(fun i (parameter:Opal_ast.parameter)->
       if Hashtbl.mem environment parameter.name then report ~code:"S0021" ~span:parameter.span (Printf.sprintf "duplicate parameter '%s'" parameter.name)
-      else let binding={local_id=fresh_local_id();local_name=parameter.name;local_kind=Immutable;
+      else let binding={local_id=fresh_local_id();local_name=parameter.name;local_kind=(if parameter.mutable_parameter then Mutable else Immutable);
         local_type=Opal_types.Variable info.parameter_types.(i);initialized=true;assigned=false;used=false;
         local_span=parameter.span;is_parameter=true;constant_value=None;constant_state=0} in
         all_locals:=binding::!all_locals;Hashtbl.add environment parameter.name binding;
-        emit_flow(Opal_flow.Declare{id=binding.local_id;kind=Opal_flow.Val;initialized=true;span=parameter.span}))f.parameters;
+        emit_flow(Opal_flow.Declare{id=binding.local_id;kind=(if parameter.mutable_parameter then Opal_flow.Var else Opal_flow.Val);initialized=true;span=parameter.span}))f.parameters;
+    let rec contains_value_return statements=List.exists(function
+      |Return(Some _,_)->true
+      |Block(body,_)|Loop_statement{loop_body=body;_}->contains_value_return body
+      |If_statement conditional->List.exists(fun branch->contains_value_return branch.branch_body)conditional.conditional_branches
+      |_->false)statements in
+    let has_value_return=contains_value_return f.body in
     let returns=statements info environment false f.body in
-    if not returns then report ~code:"S0022" ~span:f.span (Printf.sprintf "function '%s' has no return value" f.name);
+    let must_return_value=match f.return_type with Some Void->false|Some _->true|None when f.name="main"&&f.parent_path=[]->true|None->has_value_return in
+    if must_return_value then begin
+      if not returns then report ~code:"S0022" ~span:f.span (Printf.sprintf "not every path in function '%s' returns a value" f.name)
+    end else constrain ~code:"S0026" f.name_span ("inferred return type of '"^f.name^"'") (Opal_types.Variable info.return_type) (Opal_types.Integer_type Void);
     let nodes=Hashtbl.create 16 and block_id=ref 0 in
     let new_node ()=let id= !block_id in incr block_id;let events=ref [] and successors=ref [] in
       Hashtbl.add nodes id (events,successors);id in
@@ -1229,6 +1390,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
      |Convert(_,inner,_,_)->inspect_constants inner
      |Call(_,args,_)->List.iter inspect_constants args|_->()) in
   let rec inspect_statement = function
+    |Nested_function _->()
     |Return(Some expr,_)|Expression(expr,_)->inspect_constants expr
     |Block(body,_)->List.iter inspect_statement body
     |Define declaration->Option.iter inspect_constants declaration.binding_initializer
@@ -1242,6 +1404,10 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
   List.iter(fun constant->Option.iter inspect_constants constant.binding_initializer)constants;
   List.iter(fun(term,span)->if Opal_types.resolve term=Some Void then
     report ~code:"S0026" ~span "a void function must use 'return' without an expression")!void_returns;
+  List.iter(fun(term,span)->match Opal_types.resolve term with
+    |Some Void->()
+    |Some _->warn ~code:"W0014" ~span ~notes:["write 'val _ = function_call(...)' when discarding the result is intentional"] "function result is discarded; bind it or discard it explicitly"
+    |None->())!discarded_results;
   List.iter(fun(variable,literal)->match Opal_types.resolve(Opal_types.Variable variable)with
     |Some typ->(match effective_integer_type typ with
        |Some effective when not(Opal_integer.literal_fits effective literal)->
@@ -1460,10 +1626,12 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
            |_->Typed_if_expression(typed_conditional conditional typ true))
       |Loop_expression loop->Typed_loop_expression(typed_loop loop)
       |Grouped(operand,_)->typed_expression operand
+      |Mut_argument(operand,_)->typed_expression operand
       |Name(name,span)->(match Expression_table.find_opt constant_references expr with
           |Some value->fold_constant(typed_expression value)
           |None->(match Expression_table.find_opt local_references expr with
-          |Some local when local.is_parameter->Typed_parameter(name,typ,span)
+          |Some local when local.is_parameter && local.local_kind<>Mutable->Typed_parameter(name,typ,span)
+          |Some local when local.is_parameter->Typed_local(local.local_id,name,typ,span)
           |Some local->Typed_local(local.local_id,name,typ,span)
           |None->Typed_parameter(name,typ,span)))
       |Call("debug_print",_args,span)->(match Expression_table.find_opt debug_print_calls expr with
@@ -1473,7 +1641,9 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
       |Call("debug_read_i32",_,span)->Typed_debug_read_i32 span
       |Call(name,args,span)->(match Expression_table.find_opt constant_references expr with
           |Some value->fold_constant(typed_expression value)
-          |None->Typed_call(name,List.map typed_expression args,typ,span))
+          |None->let callee=Option.value ~default:name (Expression_table.find_opt resolved_calls expr) in
+              Typed_call(callee,List.map(function Mut_argument(value,_)->{typed_argument_mutable=true;typed_argument_value=typed_expression value}
+                |value->{typed_argument_mutable=false;typed_argument_value=typed_expression value})args,typ,span))
       |Float_constant(typ,name,span)->Typed_float_constant(typ,name,span)
     and typed_conditional conditional typ is_expression =
       let branches=Option.value ~default:conditional.conditional_branches (Conditional_table.find_opt reachable_conditional_branches conditional) in
@@ -1501,6 +1671,7 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
        typed_loop_body=typed_statements loop.loop_body;typed_loop_span=loop.loop_span;typed_loop_is_expression=metadata.semantic_is_expression;
        typed_loop_result_type=Option.value ~default:Void (Opal_types.resolve metadata.semantic_type)}
     and typed_statements statements=List.concat_map(function
+      |Nested_function _->[]
       |Return(value,span)->[Typed_return(Option.map typed_expression value,span)]
       |Expression(value,span)->[Typed_expression(typed_expression value,span)]
       |Block(body,span)->[Typed_block(typed_statements body,span)]
@@ -1520,9 +1691,12 @@ let analyze ?(pointer_bits=Sys.word_size) ?(target=Opal_target.Hosted) ?(constan
           [Typed_assign{target_id=binding.local_id;target_name=binding.local_name;target_operator=op;target_value=typed_expression a.assignment_value;
             target_type=Option.value ~default:(Signed 32)(Opal_types.resolve binding.local_type);target_span=a.assignment_span}])statements
     in
-    let typed_functions=List.map(fun info->{typed_name=info.declaration.name;typed_name_span=info.declaration.name_span;
+    let typed_functions=List.map(fun info->{typed_name=info.declaration.symbol_name;typed_name_span=info.declaration.name_span;
       typed_permission=info.declaration.permission;
-      typed_parameters=List.mapi(fun i (parameter:Opal_ast.parameter)->{typed_name=parameter.name;typed_type=resolve info.parameter_types.(i);typed_span=parameter.span})info.declaration.parameters;
+      typed_parameters=List.mapi(fun i (parameter:Opal_ast.parameter)->
+        let local=List.find_opt(fun local->local.is_parameter&&local.local_name=parameter.name&&local.local_span=parameter.span)!all_locals in
+        {typed_name=parameter.name;typed_type=resolve info.parameter_types.(i);typed_mutable=parameter.mutable_parameter;
+         typed_local_id=Option.fold ~none:(-1) ~some:(fun local->local.local_id)local;typed_span=parameter.span})info.declaration.parameters;
       typed_return_type=resolve info.return_type;typed_body=typed_statements info.declaration.body;
       typed_documentation=info.declaration.documentation;typed_span=info.declaration.span})infos in
     {typed_constants=[];typed_functions}

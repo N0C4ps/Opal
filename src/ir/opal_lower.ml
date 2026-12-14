@@ -27,7 +27,8 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Typed_parameter (name, typ, span) -> Opal_ir.Parameter {name;typ=integer_type typ;span}
     | Opal_ast.Typed_local (id,name,typ,span) -> Opal_ir.Local_variable {id;name;typ=integer_type typ;span}
     | Opal_ast.Typed_call (callee, arguments, typ, span) ->
-        Opal_ir.Call {callee;arguments=List.map expression arguments;typ=integer_type typ;span}
+        Opal_ir.Call {callee;arguments=List.map(fun argument->{Opal_ir.mutable_argument=argument.Opal_ast.typed_argument_mutable;
+          value=expression argument.typed_argument_value})arguments;typ=integer_type typ;span}
     | Opal_ast.Typed_debug_print (format,arguments,span) ->
         Opal_ir.Debug_print {format;arguments=List.map expression arguments;span}
     | Opal_ast.Typed_debug_read_i32 span -> Opal_ir.Debug_read_i32 span
@@ -69,5 +70,6 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
   List.map (fun (fn : Opal_ast.typed_function_decl) ->
     { Opal_ir.name=fn.typed_name; permission=permission fn.typed_permission;
       parameters=List.map (fun (p : Opal_ast.typed_parameter) ->
-        {Opal_ir.name=p.typed_name;typ=integer_type p.typed_type;span=p.typed_span}) fn.typed_parameters;
+        {Opal_ir.name=p.typed_name;typ=integer_type p.typed_type;mutable_parameter=p.typed_mutable;
+         local_id=p.typed_local_id;span=p.typed_span}) fn.typed_parameters;
       result=integer_type fn.typed_return_type; body=List.map statement fn.typed_body; span=fn.typed_span }) program.typed_functions

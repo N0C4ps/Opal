@@ -86,6 +86,21 @@ let () =
     write source "fn clamp(value: f64): i32 { return value saturate to i32 }\nfn! main() { debug_print(\"{} {} {} {}\\n\", clamp(3.9), clamp(-3.9), f64.INFINITY saturate to i32, f64.NAN saturate to i32) return 0 }\n";
     let code,out,err=run ["run";source] in
     require (code=0 && out="3 -3 2147483647 0\n") ("float saturation did not truncate/clamp/normalize IEEE values: "^out^err);
+    write source "fn tick(mut count: i32): i32 { count += 1 return count }\nfn combine(left: i32, right: i32): i32 { return left * 10 + right }\nfn! main(): u8 { var count = 0 val pair = combine(tick(mut count), tick(mut count)) if pair == 12 and count == 2 { return 42 } else { return 1 } }\n";
+    let code,_,err=run ["run";source] in
+    require (code=42) ("mutable parameters did not update the original, or call arguments were not evaluated left-to-right: "^err);
+    write source "fn! main(): u8 { const OFFSET: u8 = 40 fn calculate(value: u8): u8 { return value + OFFSET } return calculate(2) }\n";
+    let code,_,err=run ["run";source] in
+    require (code=42) ("nested function with a const capture failed: "^err);
+    write source "fn! main(): u8 { fn is_even(n: u8): bool { if n == 0 { return true } return is_odd(n - 1) } fn is_odd(n: u8): bool { if n == 0 { return false } return is_even(n - 1) } if is_even(10) { return 42 } else { return 1 } }\n";
+    let code,_,err=run ["run";source] in
+    require (code=42) ("mutually recursive nested functions failed: "^err);
+    write source "fn is_even(n: u8): bool { if n == 0 { return true } return is_odd(n - 1) } fn is_odd(n: u8): bool { if n == 0 { return false } return is_even(n - 1) } fn! main(): u8 { if is_even(10) { return 42 } else { return 1 } }\n";
+    let code,_,err=run ["run";source] in
+    require (code=42) ("mutually recursive explicitly typed functions failed at runtime: "^err);
+    write source "fn descend(n: u32, result: u8): u8 { if n == 0 { return result } return descend(n - 1, result) } fn! main(): u8 { return descend(200000, 42) }\n";
+    let code,_,err=run ["run";source] in
+    require (code=42) ("optimized tail recursion did not keep native stack use bounded: "^err);
     write source "fn! next(): bool { debug_print(\"check\\n\") return false }\nfn! main() { if next() { debug_print(\"first\\n\") } else if next() { debug_print(\"second\\n\") } else { debug_print(\"last\\n\") } return 0 }\n";
     let code,out,err=run ["run";source] in
     require (code=0 && out="check\ncheck\nlast\n")

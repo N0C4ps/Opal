@@ -24,7 +24,7 @@ let rec expression_has_debug = function
   |Opal_ir.Debug_print _|Opal_ir.Debug_read_i32 _->true
   |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}|Opal_ir.Convert{operand;_}->expression_has_debug operand
   |Opal_ir.Binary{left;right;_}->expression_has_debug left||expression_has_debug right
-  |Opal_ir.Call{arguments;_}->List.exists expression_has_debug arguments
+  |Opal_ir.Call{arguments;_}->List.exists(fun argument->expression_has_debug argument.Opal_ir.value)arguments
   |Opal_ir.Conditional{branches;_}->List.exists(fun branch->Option.fold ~none:false ~some:expression_has_debug branch.Opal_ir.condition || List.exists statement_has_debug branch.body || Option.fold ~none:false ~some:expression_has_debug branch.result)branches
   |Opal_ir.Loop_expression loop->loop_body_has_debug loop
   |_->false
@@ -45,7 +45,8 @@ let rec expression_has_debug_read = function
   |Opal_ir.Debug_read_i32 _->true
   |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}|Opal_ir.Convert{operand;_}->expression_has_debug_read operand
   |Opal_ir.Binary{left;right;_}->expression_has_debug_read left||expression_has_debug_read right
-  |Opal_ir.Call{arguments;_}|Opal_ir.Debug_print{arguments;_}->List.exists expression_has_debug_read arguments
+  |Opal_ir.Call{arguments;_}->List.exists(fun argument->expression_has_debug_read argument.Opal_ir.value)arguments
+  |Opal_ir.Debug_print{arguments;_}->List.exists expression_has_debug_read arguments
   |Opal_ir.Conditional c->List.exists(fun b->Option.fold ~none:false ~some:expression_has_debug_read b.Opal_ir.condition||Option.fold ~none:false ~some:expression_has_debug_read b.result||List.exists statement_has_debug_read b.body)c.branches
   |Opal_ir.Loop_expression l->loop_has_debug_read l
   |_->false
@@ -95,7 +96,7 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
       |Opal_ir.Debug_print{format;arguments;_}->let fmt=c_format format arguments in ignore(register_debug_format fmt)
       |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}->collect_debug_expr operand
       |Opal_ir.Binary{left;right;_}->collect_debug_expr left;collect_debug_expr right
-      |Opal_ir.Call{arguments;_}->List.iter collect_debug_expr arguments
+      |Opal_ir.Call{arguments;_}->List.iter(fun argument->collect_debug_expr argument.Opal_ir.value)arguments
       |Opal_ir.Conditional{branches;_}->List.iter(fun branch->Option.iter collect_debug_expr branch.Opal_ir.condition;List.iter collect_debug_stmt branch.body;Option.iter collect_debug_expr branch.result)branches
       |Opal_ir.Loop_expression loop->collect_debug_loop loop
       |_->()
@@ -142,7 +143,9 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
     let has_for_loop =
       let rec expr = function Opal_ir.Conditional c->List.exists(fun (b:Opal_ir.conditional_branch)->List.exists stmt b.Opal_ir.body || Option.fold ~none:false ~some:expr b.result)c.branches
         |Opal_ir.Convert{operand;_}|Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}->expr operand
-        |Opal_ir.Binary{left;right;_}->expr left||expr right|Opal_ir.Call{arguments;_}|Opal_ir.Debug_print{arguments;_}->List.exists expr arguments
+        |Opal_ir.Binary{left;right;_}->expr left||expr right
+        |Opal_ir.Call{arguments;_}->List.exists(fun argument->expr argument.Opal_ir.value)arguments
+        |Opal_ir.Debug_print{arguments;_}->List.exists expr arguments
         |Loop_expression l->is_for l || List.exists stmt l.loop_body|_->false
       and stmt = function Opal_ir.Loop l->is_for l || List.exists stmt l.loop_body|Opal_ir.If (c:Opal_ir.conditional)->List.exists(fun (b:Opal_ir.conditional_branch)->List.exists stmt b.Opal_ir.body)c.branches
         |Opal_ir.Block(xs,_)->List.exists stmt xs|Opal_ir.Define_local{initial_value;_}->Option.fold ~none:false ~some:expr initial_value
@@ -291,10 +294,21 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
           llvm_type target typ ^ " " ^ dst
       | Opal_ir.Call {callee;arguments;typ;_} ->
           let target_fn=List.find_opt(fun (fn:Opal_ir.function_)->fn.name=callee)functions in
-          let args=List.mapi(fun i argument->
-            let value=expressions buffer temp functions argument in
-            let is_void=match target_fn with Some fn when i<List.length fn.parameters->(List.nth fn.parameters i).typ=Opal_ir.Void|_->false in
-            if is_void then None else Some value)arguments |> List.filter_map Fun.id |> String.concat ", " in
+          let rec render_arguments index = function
+            |[]->[]
+            |argument::rest->
+                let value=if argument.Opal_ir.mutable_argument then
+                    (match argument.value with
+                     |Opal_ir.Local_variable{id;_}->"ptr "^Option.value ~default:(Printf.sprintf "%%opal.local.%d" id)(Hashtbl.find_opt local_slots id)
+                     |_->"")
+                  else
+                    let rendered=expressions buffer temp functions argument.value in
+                    let is_void=match target_fn with Some fn when index<List.length fn.parameters->(List.nth fn.parameters index).typ=Opal_ir.Void|_->false in
+                    if is_void then "" else rendered in
+                let remaining=render_arguments(index+1)rest in
+                if value="" then remaining else value::remaining
+          in
+          let args=String.concat ", " (render_arguments 0 arguments) in
           if typ=Opal_ir.Void then (Buffer.add_string buffer (Printf.sprintf "  call void %s(%s)\n" (symbol callee) args); "")
           else let dst = fresh () in
             Buffer.add_string buffer (Printf.sprintf "  %s = call %s %s(%s)\n" dst (llvm_type target typ) (symbol callee) args);
@@ -399,7 +413,10 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
     in
     List.iter (fun (fn : Opal_ir.function_) ->
       current_block:="entry";block_id:=0;Hashtbl.clear local_slots;
-      let params = fn.parameters |> List.filter(fun p->p.Opal_ir.typ<>Opal_ir.Void) |> List.map (fun p -> llvm_type target p.Opal_ir.typ ^ " " ^ llvm_name p.name) |> String.concat ", " in
+      List.iter(fun parameter->if parameter.Opal_ir.mutable_parameter then
+        Hashtbl.replace local_slots parameter.local_id (llvm_name parameter.name^".addr"))fn.parameters;
+      let params = fn.parameters |> List.filter(fun p->p.Opal_ir.typ<>Opal_ir.Void) |> List.map (fun p ->
+        if p.Opal_ir.mutable_parameter then "ptr "^llvm_name p.name^".addr" else llvm_type target p.Opal_ir.typ ^ " " ^ llvm_name p.name) |> String.concat ", " in
       Buffer.add_string out (Printf.sprintf "define %s %s(%s) {\nentry:\n" (llvm_type target fn.result) (symbol fn.name) params);
       let terminated = ref false and temp = ref 0 in
       let local_types=Hashtbl.create 32 in
@@ -408,7 +425,8 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
         |Opal_ir.Loop_expression l->collect_loop l
         |Opal_ir.Unary_negate{operand;_}|Opal_ir.Unary{operand;_}->collect_expr operand
         |Opal_ir.Binary{left;right;_}->collect_expr left;collect_expr right
-        |Opal_ir.Call{arguments;_}|Opal_ir.Debug_print{arguments;_}->List.iter collect_expr arguments
+        |Opal_ir.Call{arguments;_}->List.iter(fun argument->collect_expr argument.Opal_ir.value)arguments
+        |Opal_ir.Debug_print{arguments;_}->List.iter collect_expr arguments
         |Opal_ir.Convert{operand;_}->collect_expr operand
         |Opal_ir.Debug_read_i32 _->()
         |_->()
@@ -600,7 +618,7 @@ let emit_for_target ?(runtime_checks=true) target (module_ : Opal_ir.module_) =
             llvm_type target loop.result_type^" "^dst
         end else "");
       statements fn.body;
-      if not !terminated then Buffer.add_string out ("  unreachable\n");
+      if not !terminated then Buffer.add_string out (if fn.result=Opal_ir.Void then "  ret void\n" else "  unreachable\n");
       Buffer.add_string out "}\n\n") module_;
     (match target with
      | Opal_target.Hosted ->

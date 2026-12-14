@@ -1,7 +1,7 @@
 type effect_permission = Pure | General_effects
 type primitive_type = Signed of int | Unsigned of int | Isize | Usize | F32 | F64 | Bool | Char | Void
 type integer_type = primitive_type
-type parameter = { name : string; typ : primitive_type option; span : Opal_span.t }
+type parameter = { name : string; typ : primitive_type option; mutable_parameter : bool; span : Opal_span.t }
 type integer_literal = { negative : bool; digits : string; span : Opal_span.t }
 type float_literal = { spelling : string; hexadecimal : bool; span : Opal_span.t }
 type unary_operator = Bitwise_not | Logical_not
@@ -20,7 +20,8 @@ type expression = Integer of integer_literal | Float of float_literal | Boolean 
   | Binary of { left : expression; operator : binary_operator; right : expression;
                 operator_span : Opal_span.t; span : Opal_span.t }
   | Grouped of expression * Opal_span.t | Format_string of string * Opal_span.t
-  | Name of string * Opal_span.t | Call of string * expression list * Opal_span.t
+  | Name of string * Opal_span.t | Mut_argument of expression * Opal_span.t
+  | Call of string * expression list * Opal_span.t
   | If_expression of conditional | Loop_expression of loop
   | Convert of conversion_policy * expression * primitive_type * Opal_span.t
   | Float_constant of primitive_type * string * Opal_span.t
@@ -36,14 +37,17 @@ and loop = { loop_label : (string * Opal_span.t) option; loop_kind : loop_kind; 
              loop_body_span : Opal_span.t; loop_span : Opal_span.t }
 and statement = Block of statement list * Opal_span.t | Return of expression option * Opal_span.t
   | Expression of expression * Opal_span.t | Define of binding_decl
+  | Nested_function of function_decl
   | If_statement of conditional
   | Loop_statement of loop
   | Break of { break_label : (string * Opal_span.t) option; break_value : expression option; break_span : Opal_span.t }
   | Continue of { continue_label : (string * Opal_span.t) option; continue_span : Opal_span.t }
   | Assign of { assignment_name : string; assignment_name_span : Opal_span.t; assignment_operator : assignment_operator;
                 assignment_value : expression; assignment_span : Opal_span.t }
-type function_decl = {
+and function_decl = {
   name : string;
+  symbol_name : string;
+  parent_path : string list;
   name_span : Opal_span.t;
   permission : effect_permission;
   parameters : parameter list;
@@ -63,12 +67,13 @@ type typed_expression =
   | Typed_binary of typed_expression * binary_operator * typed_expression * primitive_type * Opal_span.t
   | Typed_parameter of string * primitive_type * Opal_span.t
   | Typed_local of int * string * primitive_type * Opal_span.t
-  | Typed_call of string * typed_expression list * primitive_type * Opal_span.t
+  | Typed_call of string * typed_call_argument list * primitive_type * Opal_span.t
   | Typed_debug_print of string * typed_expression list * Opal_span.t
   | Typed_debug_read_i32 of Opal_span.t
   | Typed_convert of conversion_policy * typed_expression * primitive_type * Opal_span.t
   | Typed_float_constant of primitive_type * string * Opal_span.t
   | Typed_if_expression of typed_conditional | Typed_loop_expression of typed_loop
+and typed_call_argument = { typed_argument_mutable : bool; typed_argument_value : typed_expression }
 and typed_conditional_branch = {
   typed_branch_condition : typed_expression option;
   typed_branch_body : typed_statement list;
@@ -99,7 +104,8 @@ and typed_statement = Typed_block of typed_statement list * Opal_span.t
   | Typed_loop_statement of typed_loop
   | Typed_break of { typed_break_target : int; typed_break_value : typed_expression option; typed_break_span : Opal_span.t }
   | Typed_continue of { typed_continue_target : int; typed_continue_span : Opal_span.t }
-type typed_parameter = { typed_name : string; typed_type : primitive_type; typed_span : Opal_span.t }
+type typed_parameter = { typed_name : string; typed_type : primitive_type; typed_mutable : bool;
+  typed_local_id : int; typed_span : Opal_span.t }
 type typed_function_decl = {
   typed_name : string;
   typed_name_span : Opal_span.t;

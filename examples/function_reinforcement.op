@@ -1,0 +1,43 @@
+const LIMITE_FAT: u64 = 20
+
+// Função pura com recursão direta: o retorno é explícito.
+fn fatorial(n: u64): u64 {
+    if n <= 1 {
+        return 1
+    }
+    return n * fatorial(n - 1)
+}
+
+// Parâmetros mutáveis explícitos; o retorno i32 é inferido.
+fn normalizar_e_somar(mut x: i32, mut y: i32) {
+    if x < 0 {
+        x = 0
+    }
+    if y < 0 {
+        y = 0
+    }
+    return x + y
+}
+
+// Função com efeitos, retorno void inferido e retorno antecipado.
+fn! processar_ciclo(ativo: bool) {
+    if not ativo {
+        return
+    }
+    val _ = fatorial(5) // descarte explícito
+}
+
+fn! main(): u8 {
+    val fat_const = fatorial(LIMITE_FAT) // avaliação em tempo de compilação
+    var a: i32 = -10
+    var b: i32 = 25
+
+    val soma = normalizar_e_somar(mut a, mut b)
+
+    if soma > 0 and fat_const > 0 {
+        processar_ciclo(true)
+        return 0
+    }
+
+    return 1
+}

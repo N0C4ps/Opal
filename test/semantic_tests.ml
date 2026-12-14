@@ -7,9 +7,9 @@ let lit ?(negative=false) digits : Opal_ast.integer_literal={negative;digits;spa
 let flow_span offset=Opal_span.point "flow.op" {offset;line=1;column=offset+1}
 
 let ()=
-  check (diagnostics "fn identity(value) { return value } fn! main() { return identity(0) }"=[])
-    "whole-program inference did not infer the unannotated parameter, function result, and main result";
-  let inferred_program=Opal_compiler.compile_source ~file:"inferred.op" "fn identity(value) { return value } fn! main() { return identity(0) }" in
+  check (diagnostics "fn identity(value: u8) { return value } fn! main() { return identity(0) }"=[])
+    "whole-program inference did not infer the function result and main result with typed parameters";
+  let inferred_program=Opal_compiler.compile_source ~file:"inferred.op" "fn identity(value: u8) { return value } fn! main() { return identity(0) }" in
   (match inferred_program.typed_ast.typed_functions with
    |[{typed_name="identity";typed_parameters=[{typed_type=Unsigned 8;_}];typed_return_type=Unsigned 8;_};{typed_name="main";typed_return_type=Unsigned 8;_}]->()
    |_->failwith "semantic analysis did not expose inferred types in the typed AST");
@@ -19,10 +19,10 @@ let ()=
    |_->failwith "unconstrained integer literals did not infer i32");
   check (has_code "I0001" (diagnostics "fn too_large() { return 2147483648 } fn! main() { return 0 }"))
     "unannotated integer literal outside i32 did not require an explicit wider type";
-  check (diagnostics "fn left() { return right() } fn right() { return left() } fn! main(): u8 { return left() }"=[])
-    "global inference did not resolve a recursive cycle anchored by main's u8 result";
-  check (has_code "T0001" (diagnostics "fn identity(value) { return value } fn! main(): u8 { return 0 }"))
-    "semantic analysis accepted a parameter/result cycle with no type information";
+  check (diagnostics "fn left(): u8 { return right() } fn right(): u8 { return left() } fn! main(): u8 { return left() }"=[])
+    "explicitly typed recursive cycle was rejected";
+  check (has_code "S0044" (diagnostics "fn left() { return right() } fn right() { return left() } fn! main(): u8 { return 0 }"))
+    "recursive functions without explicit result types were accepted";
   check (errors(diagnostics "fn! main(): u8 { return 256 }"))
     "semantic analysis accepted a statically out-of-range u8 literal";
   check (has_code "I0001" (diagnostics "fn! main() { return 256 }"))
@@ -102,6 +102,38 @@ let ()=
     "unknown function call was accepted";
   check (has_code "S0012" (diagnostics "fn one(value: u8): u8 { return value } fn! main() { return one() }"))
     "incorrect function call arity was accepted";
+  check (not(errors(diagnostics "fn increment(mut value: i32): void { value += 1 return } fn! main(): u8 { var count = 0 increment(mut count) return count saturate to u8 }")))
+    "valid mutable parameter call was rejected";
+  check (has_code "S0041" (diagnostics "fn increment(mut value: i32): void { value += 1 return } fn! main(): u8 { var count = 0 increment(count) return 0 }"))
+    "mutable parameter call without explicit mut was accepted";
+  check (has_code "S0041" (diagnostics "fn read(value: i32): void { return } fn! main(): u8 { var count = 0 read(mut count) return 0 }"))
+    "read-only parameter accepted a mut argument";
+  check (has_code "S0043" (diagnostics "fn update(mut value: i32, other: i32): void { value += other return } fn! main(): u8 { var count = 0 update(mut count, count) return 0 }"))
+    "mutable argument aliasing with a read argument was accepted";
+  check (has_code "S0043" (diagnostics "fn update(mut a: i32, mut b: i32): void { a += 1 b += 1 return } fn! main(): u8 { var count = 0 update(mut count, mut count) return 0 }"))
+    "the same variable passed as mutable twice was accepted";
+  let discarded=diagnostics "fn calculate(): i32 { return 42 } fn! main(): u8 { calculate() return 0 }" in
+  check (has_code "W0014" discarded && not(errors discarded)) "discarding a non-void result did not produce a warning";
+  check (not(has_code "W0014" (diagnostics "fn! main(): u8 { debug_print(\"ok\") return 0 }")))
+    "discarded void call produced a result-discard warning";
+  check (not(errors(diagnostics "fn do_nothing() {} fn! main(): u8 { do_nothing() return 0 }")))
+    "a function without value returns did not infer void";
+  check (not(errors(diagnostics "const FACT: u64 = factorial(5) fn factorial(n: u64): u64 { if n <= 1 { return 1 } return n * factorial(n - 1) } fn! main() { return FACT to u8 }")))
+    "direct recursive pure call was not evaluated in a compile-time constant";
+  check (not(errors(diagnostics "const SUM: u64 = descend(5000) fn descend(n: u64): u64 { if n == 0 { return 0 } return n + descend(n - 1) } fn! main() { return SUM saturate to u8 }")))
+    "recursive constant evaluation did not stay bounded as arguments were reduced";
+  check (not(errors(diagnostics "fn! main(): u8 { const OFFSET: u8 = 40 fn calculate(value: u8): u8 { return value + OFFSET } return calculate(2) }")))
+    "a nested function could not use a visible enclosing const";
+  check (has_code "E0002" (diagnostics "fn! main(): u8 { val offset = 40 fn calculate(): u8 { return offset } return calculate() }"))
+    "a nested function silently captured an enclosing runtime value";
+  check (not(errors(diagnostics "fn! first(): u8 { fn helper(): u8 { return 1 } return helper() } fn! second(): u8 { fn helper(): u8 { return 2 } return helper() } fn! main() { return first() }")))
+    "same-spelled nested functions in separate scopes collided";
+  check (has_code "S0022" (diagnostics "fn choose(flag: bool): u8 { if flag { return 1 } } fn! main() { return 0 }"))
+    "non-void function with a path reaching the end was accepted";
+  check (has_code "E0001" (diagnostics "fn! effect(): void { return } fn intermediate(): void { effect() return } fn pure_caller(): void { intermediate() return } fn! main() { return 0 }"))
+    "a pure call chain was allowed to reach an effectful function";
+  check (not(has_code "W0014" (diagnostics "fn calculate(): i32 { return 42 } fn! main(): u8 { val _ = calculate() return 0 }")))
+    "explicitly discarded function result still produced a warning";
   let style=diagnostics "fn Bad_name(): u8 { return 1 } fn! main() { return 0 }" in
   check (has_code "GEM0001" style && not(errors style)) "non-snake-case name did not produce a non-failing warning";
   check (errors(Opal_diagnostic.promote_warnings style)) "strict mode failed to promote a style warning";
