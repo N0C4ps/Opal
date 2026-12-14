@@ -89,10 +89,19 @@ let source_for path expected =
         fn arithmetic_probe(): bool { var total: i32 = 85 total /= 5 total %%= 5 return \
         quotient(-85) == -17 and remainder(85) == 5 and unsigned_quotient(85) == 42 and total == 2 \
         }\n\
+        fn split(value: i32): (i32, i32) { return (value / 5, value %% 5) }\n\
+        fn swap_pair(mut pair: (i32, i32)) { (pair.0, pair.1) = (pair.1, pair.0) }\n\
+        fn bump(mut value: i32) { value += 1 }\n\
+        fn tuple_probe(): bool { val (quotient, remainder) = split(17) var pair = (quotient, \
+        remainder) swap_pair(mut pair) bump(mut pair.0) var nested = ((1, 2), (true, 7)) \
+        nested.1.1 += 1 var total = (0, 0) for item in 1..=4 { total.0 += item total.1 += 1 } \
+        val chosen = if pair.0 >= pair.1 { give (pair.0, pair.1) } else { give (0, 0) } return \
+        quotient == 3 and remainder == 2 and pair == (3, 3) and nested == ((1, 2), (true, 8)) \
+        and total == (10, 4) and chosen == (3, 3) }\n\
         const LOOP_CHECK: bool = loop_sum() == 43\n\
         fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
         true } break give false } if found and conversion_probe() and arithmetic_probe() and \
-        nested_probe() { var output: u8 = 0 while output < %d { output += 1 } return output } \
+        tuple_probe() and nested_probe() { var output: u8 = 0 while output < %d { output += 1 } return output } \
         return 1 }\n"
        expected)
 

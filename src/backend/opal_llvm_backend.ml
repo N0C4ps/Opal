@@ -24,6 +24,18 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
   | Opal_ir.Binary
       { left; operator = (Opal_ir.Logical_and | Opal_ir.Logical_or) as operator; right; _ } ->
       Some (short_circuit st operator left right)
+  | Opal_ir.Binary
+      { left; operator = (Opal_ir.Equal | Opal_ir.Not_equal) as operator; right; _ }
+    when (match Opal_ir.expression_type left with Opal_ir.Tuple _ -> true | _ -> false) ->
+      let lhs = value_of (expression st left) in
+      let rhs = value_of (expression st right) in
+      let equal = value_equality st (Opal_ir.expression_type left) lhs rhs in
+      if operator = Opal_ir.Equal then Some equal
+      else begin
+        let dst = State.fresh st in
+        instruction st.out "%s = xor i1 %s, true" dst equal.name;
+        Some (operand "i1" dst)
+      end
   | Opal_ir.Binary { left; operator; right; typ; _ } ->
       let lhs = value_of (expression st left) in
       let rhs = value_of (expression st right) in
@@ -39,6 +51,28 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
       let dst = State.fresh st in
       load st.out ~dst (llvm_type target typ) slot;
       Some (operand (llvm_type target typ) dst)
+  | Opal_ir.Tuple_construct { elements; typ; _ } -> (
+      (* Elements are evaluated left to right; void elements take no field. *)
+      let values = List.map (fun element -> expression st element) elements in
+      let aggregate = ref (operand (llvm_type target typ) "undef") in
+      List.iteri
+        (fun index value ->
+          match (value, field_index (tuple_elements typ) index) with
+          | Some value, Some field ->
+              let dst = State.fresh st in
+              insert_value st.out ~dst !aggregate value field;
+              aggregate := operand !aggregate.ty dst
+          | _ -> ())
+        values;
+      Some !aggregate)
+  | Opal_ir.Tuple_element { tuple; index; typ; _ } -> (
+      let source = expression st tuple in
+      match (source, field_index (tuple_elements (Opal_ir.expression_type tuple)) index) with
+      | Some source, Some field ->
+          let dst = State.fresh st in
+          extract_value st.out ~dst source field;
+          Some (operand (llvm_type target typ) dst)
+      | _ -> None)
   | Opal_ir.Call { callee; arguments; typ; _ } -> call st ~callee ~arguments ~typ
   | Opal_ir.Debug_print { format; arguments; _ } ->
       Opal_llvm_debug.print st ~evaluate:(expression st) format arguments;
@@ -51,6 +85,80 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
            ~target_type value)
   | Opal_ir.Conditional c -> conditional st c
   | Opal_ir.Loop_expression l -> loop st l
+
+(* Element-wise equality of two tuple values, left to right, stopping at the first difference. *)
+and value_equality st typ (lhs : operand) (rhs : operand) : operand =
+  match typ with
+  | Opal_ir.Tuple elements ->
+      let fields =
+        List.mapi (fun index element -> (index, element)) elements
+        |> List.filter (fun (_, element) -> element <> Opal_ir.Void)
+      in
+      if fields = [] then operand "i1" "true"
+      else begin
+        let differ = State.fresh_block st "opal.eq.diff." in
+        let merge = State.fresh_block st "opal.eq.merge." in
+        List.iteri
+          (fun field (_, element) ->
+            let left = State.fresh st in
+            let right = State.fresh st in
+            extract_value st.out ~dst:left lhs field;
+            extract_value st.out ~dst:right rhs field;
+            let left = operand (llvm_type st.target element) left in
+            let right = operand (llvm_type st.target element) right in
+            let same = value_equality st element left right in
+            let next = State.fresh_block st "opal.eq.next." in
+            conditional_branch st.out same.name next differ;
+            label st.out next;
+            st.current_block <- next)
+          fields;
+        let last = st.current_block in
+        branch st.out merge;
+        label st.out differ;
+        branch st.out merge;
+        label st.out merge;
+        st.current_block <- merge;
+        let dst = State.fresh st in
+        phi st.out ~dst "i1" [ ("true", last); ("false", differ) ];
+        operand "i1" dst
+      end
+  | _ ->
+      Opal_llvm_arith.binary st ~operator:Opal_ir.Equal ~typ:Opal_ir.Bool ~left_type:typ
+        ~right_type:typ lhs rhs
+
+(* The address of a place: a local slot, or a field of a tuple stored in one. *)
+and place_pointer st (e : Opal_ir.expression) : string option =
+  let rec root = function
+    | Opal_ir.Local_variable { id; _ } -> Some (id, [])
+    | Opal_ir.Tuple_element { tuple; index; _ } ->
+        Option.map (fun (id, path) -> (id, path @ [ index ])) (root tuple)
+    | _ -> None
+  in
+  match root e with
+  | None -> None
+  | Some (id, path) -> element_address st id path
+
+and element_address st id path =
+  let slot = State.slot_of st id in
+  if path = [] then Some slot
+  else begin
+    let root_type = Hashtbl.find st.local_types id in
+    let rec fields typ = function
+      | [] -> Some []
+      | index :: rest -> (
+          let elements = tuple_elements typ in
+          match field_index elements index with
+          | None -> None
+          | Some field ->
+              Option.map (fun more -> field :: more) (fields (List.nth elements index) rest))
+    in
+    match fields root_type path with
+    | None -> None
+    | Some indices ->
+        let dst = State.fresh st in
+        element_pointer st.out ~dst (llvm_type st.target root_type) slot indices;
+        Some dst
+  end
 
 (* [and] / [or]: the right operand runs only when the left one does not decide the result. *)
 and short_circuit st operator left right =
@@ -83,8 +191,7 @@ and call st ~callee ~arguments ~typ =
         let value =
           if argument.mutable_argument then
             match argument.value with
-            | Opal_ir.Local_variable { id; _ } -> Some ("ptr " ^ State.slot_of st id)
-            | _ -> None
+            | place -> Option.map (fun pointer -> "ptr " ^ pointer) (place_pointer st place)
           else begin
             let rendered = expression st argument.value in
             let is_void =
@@ -331,13 +438,24 @@ and statements st items =
             store st.out (llvm_type st.target typ) (value_of rendered).name (local_slot id))
         initial_value;
       statements st rest
-  | Opal_ir.Assign_local { id; operator; value; typ; span; _ } :: rest ->
-      let slot = State.slot_of st id in
+  | Opal_ir.Assign_local { id; operator; value; typ; span; path; _ } :: rest ->
+      let slot = element_address st id path in
       let computed =
         match operator with
         | Opal_ir.Set -> value
         | _ ->
-            let current = Opal_ir.Local_variable { id; name = ""; typ; span } in
+            let current =
+              List.fold_left
+                (fun (tuple, elements) index ->
+                  ( Opal_ir.Tuple_element
+                      { tuple; index; typ = List.nth elements index; span },
+                    match List.nth elements index with Opal_ir.Tuple inner -> inner | _ -> [] ))
+                ( Opal_ir.Local_variable
+                    { id; name = ""; typ = Hashtbl.find st.local_types id; span },
+                  tuple_elements (Hashtbl.find st.local_types id) )
+                path
+              |> fst
+            in
             let binary_operator =
               match operator with
               | Opal_ir.Add_assign -> Opal_ir.Add
@@ -355,8 +473,10 @@ and statements st items =
             Opal_ir.Binary { left = current; operator = binary_operator; right = value; typ; span }
       in
       let rendered = expression st computed in
-      if typ <> Opal_ir.Void then
-        store st.out (llvm_type st.target typ) (value_of rendered).name slot;
+      (match slot with
+      | Some slot when typ <> Opal_ir.Void ->
+          store st.out (llvm_type st.target typ) (value_of rendered).name slot
+      | _ -> ());
       statements st rest
   | Opal_ir.If c :: rest ->
       ignore (conditional st c);
@@ -409,6 +529,7 @@ let allocate_locals (st : State.t) (fn : Opal_ir.function_) =
   |> List.iter (fun (id, typ) ->
       let slot = local_slot id in
       Hashtbl.replace st.local_slots id slot;
+      Hashtbl.replace st.local_types id typ;
       instruction st.out "%s = alloca %s, align %d" slot (llvm_type st.target typ)
         (alignment st.target typ))
 
@@ -417,7 +538,10 @@ let emit_function (st : State.t) (fn : Opal_ir.function_) =
   List.iter
     (fun (parameter : Opal_ir.parameter) ->
       if parameter.mutable_parameter then
-        Hashtbl.replace st.local_slots parameter.local_id (argument_name parameter.name ^ ".addr"))
+        begin
+          Hashtbl.replace st.local_slots parameter.local_id (argument_name parameter.name ^ ".addr");
+          Hashtbl.replace st.local_types parameter.local_id parameter.typ
+        end)
     fn.parameters;
   let parameters =
     fn.parameters

@@ -1,0 +1,48 @@
+// Tuples: fixed-size groups of values with their own types.
+const ORIGIN = (0, 0)
+const SIZE = (4, 3)
+const AREA: i32 = SIZE.0 * SIZE.1
+
+// A function can return several values at once.
+fn divide(dividend: i32, divisor: i32): (i32, i32) {
+    return (dividend / divisor, dividend % divisor)
+}
+
+fn order(a: i32, b: i32): (i32, i32) {
+    return if a < b { give (a, b) } else { give (b, a) }
+}
+
+// `mut` passes a whole tuple, or one element of it, by reference.
+fn swap(mut pair: (i32, i32)) {
+    (pair.0, pair.1) = (pair.1, pair.0)
+}
+
+fn double(mut value: i32) {
+    value = value * 2
+}
+
+fn! main() {
+    val (quotient, remainder) = divide(17, 5)
+    val (smallest, _) = order(9, 3)
+
+    var point = (1, 2)
+    point.0 += 10
+    swap(mut point)
+    double(mut point.1)
+
+    var (low, high) = (smallest, quotient)
+    (low, high) = (high, low)
+
+    var nested = ((1, 2), (3, 4))
+    nested.1.0 = 30
+
+    var correct = 0
+    if quotient == 3 and remainder == 2 { correct += 1 }
+    if point == (2, 22) { correct += 1 }
+    if low == 3 and high == 3 { correct += 1 }
+    if nested == ((1, 2), (30, 4)) { correct += 1 }
+    if ORIGIN != SIZE and AREA == 12 { correct += 1 }
+
+    debug_print("{} of 5 tuple checks passed\n", correct)
+    return correct
+}

@@ -1,0 +1,7 @@
+fn! main(): u8 {
+    val first = (1, 2)
+    if first < (2, 3) {
+        return 1
+    }
+    return 0
+}

@@ -2,6 +2,12 @@
 open Opal_ast
 open Opal_semantic_context
 
+(* Equality is defined for scalars and, element by element, for tuples. *)
+let rec supports_equality = function
+  | Opal_ast.Tuple elements -> List.for_all supports_equality elements
+  | Opal_ast.Void -> true
+  | typ -> Opal_semantic_type_rules.(is_integer typ || is_float typ) || typ = Opal_ast.Bool || typ = Opal_ast.Char
+
 let check_operators (ctx : Opal_semantic_context.t) =
   let { report; operator_constraints; unary_operator_constraints; _ } = ctx in
   let is_integer = Opal_semantic_type_rules.is_integer in
@@ -20,7 +26,7 @@ let check_operators (ctx : Opal_semantic_context.t) =
                 && ((match r with Unsigned _ | Usize -> true | _ -> false)
                    || match right_expr with Integer literal -> not literal.negative | _ -> false)
             | Bitwise_and | Bitwise_xor | Bitwise_or -> is_integer l
-            | Equal | Not_equal -> is_integer l || is_float l || l = Bool || l = Char
+            | Equal | Not_equal -> supports_equality l
             | Less_than | Less_equal | Greater_than | Greater_equal ->
                 is_integer l || is_float l || l = Char
             | Logical_and | Logical_or -> l = Bool
@@ -205,6 +211,8 @@ let inspect_constants (ctx : Opal_semantic_context.t) =
                 "exact equality comparison may be affected by floating-point rounding"
         | _ -> ())
     | Grouped (inner, _) -> inspect_constants inner
+    | Tuple_expression (elements, _) -> List.iter inspect_constants elements
+    | Tuple_access (inner, _, _) -> inspect_constants inner
     | Unary (_, inner, _) | Unary_negate (inner, _) -> inspect_constants inner
     | Convert (_, inner, _, _) -> inspect_constants inner
     | Call (_, args, _) -> List.iter inspect_constants args
@@ -234,6 +242,9 @@ let inspect_constants (ctx : Opal_semantic_context.t) =
     | Break transfer -> Option.iter inspect_constants transfer.break_value
     | Continue _ -> ()
     | Assign assignment -> inspect_constants assignment.assignment_value
+    | Define_pattern declaration -> inspect_constants declaration.pattern_initializer
+    | Assign_place assignment -> inspect_constants assignment.place_value
+    | Assign_tuple assignment -> inspect_constants assignment.tuple_value
     | Return (None, _) -> ()
   in
   List.iter (fun info -> List.iter inspect_statement info.declaration.body) infos;

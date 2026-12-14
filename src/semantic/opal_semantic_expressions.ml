@@ -83,6 +83,29 @@ let install (ctx : Opal_semantic_context.t) =
           unary_constraints := (actual, span) :: !unary_constraints;
           actual
       | Grouped (operand, _) -> expression caller environment operand
+      | Tuple_expression (elements, _) ->
+          Opal_types.Tuple_term (List.map (expression caller environment) elements)
+      | Tuple_access (inner, index, span) -> (
+          let actual = expression caller environment inner in
+          match Opal_types.tuple_elements actual with
+          | Some elements when index < List.length elements -> List.nth elements index
+          | Some elements ->
+              report ~code:"S0053" ~span
+                (Printf.sprintf "tuple index %d is out of range for a tuple of %d elements" index
+                   (List.length elements));
+              Opal_types.Variable (fresh ())
+          | None -> (
+              match Opal_types.resolve actual with
+              | Some typ ->
+                  report ~code:"S0054" ~span
+                    (Printf.sprintf "'.%d' needs a tuple, but the value has type %s" index
+                       (Opal_integer.type_to_string typ));
+                  Opal_types.Variable (fresh ())
+              | None ->
+                  report ~code:"S0055" ~span
+                    (Printf.sprintf "cannot access '.%d' on a value whose type is not known yet" index)
+                    ~notes:[ "add a type annotation to the value" ];
+                  Opal_types.Variable (fresh ())))
       | Convert (policy, operand, target_type, span) ->
           let source_type = expression caller environment operand in
           conversions := (policy, source_type, operand, target_type, span) :: !conversions;
@@ -312,8 +335,7 @@ let install (ctx : Opal_semantic_context.t) =
               let argument_array = Array.of_list args in
               let argument_type_array = Array.of_list argument_types in
               let parameter_array = Array.of_list callee.declaration.parameters in
-              let mutable_bindings = Hashtbl.create 4 in
-              let mutable_arguments_seen = Hashtbl.create 4 in
+              let mutable_places = ref [] in
               List.iteri
                 (fun i (mutable_argument, value) ->
                   if i < Array.length callee.parameter_types then begin
@@ -333,27 +355,21 @@ let install (ctx : Opal_semantic_context.t) =
                              "parameter '%s' is read-only; remove 'mut' from this argument"
                              parameter.name);
                     if mutable_argument then
-                      match value with
-                      | Name (local_name, local_span) -> (
+                      match Opal_semantic_syntax.place_path value with
+                      | Some (local_name, local_span, path) -> (
                           match Hashtbl.find_opt environment local_name with
                           | Some binding when binding.local_kind = Mutable ->
-                              (match Hashtbl.find_opt mutable_arguments_seen binding.local_id with
-                              | Some _ ->
-                                  report ~code:"S0043" ~span:local_span
-                                    "the same variable cannot be passed as 'mut' more than once in \
-                                     a call"
-                              | None -> Hashtbl.add mutable_arguments_seen binding.local_id i);
-                              Hashtbl.replace mutable_bindings binding.local_id
-                                (i, local_name, local_span, binding)
+                              mutable_places :=
+                                (i, local_name, local_span, binding, path) :: !mutable_places
                           | Some _ ->
                               report ~code:"S0042" ~span:local_span
                                 "a 'mut' argument must be a mutable var"
                           | None ->
                               report ~code:"S0042" ~span:local_span
                                 "a 'mut' argument must be a local mutable var")
-                      | _ ->
+                      | None ->
                           report ~code:"S0042" ~span:arg_span
-                            "a 'mut' argument must be a mutable variable name"
+                            "a 'mut' argument must be a mutable variable or a tuple element of one"
                   end)
                 arguments;
               let rec referenced_locals expression =
@@ -370,6 +386,8 @@ let install (ctx : Opal_semantic_context.t) =
                   | Convert (_, value, _, _)
                   | Mut_argument (value, _) ->
                       referenced_locals value
+                  | Tuple_access (value, _, _) -> referenced_locals value
+                  | Tuple_expression (elements, _) -> List.concat_map referenced_locals elements
                   | Binary node -> referenced_locals node.left @ referenced_locals node.right
                   | Call (_, args, _) -> List.concat_map referenced_locals args
                   | If_expression conditional ->
@@ -394,6 +412,16 @@ let install (ctx : Opal_semantic_context.t) =
                       | Some local -> [ local.local_id ]
                       | None -> [])
                     @ referenced_locals assignment.assignment_value
+                | Define_pattern declaration -> referenced_locals declaration.pattern_initializer
+                | Assign_place assignment ->
+                    (match Opal_semantic_syntax.place_path assignment.place with
+                    | Some (name, _, _) -> (
+                        match Hashtbl.find_opt environment name with
+                        | Some local -> [ local.local_id ]
+                        | None -> [])
+                    | None -> [])
+                    @ referenced_locals assignment.place_value
+                | Assign_tuple assignment -> referenced_locals assignment.tuple_value
                 | Block (body, _) | Loop_statement { loop_body = body; _ } ->
                     List.concat_map referenced_statement body
                 | If_statement conditional ->
@@ -405,26 +433,56 @@ let install (ctx : Opal_semantic_context.t) =
                 | Break transfer ->
                     Option.fold ~none:[] ~some:referenced_locals transfer.break_value
               in
-              Hashtbl.iter
-                (fun mutable_id (_, local_name, _, _) ->
+              let rec overlaps first second =
+                match (first, second) with
+                | [], _ | _, [] -> true
+                | a :: rest_a, b :: rest_b -> a = b && overlaps rest_a rest_b
+              in
+              let places = List.rev !mutable_places in
+              List.iteri
+                (fun position (_, _, local_span, binding, path) ->
+                  List.iteri
+                    (fun earlier (_, _, _, other, other_path) ->
+                      if
+                        earlier < position
+                        && other.local_id = binding.local_id
+                        && overlaps path other_path
+                      then
+                        report ~code:"S0043" ~span:local_span
+                          "the same variable cannot be passed as 'mut' more than once in a call")
+                    places)
+                places;
+              List.iter
+                (fun (_, _, _, binding, path) ->
                   List.iteri
                     (fun i (is_mutable, value) ->
-                      if (not is_mutable) && List.mem mutable_id (referenced_locals value) then
+                      let conflicts =
+                        (not is_mutable)
+                        &&
+                        match Opal_semantic_syntax.place_path value with
+                        | Some (read_name, _, read_path) -> (
+                            match Hashtbl.find_opt environment read_name with
+                            | Some read -> read.local_id = binding.local_id && overlaps path read_path
+                            | None -> false)
+                        | None -> List.mem binding.local_id (referenced_locals value)
+                      in
+                      if conflicts then
                         report ~code:"S0043"
                           ~span:(expression_span argument_array.(i))
                           ~notes:
                             [
-                              Printf.sprintf "the mutable argument '%s' is supplied here" local_name;
+                              Printf.sprintf "the mutable argument '%s' is supplied here"
+                                binding.local_name;
                             ]
                           "the same variable cannot be mutated and read by two arguments in one \
                            call")
                     arguments)
-                mutable_bindings;
-              Hashtbl.iter
-                (fun _ (_, name, span, binding) ->
+                places;
+              List.iter
+                (fun (_, name, span, binding, _) ->
                   binding.assigned <- true;
                   emit_flow (Opal_flow.Write { id = binding.local_id; name; span }))
-                mutable_bindings;
+                places;
               if
                 caller.declaration.permission = Pure
                 && callee.declaration.permission = General_effects

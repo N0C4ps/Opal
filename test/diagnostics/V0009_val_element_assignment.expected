@@ -1,0 +1,7 @@
+V0009_val_element_assignment.op:3:5: error[V0009]: an element of 'pair' can only be assigned when it is a var
+  --> V0009_val_element_assignment.op:3:5
+   |
+3 |     pair.0 = 5
+   |     ^^^^^^^^^^
+opc: 1 error, 0 warnings
+exit: 1

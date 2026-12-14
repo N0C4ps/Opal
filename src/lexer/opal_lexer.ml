@@ -137,6 +137,15 @@ let lex ~file source =
           done;
           emit start (Word (String.sub source begin_at (!i - begin_at)));
           loop ()
+      | '0' .. '9' when match !tokens with { kind = Symbol "."; _ } :: _ -> true | _ -> false ->
+          (* After a member dot a number is only an index, so [t.0.1] is t . 0 . 1 and never the
+             float literal 0.1. *)
+          let start = position () and begin_at = !i in
+          while !i < n && (match source.[!i] with '0' .. '9' | '_' | 'a' .. 'z' | 'A' .. 'Z' -> true | _ -> false) do
+            ignore (advance ())
+          done;
+          emit start (Number (String.sub source begin_at (!i - begin_at)));
+          loop ()
       | '0' .. '9' ->
           scan_number ();
           loop ()

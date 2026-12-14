@@ -87,6 +87,8 @@ let check (ctx : Opal_semantic_context.t) =
     | Unary (_, value, _)
     | Convert (_, value, _, _) ->
         calls_in_expression value
+    | Tuple_expression (elements, _) -> List.concat_map calls_in_expression elements
+    | Tuple_access (value, _, _) -> calls_in_expression value
     | Binary node -> calls_in_expression node.left @ calls_in_expression node.right
     | If_expression conditional ->
         List.concat_map
@@ -107,6 +109,10 @@ let check (ctx : Opal_semantic_context.t) =
         | Define declaration ->
             Option.fold ~none:[] ~some:calls_in_expression declaration.binding_initializer
         | Assign assignment -> calls_in_expression assignment.assignment_value
+        | Define_pattern declaration ->
+            calls_in_expression declaration.pattern_initializer
+        | Assign_place assignment -> calls_in_expression assignment.place_value
+        | Assign_tuple assignment -> calls_in_expression assignment.tuple_value
         | If_statement conditional ->
             List.concat_map
               (fun branch ->

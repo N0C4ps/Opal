@@ -13,6 +13,8 @@ let rec iter_expression ~expression ~statement e =
       again right
   | Call { arguments; _ } -> List.iter (fun argument -> again argument.value) arguments
   | Debug_print { arguments; _ } -> List.iter again arguments
+  | Tuple_construct { elements; _ } -> List.iter again elements
+  | Tuple_element { tuple; _ } -> again tuple
   | Conditional c -> iter_conditional ~expression ~statement c
   | Loop_expression l -> iter_loop ~expression ~statement l
   | Integer_constant _ | Float_constant _ | Boolean_constant _ | Character_constant _ | Parameter _

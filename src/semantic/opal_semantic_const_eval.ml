@@ -59,7 +59,49 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                     conditional.conditional_branches;
               }
         | Call (fn, args, sp) -> Call (fn, List.map substitute args, sp)
+        | Tuple_expression (elements, sp) -> Tuple_expression (List.map substitute elements, sp)
+        | Tuple_access (value, index, sp) -> (
+            match substitute value with
+            | Tuple_expression (elements, _) when index < List.length elements ->
+                List.nth elements index
+            | value -> Tuple_access (value, index, sp))
         | other -> other
+      in
+      (* Replaces the element at [path] of a known tuple value, applying a compound operator. *)
+      let rec assign_element current path operator rhs span =
+        match path with
+        | [] -> (
+            match (operator, current) with
+            | Set, _ -> Some (fold_integer_constant rhs)
+            | _, Some left ->
+                let operator =
+                  match operator with
+                  | Add_assign -> Add
+                  | Subtract_assign -> Subtract
+                  | Multiply_assign -> Multiply
+                  | Divide_assign -> Divide
+                  | Remainder_assign -> Remainder
+                  | Bitwise_and_assign -> Bitwise_and
+                  | Bitwise_or_assign -> Bitwise_or
+                  | Bitwise_xor_assign -> Bitwise_xor
+                  | Shift_left_assign -> Shift_left
+                  | Shift_right_assign -> Shift_right
+                  | Set -> assert false
+                in
+                Some
+                  (fold_integer_constant
+                     (Binary { left; operator; right = rhs; operator_span = span; span }))
+            | _, None -> None)
+        | index :: rest -> (
+            match current with
+            | Some (Tuple_expression (elements, tuple_span)) when index < List.length elements ->
+                Option.map
+                  (fun updated ->
+                    Tuple_expression
+                      (List.mapi (fun i element -> if i = index then updated else element) elements,
+                       tuple_span))
+                  (assign_element (Some (List.nth elements index)) rest operator rhs span)
+            | _ -> None)
       in
       let evaluate_condition condition =
         Opal_semantic_condition_eval.evaluate
@@ -76,6 +118,16 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
         active_values := local_values;
         match substitute expr_value with
         | Loop_expression loop -> evaluate_loop local_values loop
+        | Tuple_expression (elements, span) ->
+            let values = List.map (evaluate_expression local_values) elements in
+            if List.for_all Option.is_some values then
+              Some (Tuple_expression (List.map Option.get values, span))
+            else None
+        | Tuple_access (value, index, _) -> (
+            match evaluate_expression local_values value with
+            | Some (Tuple_expression (elements, _)) when index < List.length elements ->
+                Some (List.nth elements index)
+            | _ -> None)
         | Call _ as call -> (
             let call = substitute call in
             ignore (with_constant (fun () -> expression caller environment call));
@@ -187,6 +239,57 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                   | _, None -> None
                 in
                 target := next);
+            evaluate_statements local_values rest
+        | Define_pattern declaration :: rest ->
+            tick ();
+            let initial = evaluate_expression local_values declaration.pattern_initializer in
+            let rec bind pattern value =
+              match (pattern, value) with
+              | Pattern_name (name, _), value -> Hashtbl.replace local_values name (ref value)
+              | Pattern_discard _, _ -> ()
+              | Pattern_tuple (parts, _), Some (Tuple_expression (elements, _))
+                when List.length parts = List.length elements ->
+                  List.iter2 (fun part element -> bind part (Some element)) parts elements
+              | Pattern_tuple (parts, _), _ -> List.iter (fun part -> bind part None) parts
+            in
+            bind declaration.pattern initial;
+            evaluate_statements local_values rest
+        | Assign_place assignment :: rest ->
+            tick ();
+            (match Opal_semantic_syntax.place_path assignment.place with
+            | Some (name, _, path) -> (
+                match Hashtbl.find_opt local_values name with
+                | Some target ->
+                    let rhs =
+                      Option.value
+                        ~default:(substitute assignment.place_value)
+                        (evaluate_expression local_values assignment.place_value)
+                    in
+                    target := assign_element !target path assignment.place_operator rhs assignment.place_span
+                | None -> ())
+            | None -> ());
+            evaluate_statements local_values rest
+        | Assign_tuple assignment :: rest ->
+            tick ();
+            let value = evaluate_expression local_values assignment.tuple_value in
+            let rec assign target value =
+              match (target, value) with
+              | Target_discard _, _ -> ()
+              | Target_place place, value -> (
+                  match Opal_semantic_syntax.place_path place with
+                  | Some (name, _, path) -> (
+                      match (Hashtbl.find_opt local_values name, value) with
+                      | Some cell, Some value ->
+                          cell := assign_element !cell path Set value assignment.tuple_span
+                      | Some cell, None -> cell := None
+                      | None, _ -> ())
+                  | None -> ())
+              | Target_tuple (parts, _), Some (Tuple_expression (elements, _))
+                when List.length parts = List.length elements ->
+                  List.iter2 (fun part element -> assign part (Some element)) parts elements
+              | Target_tuple (parts, _), _ -> List.iter (fun part -> assign part None) parts
+            in
+            assign assignment.tuple_targets value;
             evaluate_statements local_values rest
         | Expression (value, _) :: rest ->
             ignore (with_constant (fun () -> expression caller environment (substitute value)));

@@ -92,7 +92,7 @@ Cada coleção abaixo foi detalhada pelo autor.
 
 ### Tuplas
 
-**Status:** especificação do autor registrada e confirmada; nada implementado.
+**Status:** implementada (v0.07) e testada em hospedeiro e nos 6 perfis bare-metal. Exemplo: `examples/tuples.op`.
 
 #### Tipo e construção
 

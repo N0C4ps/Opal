@@ -1,5 +1,5 @@
 (* Backend-independent, typed Opal IR. LLVM types and instructions do not belong here. *)
-type primitive_type =
+type value_type =
   | Signed of int
   | Unsigned of int
   | Isize
@@ -9,9 +9,9 @@ type primitive_type =
   | Bool
   | Char
   | Void
+  | Tuple of value_type list
 
 type effect_permission = Pure | General_effects
-type value_type = primitive_type
 type unary_operator = Bitwise_not | Logical_not
 
 type binary_operator =
@@ -53,32 +53,32 @@ type expression =
   | Integer_constant of {
       negative : bool;
       digits : string;
-      typ : primitive_type;
+      typ : value_type;
       span : Opal_span.t;
     }
-  | Float_constant of { spelling : string; typ : primitive_type; span : Opal_span.t }
+  | Float_constant of { spelling : string; typ : value_type; span : Opal_span.t }
   | Boolean_constant of { value : bool; span : Opal_span.t }
   | Character_constant of { scalar : int; span : Opal_span.t }
-  | Unary_negate of { operand : expression; typ : primitive_type; span : Opal_span.t }
+  | Unary_negate of { operand : expression; typ : value_type; span : Opal_span.t }
   | Unary of {
       operator : unary_operator;
       operand : expression;
-      typ : primitive_type;
+      typ : value_type;
       span : Opal_span.t;
     }
   | Binary of {
       left : expression;
       operator : binary_operator;
       right : expression;
-      typ : primitive_type;
+      typ : value_type;
       span : Opal_span.t;
     }
-  | Parameter of { name : string; typ : primitive_type; span : Opal_span.t }
-  | Local_variable of { id : int; name : string; typ : primitive_type; span : Opal_span.t }
+  | Parameter of { name : string; typ : value_type; span : Opal_span.t }
+  | Local_variable of { id : int; name : string; typ : value_type; span : Opal_span.t }
   | Call of {
       callee : string;
       arguments : call_argument list;
-      typ : primitive_type;
+      typ : value_type;
       span : Opal_span.t;
     }
   | Debug_print of { format : string; arguments : expression list; span : Opal_span.t }
@@ -86,11 +86,13 @@ type expression =
   | Convert of {
       policy : conversion_policy;
       operand : expression;
-      target_type : primitive_type;
+      target_type : value_type;
       span : Opal_span.t;
     }
   | Conditional of conditional
   | Loop_expression of loop
+  | Tuple_construct of { elements : expression list; typ : value_type; span : Opal_span.t }
+  | Tuple_element of { tuple : expression; index : int; typ : value_type; span : Opal_span.t }
 
 and conditional_branch = {
   condition : expression option;
@@ -101,7 +103,7 @@ and conditional_branch = {
 
 and conditional = {
   branches : conditional_branch list;
-  typ : primitive_type;
+  typ : value_type;
   is_expression : bool;
   conditional_span : Opal_span.t;
 }
@@ -112,7 +114,7 @@ and loop_kind =
   | For_loop of {
       item_id : int;
       item_name : string;
-      item_type : primitive_type;
+      item_type : value_type;
       start_value : expression;
       inclusive : bool;
       end_value : expression;
@@ -125,7 +127,7 @@ and loop = {
   kind : loop_kind;
   loop_body : statement list;
   loop_is_expression : bool;
-  result_type : primitive_type;
+  result_type : value_type;
   loop_span : Opal_span.t;
 }
 
@@ -137,16 +139,17 @@ and statement =
       id : int;
       name : string;
       kind : Opal_ast.binding_kind;
-      typ : primitive_type;
+      typ : value_type;
       initial_value : expression option;
       span : Opal_span.t;
     }
   | Assign_local of {
       id : int;
+      path : int list;
       name : string;
       operator : assignment_operator;
       value : expression;
-      typ : primitive_type;
+      typ : value_type;
       span : Opal_span.t;
     }
   | If of conditional
@@ -158,7 +161,7 @@ and call_argument = { mutable_argument : bool; value : expression }
 
 type parameter = {
   name : string;
-  typ : primitive_type;
+  typ : value_type;
   mutable_parameter : bool;
   local_id : int;
   span : Opal_span.t;
@@ -168,7 +171,7 @@ type function_ = {
   name : string;
   permission : effect_permission;
   parameters : parameter list;
-  result : primitive_type;
+  result : value_type;
   body : statement list;
   span : Opal_span.t;
 }
@@ -176,7 +179,7 @@ type function_ = {
 type module_ = function_ list
 
 type local_state = {
-  local_type : primitive_type;
+  local_type : value_type;
   local_kind : Opal_ast.binding_kind;
   mutable local_initialized : bool;
 }
@@ -191,6 +194,8 @@ let expression_type = function
   | Call { typ; _ }
   | Unary_negate { typ; _ }
   | Unary { typ; _ }
+  | Tuple_construct { typ; _ }
+  | Tuple_element { typ; _ }
   | Binary { typ; _ } ->
       typ
   | Debug_print _ -> Void
@@ -201,7 +206,7 @@ let expression_type = function
   | Boolean_constant _ -> Bool
   | Character_constant _ -> Char
 
-let value_type_name = function
+let rec value_type_name = function
   | Signed n -> "i" ^ string_of_int n
   | Unsigned n -> "u" ^ string_of_int n
   | Isize -> "isize"
@@ -211,6 +216,7 @@ let value_type_name = function
   | Bool -> "bool"
   | Char -> "char"
   | Void -> "void"
+  | Tuple types -> "(" ^ String.concat ", " (List.map value_type_name types) ^ ")"
 
 let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
   let errors = ref [] in
@@ -223,9 +229,28 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
     | _ -> false
   in
   let valid_float = function F32 | F64 -> true | _ -> false in
-  let valid_type = function
+  let rec valid_type = function
+    | Void -> true
+    | Tuple elements -> List.length elements >= 2 && List.for_all valid_type elements
+    | typ -> valid_integer typ || valid_float typ || typ = Bool || typ = Char
+  in
+  let rec supports_equality = function
+    | Tuple elements -> List.for_all supports_equality elements
     | Void -> true
     | typ -> valid_integer typ || valid_float typ || typ = Bool || typ = Char
+  in
+  let rec element_at typ path =
+    match (typ, path) with
+    | _, [] -> Some typ
+    | Tuple elements, index :: rest ->
+        if index >= 0 && index < List.length elements then element_at (List.nth elements index) rest
+        else None
+    | _ -> None
+  in
+  let rec place_root = function
+    | Local_variable _ -> true
+    | Tuple_element { tuple; _ } -> place_root tuple
+    | _ -> false
   in
   let numeric_width = function
     | Signed n | Unsigned n -> Some n
@@ -365,7 +390,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         | Remainder when not (valid_integer l) -> error "remainder has a non-integer operand"
         | (Bitwise_and | Bitwise_xor | Bitwise_or) when not (valid_integer l) ->
             error "bitwise operator has a non-integer operand"
-        | (Equal | Not_equal) when not (valid_integer l || valid_float l || l = Bool || l = Char) ->
+        | (Equal | Not_equal) when not (supports_equality l && l <> Void) ->
             error "equality operator has an unsupported operand"
         | (Less_than | Less_equal | Greater_than | Greater_equal)
           when not (valid_integer l || valid_float l || l = Char) ->
@@ -398,10 +423,8 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
                     error ("IR call to '" ^ callee ^ "' has an argument type mismatch");
                   if arg.mutable_argument <> param.mutable_parameter then
                     error ("IR call to '" ^ callee ^ "' has an argument mode mismatch");
-                  if
-                    arg.mutable_argument
-                    && match arg.value with Local_variable _ -> false | _ -> true
-                  then error "IR mutable argument is not a mutable local slot"))
+                  if arg.mutable_argument && not (place_root arg.value) then
+                    error "IR mutable argument is not a mutable local slot"))
               arguments;
             if typ <> target.result then error ("IR call result type mismatch for '" ^ callee ^ "'");
             if fn.permission = Pure && target.permission = General_effects then
@@ -427,8 +450,11 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         verify_expr fn parameters locals operand;
         if target_type = Void then error "IR conversion targets void";
         let source_type = expression_type operand in
-        if source_type = Void || not (valid_type source_type) then
-          error "IR conversion has an invalid source type";
+        if
+          source_type = Void
+          || (not (valid_type source_type))
+          || match (source_type, target_type) with Tuple _, _ | _, Tuple _ -> true | _ -> false
+        then error "IR conversion has an invalid source type";
         match policy with
         | Wrap_conversion when not (valid_integer source_type && valid_integer target_type) ->
             error "wrap conversion requires integer types"
@@ -474,6 +500,21 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
               error "continuing conditional expression branch has no result")
           branches;
         ignore conditional_span
+    | Tuple_construct { elements; typ; _ } -> (
+        List.iter (verify_expr fn parameters locals) elements;
+        match typ with
+        | Tuple types when List.length types = List.length elements ->
+            if List.map expression_type elements <> types then
+              error "tuple construction has element types that differ from the tuple type"
+        | _ -> error "tuple construction has a non-tuple type")
+    | Tuple_element { tuple; index; typ; _ } -> (
+        verify_expr fn parameters locals tuple;
+        match expression_type tuple with
+        | Tuple types ->
+            if index < 0 || index >= List.length types then
+              error "tuple element index is outside the tuple"
+            else if List.nth types index <> typ then error "tuple element type mismatch"
+        | _ -> error "tuple element access on a non-tuple value")
     | Loop_expression loop ->
         if not loop.loop_is_expression then error "loop statement is represented as an expression";
         if match loop.kind with Infinite_loop -> false | _ -> true then
@@ -586,10 +627,20 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
                 when Hashtbl.find_opt loop_divergence loop.loop_id = Some true ->
                   terminated := true
               | _ -> ())
-          | Assign_local { id; operator; value; typ; name; _ } -> (
+          | Assign_local { id; path; operator; value; typ; name; _ } -> (
               Option.iter (verify_expr fn parameters locals) (Some value);
               match Hashtbl.find_opt locals id with
               | None -> error (Printf.sprintf "IR assignment references unknown local '%s'" name)
+              | Some local when path <> [] ->
+                  if element_at local.local_type path <> Some typ then
+                    error (Printf.sprintf "IR element assignment type mismatch for local '%s'" name);
+                  if local.local_kind <> Opal_ast.Mutable then
+                    error (Printf.sprintf "IR element assignment requires var '%s'" name);
+                  if not local.local_initialized then
+                    error (Printf.sprintf "IR element assignment to uninitialized local '%s'" name);
+                  if expression_type value <> typ && operator <> Shift_left_assign
+                     && operator <> Shift_right_assign
+                  then error (Printf.sprintf "IR element assignment operand type mismatch for '%s'" name)
               | Some local ->
                   if local.local_type <> typ then
                     error (Printf.sprintf "IR assignment type mismatch for local '%s'" name);
@@ -775,7 +826,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
     module_;
   match List.rev !errors with [] -> Ok () | errors -> Error errors
 
-let string_of_primitive_type = function
+let rec string_of_primitive_type = function
   | Signed n -> "i" ^ string_of_int n
   | Unsigned n -> "u" ^ string_of_int n
   | Isize -> "isize"
@@ -785,3 +836,4 @@ let string_of_primitive_type = function
   | Bool -> "bool"
   | Char -> "char"
   | Void -> "void"
+  | Tuple types -> "(" ^ String.concat ", " (List.map string_of_primitive_type types) ^ ")"

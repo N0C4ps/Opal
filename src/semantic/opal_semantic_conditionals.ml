@@ -49,6 +49,7 @@ let install (ctx : Opal_semantic_context.t) =
       | Some Bool -> Some `Bool
       | Some Char -> Some `Char
       | Some Void -> Some `Void
+      | Some (Tuple _) -> None
       | None -> None
     in
     let rec floating_constant expression =
@@ -346,6 +347,8 @@ let install (ctx : Opal_semantic_context.t) =
           | Format_string (s, _) -> "format:" ^ s
           | Name (n, _) -> "name:" ^ n
           | Mut_argument (e, _) -> "mut(" ^ expr_key e ^ ")"
+          | Tuple_expression (es, _) -> "tuple(" ^ String.concat "," (List.map expr_key es) ^ ")"
+          | Tuple_access (e, i, _) -> "element:" ^ string_of_int i ^ "(" ^ expr_key e ^ ")"
           | Grouped (e, _) -> "group(" ^ expr_key e ^ ")"
           | Unary_negate (e, _) -> "neg(" ^ expr_key e ^ ")"
           | Unary (op, e, _) ->
@@ -422,6 +425,7 @@ let install (ctx : Opal_semantic_context.t) =
                 | Shift_left_assign -> "<<="
                 | Shift_right_assign -> ">>=")
               ^ ":" ^ expr_key a.assignment_value
+          | Define_pattern _ | Assign_place _ | Assign_tuple _ -> "tuple-statement"
           | If_statement c ->
               "ifstmt(" ^ String.concat ";" (List.map branch_key c.conditional_branches) ^ ")"
           | Nested_function f -> "nested-fn:" ^ f.name

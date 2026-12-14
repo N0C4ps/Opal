@@ -20,6 +20,8 @@ These `.op` examples use only syntax currently implemented by the compiler.
 
 `conditional_effects.op` demonstrates top-to-bottom condition evaluation with observable `fn!` effects. It prints checks for stages 1 and 2, then the selected branch, and exits with status `0`.
 
+`tuples.op` demonstrates tuple types, `.N` access, destructuring, swaps, `mut` elements, constant tuples and equality. It prints the number of passed checks and exits with status `5`.
+
 `loops.op` demonstrates descending ranges, labels, `continue`, loop expressions, and `break give`. It prints the sum and exits with status `42`.
 
 `function_reinforcement.op` demonstrates typed parameters, direct recursion evaluated by `const`, explicit mutable arguments, inferred returns, explicit result discard, and early return. It exits with status `0`.
@@ -45,6 +47,8 @@ dune exec opc -- check examples/conditional_effects.op
 dune exec opc -- run examples/conditional_effects.op
 dune exec opc -- check examples/loops.op
 dune exec opc -- run examples/loops.op
+dune exec opc -- check examples/tuples.op
+dune exec opc -- run examples/tuples.op
 dune exec opc -- check examples/function_reinforcement.op
 dune exec opc -- run examples/function_reinforcement.op
 dune exec opc -- emit-llvm examples/exit_code.op

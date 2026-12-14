@@ -1,0 +1,4 @@
+fn! main(): u8 {
+    debug_print("{}\n", (1, 2))
+    return 0
+}

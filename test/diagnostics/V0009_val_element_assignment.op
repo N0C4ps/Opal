@@ -1,0 +1,5 @@
+fn! main(): u8 {
+    val pair = (1, 2)
+    pair.0 = 5
+    return pair.0
+}

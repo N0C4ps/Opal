@@ -1,5 +1,5 @@
 let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
-  let primitive_type = function
+  let rec value_type = function
     | Opal_ast.Signed width -> Opal_ir.Signed width
     | Opal_ast.Unsigned width -> Opal_ir.Unsigned width
     | Opal_ast.Isize -> Opal_ir.Isize
@@ -9,6 +9,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Bool -> Opal_ir.Bool
     | Opal_ast.Char -> Opal_ir.Char
     | Opal_ast.Void -> Opal_ir.Void
+    | Opal_ast.Tuple elements -> Opal_ir.Tuple (List.map value_type elements)
   in
   let permission = function
     | Opal_ast.Pure -> Opal_ir.Pure
@@ -20,23 +21,23 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
           {
             negative = literal.negative;
             digits = literal.digits;
-            typ = primitive_type typ;
+            typ = value_type typ;
             span = literal.span;
           }
     | Opal_ast.Typed_float (literal, typ) ->
         Opal_ir.Float_constant
-          { spelling = literal.spelling; typ = primitive_type typ; span = literal.span }
+          { spelling = literal.spelling; typ = value_type typ; span = literal.span }
     | Opal_ast.Typed_boolean (value, span) -> Opal_ir.Boolean_constant { value; span }
     | Opal_ast.Typed_character (scalar, span) -> Opal_ir.Character_constant { scalar; span }
     | Opal_ast.Typed_unary_negate (operand, typ, span) ->
-        Opal_ir.Unary_negate { operand = expression operand; typ = primitive_type typ; span }
+        Opal_ir.Unary_negate { operand = expression operand; typ = value_type typ; span }
     | Opal_ast.Typed_unary (operator, operand, typ, span) ->
         let operator =
           match operator with
           | Opal_ast.Bitwise_not -> Opal_ir.Bitwise_not
           | Logical_not -> Logical_not
         in
-        Opal_ir.Unary { operator; operand = expression operand; typ = primitive_type typ; span }
+        Opal_ir.Unary { operator; operand = expression operand; typ = value_type typ; span }
     | Opal_ast.Typed_binary (left, operator, right, typ, span) ->
         let operator =
           match operator with
@@ -64,13 +65,13 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
             left = expression left;
             operator;
             right = expression right;
-            typ = primitive_type typ;
+            typ = value_type typ;
             span;
           }
     | Opal_ast.Typed_parameter (name, typ, span) ->
-        Opal_ir.Parameter { name; typ = primitive_type typ; span }
+        Opal_ir.Parameter { name; typ = value_type typ; span }
     | Opal_ast.Typed_local (id, name, typ, span) ->
-        Opal_ir.Local_variable { id; name; typ = primitive_type typ; span }
+        Opal_ir.Local_variable { id; name; typ = value_type typ; span }
     | Opal_ast.Typed_call (callee, arguments, typ, span) ->
         Opal_ir.Call
           {
@@ -83,7 +84,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
                     value = expression argument.typed_argument_value;
                   })
                 arguments;
-            typ = primitive_type typ;
+            typ = value_type typ;
             span;
           }
     | Opal_ast.Typed_debug_print (format, arguments, span) ->
@@ -102,11 +103,16 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
                  has result types"
         in
         Opal_ir.Convert
-          { policy; operand = expression operand; target_type = primitive_type target; span }
+          { policy; operand = expression operand; target_type = value_type target; span }
     | Opal_ast.Typed_float_constant (typ, name, span) ->
-        Opal_ir.Float_constant { spelling = name; typ = primitive_type typ; span }
+        Opal_ir.Float_constant { spelling = name; typ = value_type typ; span }
     | Opal_ast.Typed_if_expression conditional -> Opal_ir.Conditional (conditional_node conditional)
     | Opal_ast.Typed_loop_expression loop -> Opal_ir.Loop_expression (loop_node loop)
+    | Opal_ast.Typed_tuple (elements, typ, span) ->
+        Opal_ir.Tuple_construct
+          { elements = List.map expression elements; typ = value_type typ; span }
+    | Opal_ast.Typed_tuple_element (tuple, index, typ, span) ->
+        Opal_ir.Tuple_element { tuple = expression tuple; index; typ = value_type typ; span }
   and conditional_node conditional =
     {
       Opal_ir.branches =
@@ -119,7 +125,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
               span = branch.typed_branch_span;
             })
           conditional.typed_conditional_branches;
-      typ = primitive_type conditional.typed_conditional_type;
+      typ = value_type conditional.typed_conditional_type;
       is_expression = conditional.typed_conditional_is_expression;
       conditional_span = conditional.typed_conditional_span;
     }
@@ -133,7 +139,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
             {
               item_id = range.typed_item_id;
               item_name = range.typed_item_name;
-              item_type = primitive_type range.typed_item_type;
+              item_type = value_type range.typed_item_type;
               start_value = expression range.typed_start_value;
               inclusive = range.typed_inclusive;
               end_value = expression range.typed_end_value;
@@ -146,7 +152,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
       kind;
       loop_body = List.map statement loop.typed_loop_body;
       loop_is_expression = loop.typed_loop_is_expression;
-      result_type = primitive_type loop.typed_loop_result_type;
+      result_type = value_type loop.typed_loop_result_type;
       loop_span = loop.typed_loop_span;
     }
   and statement = function
@@ -159,7 +165,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
             id = d.local_id;
             name = d.local_name;
             kind = d.local_kind;
-            typ = primitive_type d.local_type;
+            typ = value_type d.local_type;
             initial_value = Option.map expression d.local_initializer;
             span = d.local_span;
           }
@@ -181,10 +187,11 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
         Opal_ir.Assign_local
           {
             id = a.target_id;
+            path = a.target_path;
             name = a.target_name;
             operator;
             value = expression a.target_value;
-            typ = primitive_type a.target_type;
+            typ = value_type a.target_type;
             span = a.target_span;
           }
     | Opal_ast.Typed_if_statement conditional -> Opal_ir.If (conditional_node conditional)
@@ -210,13 +217,13 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
             (fun (p : Opal_ast.typed_parameter) ->
               {
                 Opal_ir.name = p.typed_name;
-                typ = primitive_type p.typed_type;
+                typ = value_type p.typed_type;
                 mutable_parameter = p.typed_mutable;
                 local_id = p.typed_local_id;
                 span = p.typed_span;
               })
             fn.typed_parameters;
-        result = primitive_type fn.typed_return_type;
+        result = value_type fn.typed_return_type;
         body = List.map statement fn.typed_body;
         span = fn.typed_span;
       })

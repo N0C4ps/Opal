@@ -20,6 +20,9 @@ let rec fold_integer_constant expr =
       | Integer _ as value -> value
       | _ -> Grouped (inner, span))
   | Mut_argument (inner, span) -> Mut_argument (fold_integer_constant inner, span)
+  | Tuple_expression (elements, span) ->
+      Tuple_expression (List.map fold_integer_constant elements, span)
+  | Tuple_access (inner, index, span) -> Tuple_access (fold_integer_constant inner, index, span)
   | Unary_negate (Integer literal, _span) ->
       Integer { literal with negative = not literal.negative }
   | Binary node -> (
@@ -56,6 +59,8 @@ let compile_time_argument (ctx : Opal_semantic_context.t) =
     | Integer _ | Float _ | Boolean _ | Character _ | Float_constant _ -> true
     | Format_string _ -> false
     | Mut_argument _ -> false
+    | Tuple_expression (elements, _) -> List.for_all (compile_time_argument environment) elements
+    | Tuple_access (inner, _, _) -> compile_time_argument environment inner
     | Name (name, _) -> (
         match Hashtbl.find_opt environment name with
         | Some binding ->
@@ -94,6 +99,10 @@ let compile_time_argument (ctx : Opal_semantic_context.t) =
           ~some:(compile_time_argument environment)
           declaration.binding_initializer
     | Assign assignment -> compile_time_argument environment assignment.assignment_value
+    | Define_pattern declaration ->
+        compile_time_argument environment declaration.pattern_initializer
+    | Assign_place assignment -> compile_time_argument environment assignment.place_value
+    | Assign_tuple assignment -> compile_time_argument environment assignment.tuple_value
     | If_statement conditional ->
         List.for_all
           (fun branch ->
@@ -126,6 +135,8 @@ let expand_known_constants (ctx : Opal_semantic_context.t) =
           | _ -> expr)
       | Grouped (value, span) -> Grouped (aux seen value, span)
       | Mut_argument (value, span) -> Mut_argument (aux seen value, span)
+      | Tuple_expression (elements, span) -> Tuple_expression (List.map (aux seen) elements, span)
+      | Tuple_access (value, index, span) -> Tuple_access (aux seen value, index, span)
       | Convert (policy, value, typ, span) -> Convert (policy, aux seen value, typ, span)
       | Unary_negate (value, span) -> Unary_negate (aux seen value, span)
       | Unary (op, value, span) -> Unary (op, aux seen value, span)
@@ -151,6 +162,16 @@ let expand_known_constants (ctx : Opal_semantic_context.t) =
             }
       | Assign assignment ->
           Assign { assignment with assignment_value = aux seen assignment.assignment_value }
+      | Define_pattern declaration ->
+          Define_pattern
+            {
+              declaration with
+              pattern_initializer = aux seen declaration.pattern_initializer;
+            }
+      | Assign_place assignment ->
+          Assign_place { assignment with place_value = aux seen assignment.place_value }
+      | Assign_tuple assignment ->
+          Assign_tuple { assignment with tuple_value = aux seen assignment.tuple_value }
       | If_statement conditional ->
           If_statement
             {

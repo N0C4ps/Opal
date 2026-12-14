@@ -1,0 +1,4 @@
+fn! main(): u8 {
+    val (same, same) = (1, 2)
+    return same
+}

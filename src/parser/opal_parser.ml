@@ -112,7 +112,7 @@ let parse (tokens : Opal_token.t list) =
         fail_at ~code:"P0003" token.span
           (Printf.sprintf "expected an identifier, found %s" (Opal_token.describe token.kind))
   in
-  let primitive_type () =
+  let rec value_type () =
     match take () with
     | { kind = Word (("i8" | "i16" | "i32" | "i64" | "i128") as name); _ } ->
         Signed (int_of_string (String.sub name 1 (String.length name - 1)))
@@ -125,9 +125,31 @@ let parse (tokens : Opal_token.t list) =
     | { kind = Word "bool"; _ } -> Bool
     | { kind = Word "char"; _ } -> Char
     | { kind = Word "void"; _ } -> Void
+    | { kind = Symbol "("; span } -> (
+        if kind () = Symbol ")" then
+          fail_at ~code:"P0070" span
+            "'()' is not a type; the unit type is 'void' and tuples need at least two elements";
+        let rec elements acc =
+          let element = value_type () in
+          match kind () with
+          | Symbol "," ->
+              ignore (take ());
+              if kind () = Symbol ")" then
+                fail ~code:"P0072" "a tuple type cannot end with a trailing comma"
+              else elements (element :: acc)
+          | Symbol ")" -> List.rev (element :: acc)
+          | _ -> fail ~code:"P0074" "expected ',' or ')' in a tuple type"
+        in
+        let types = elements [] in
+        ignore (expect_symbol ")");
+        match types with
+        | [ _ ] ->
+            fail_at ~code:"P0071" span
+              "a tuple type needs at least two elements; write the type itself for one element"
+        | types -> Tuple types)
     | token ->
         fail_at ~code:"P0004" token.span
-          (Printf.sprintf "expected a primitive type, found %s" (Opal_token.describe token.kind))
+          (Printf.sprintf "expected a type, found %s" (Opal_token.describe token.kind))
   in
   let is_float spelling =
     if String.starts_with ~prefix:"0x" spelling then
@@ -337,7 +359,30 @@ let parse (tokens : Opal_token.t list) =
   let rec parse_expression minimum =
     let left = parse_prefix () in
     parse_tail left minimum
-  and parse_prefix () =
+  and parse_prefix () = parse_postfix (parse_primary ())
+  (* Tuple element access binds tighter than every operator: [-t.0] is [-(t.0)]. *)
+  and parse_postfix expression =
+    match (kind (), a.(min (!index + 1) (Array.length a - 1)).kind) with
+    | Symbol ".", Number spelling ->
+        ignore (take ());
+        let index_token = take () in
+        let valid =
+          spelling <> ""
+          && String.for_all (fun c -> c >= '0' && c <= '9') spelling
+          && (spelling = "0" || spelling.[0] <> '0')
+        in
+        if not valid then
+          fail_at ~code:"P0073" index_token.span
+            "a tuple index must be a decimal integer literal such as 0 or 1";
+        let position =
+          match int_of_string_opt spelling with
+          | Some value -> value
+          | None -> fail_at ~code:"P0073" index_token.span "tuple index is too large"
+        in
+        parse_postfix
+          (Tuple_access (expression, position, cover (expression_span expression) index_token.span))
+    | _ -> expression
+  and parse_primary () =
     match take () with
     | { kind = Symbol "-"; span } ->
         let operand = parse_expression 90 in
@@ -357,10 +402,29 @@ let parse (tokens : Opal_token.t list) =
     | { kind = Symbol "!"; span } ->
         fail_at ~code:"P0032" span
           "logical negation uses 'not'; '!' is reserved for function effect permission"
-    | { kind = Symbol "("; span } ->
-        let inner = parse_expression 0 in
-        let close = expect_symbol ")" in
-        Grouped (inner, cover span close.span)
+    | { kind = Symbol "("; span } -> (
+        if kind () = Symbol ")" then
+          fail_at ~code:"P0070" span
+            "'()' is not a value; the unit type is 'void' and tuples need at least two elements";
+        let first = parse_expression 0 in
+        match kind () with
+        | Symbol "," ->
+            let rec rest acc =
+              match kind () with
+              | Symbol "," ->
+                  ignore (take ());
+                  if kind () = Symbol ")" then
+                    fail ~code:"P0072" "a tuple cannot end with a trailing comma"
+                  else rest (parse_expression 0 :: acc)
+              | Symbol ")" -> List.rev acc
+              | _ -> fail ~code:"P0074" "expected ',' or ')' in a tuple"
+            in
+            let elements = rest [ first ] in
+            let close = expect_symbol ")" in
+            Tuple_expression (elements, cover span close.span)
+        | _ ->
+            let close = expect_symbol ")" in
+            Grouped (first, cover span close.span))
     | { kind = Number spelling; span } -> (
         if is_float spelling then
           if not (valid_float spelling) then
@@ -486,7 +550,7 @@ let parse (tokens : Opal_token.t list) =
               Try_conversion
           | _ -> assert false
         in
-        let target = primitive_type () in
+        let target = value_type () in
         let combined =
           Convert (policy, left, target, cover (expression_span left) a.(!index - 1).span)
         in
@@ -517,6 +581,8 @@ let parse (tokens : Opal_token.t list) =
     | Name (_, s)
     | Mut_argument (_, s)
     | Call (_, _, s)
+    | Tuple_expression (_, s)
+    | Tuple_access (_, _, s)
     | Float_constant (_, _, s) ->
         s
     | If_expression conditional -> conditional.conditional_span
@@ -545,6 +611,8 @@ let parse (tokens : Opal_token.t list) =
       let rec collect = function
         | Grouped (inner, _) -> validate_regions inner
         | Call (_, arguments, _) -> List.iter validate_regions arguments
+        | Tuple_expression (elements, _) -> List.iter validate_regions elements
+        | Tuple_access (inner, _, _) -> collect inner
         | Unary_negate (operand, span) ->
             arithmetic := true;
             collect operand;
@@ -597,11 +665,59 @@ let parse (tokens : Opal_token.t list) =
     validate_regions parsed;
     parsed
   in
+  let rec parse_pattern () =
+    match current () with
+    | { kind = Symbol "("; span } ->
+        ignore (take ());
+        if kind () = Symbol ")" then
+          fail_at ~code:"P0070" span
+            "'()' is not a pattern; the unit type is 'void' and tuples need at least two elements";
+        let rec elements acc =
+          let element = parse_pattern () in
+          match kind () with
+          | Symbol "," ->
+              ignore (take ());
+              if kind () = Symbol ")" then
+                fail ~code:"P0072" "a tuple pattern cannot end with a trailing comma"
+              else elements (element :: acc)
+          | Symbol ")" -> List.rev (element :: acc)
+          | _ -> fail ~code:"P0074" "expected ',' or ')' in a tuple pattern"
+        in
+        let patterns = elements [] in
+        let close = expect_symbol ")" in
+        if List.length patterns < 2 then
+          fail_at ~code:"P0071" span "a tuple pattern needs at least two elements";
+        Pattern_tuple (patterns, cover span close.span)
+    | { kind = Word "_"; span } ->
+        ignore (take ());
+        Pattern_discard span
+    | token ->
+        let name = identifier () in
+        Pattern_name (name, token.span)
+  in
+  let parse_pattern_binding binding_kind =
+    let keyword = take () in
+    if binding_kind = Constant then
+      fail_at ~code:"P0075" keyword.span "const cannot destructure a tuple; bind it to one name";
+    let pattern = parse_pattern () in
+    let annotation = if accept_symbol ":" <> None then Some (value_type ()) else None in
+    if accept_symbol "=" = None then
+      fail ~code:"P0076" "a destructuring definition requires an initializer";
+    let initializer_ = expression () in
+    Define_pattern
+      {
+        pattern_kind = binding_kind;
+        pattern;
+        pattern_type = annotation;
+        pattern_initializer = initializer_;
+        pattern_span = cover keyword.span (expression_span initializer_);
+      }
+  in
   let parse_binding binding_kind =
     let keyword = take () in
     let name_token = current () in
     let name = identifier () in
-    let annotation = if accept_symbol ":" <> None then Some (primitive_type ()) else None in
+    let annotation = if accept_symbol ":" <> None then Some (value_type ()) else None in
     let init_expr = if accept_symbol "=" <> None then Some (expression ()) else None in
     if binding_kind = Constant && init_expr = None then
       fail_at ~code:"P0040" keyword.span "const requires an initializer in its definition";
@@ -694,7 +810,12 @@ let parse (tokens : Opal_token.t list) =
         let binding_kind =
           match keyword with "const" -> Constant | "val" -> Immutable | _ -> Mutable
         in
-        Define (parse_binding binding_kind)
+        if
+          match a.(min (!index + 1) (Array.length a - 1)).kind with
+          | Symbol "(" -> true
+          | _ -> false
+        then parse_pattern_binding binding_kind
+        else Define (parse_binding binding_kind)
     | Word "if" -> If_statement (!parse_conditional_ref ())
     | Word ("loop" | "while" | "for") -> Loop_statement (!parse_loop_ref None)
     | Symbol "@" ->
@@ -758,17 +879,32 @@ let parse (tokens : Opal_token.t list) =
             continue_span =
               cover start.span (match label with Some (_, span) -> span | None -> start.span);
           }
-    | Word _ -> (
+    | Word _ | Symbol "(" -> (
         let value = expression () in
+        let assignment_follows () =
+          match kind () with Symbol op -> assignment_operator op <> None | _ -> false
+        in
+        let take_operator () =
+          let op_token = take () in
+          Option.value ~default:Set
+            (assignment_operator (match op_token.kind with Symbol op -> op | _ -> assert false))
+        in
+        let rec rooted_place = function
+          | Name (name, _) -> name <> "_"
+          | Tuple_access (inner, _, _) -> rooted_place inner
+          | _ -> false
+        in
+        let rec target_of = function
+          | Name ("_", span) -> Target_discard span
+          | (Name _ | Tuple_access _) as place when rooted_place place -> Target_place place
+          | Tuple_expression (elements, span) -> Target_tuple (List.map target_of elements, span)
+          | other ->
+              fail_at ~code:"P0077" (expression_span other)
+                "this expression cannot be assigned to; use a variable, a tuple element or '_'"
+        in
         match value with
-        | Name (name, name_span)
-          when match kind () with Symbol op -> assignment_operator op <> None | _ -> false ->
-            let op_token = take () in
-            let operator =
-              Option.value ~default:Set
-                (assignment_operator
-                   (match op_token.kind with Symbol op -> op | _ -> assert false))
-            in
+        | Name (name, name_span) when assignment_follows () ->
+            let operator = take_operator () in
             let rhs = expression () in
             if kind () = Symbol "=" then
               fail_at ~code:"P0042" (current ()).span
@@ -781,6 +917,36 @@ let parse (tokens : Opal_token.t list) =
                 assignment_value = rhs;
                 assignment_span = cover name_span (expression_span rhs);
               }
+        | Tuple_access _ when assignment_follows () && rooted_place value ->
+            let operator = take_operator () in
+            let rhs = expression () in
+            if kind () = Symbol "=" then
+              fail_at ~code:"P0042" (current ()).span
+                "assignment is a statement and cannot be chained";
+            Assign_place
+              {
+                place = value;
+                place_operator = operator;
+                place_value = rhs;
+                place_span = cover (expression_span value) (expression_span rhs);
+              }
+        | Tuple_expression (_, span) when kind () = Symbol "=" ->
+            ignore (take ());
+            let targets = target_of value in
+            let rhs = expression () in
+            if kind () = Symbol "=" then
+              fail_at ~code:"P0042" (current ()).span
+                "assignment is a statement and cannot be chained";
+            Assign_tuple
+              {
+                tuple_targets = targets;
+                tuple_value = rhs;
+                tuple_span = cover span (expression_span rhs);
+              }
+        | Tuple_expression (_, span) when assignment_follows () ->
+            fail_at ~code:"P0078" span
+              "a tuple of targets only supports plain '=' assignment; compound operators apply to \
+               one element at a time"
         | Call _ ->
             (match kind () with
             | Symbol ";" ->
@@ -946,7 +1112,7 @@ let parse (tokens : Opal_token.t list) =
           in
           let name_token = current () in
           let pname = identifier () in
-          let typ = if accept_symbol ":" <> None then Some (primitive_type ()) else None in
+          let typ = if accept_symbol ":" <> None then Some (value_type ()) else None in
           (match typ with
           | None ->
               fail_at ~code:"P0015" name_token.span
@@ -972,7 +1138,7 @@ let parse (tokens : Opal_token.t list) =
     in
     let parameters = parameters [] in
     ignore (expect_symbol ")");
-    let return_type = if accept_symbol ":" <> None then Some (primitive_type ()) else None in
+    let return_type = if accept_symbol ":" <> None then Some (value_type ()) else None in
     let previous_scope = !current_function_scope in
     current_function_scope := parent_path @ [ name ];
     let parsed_body =

@@ -6,6 +6,8 @@ let install (ctx : Opal_semantic_context.t) =
   let {
     report;
     warn;
+    expression_types;
+    fresh;
     constrain;
     void_returns;
     discarded_results;
@@ -44,6 +46,97 @@ let install (ctx : Opal_semantic_context.t) =
   let compile_time_argument = Opal_semantic_constants.compile_time_argument ctx in
   let expression_span = Opal_semantic_syntax.expression_span in
   let statement_span = Opal_semantic_syntax.statement_span in
+  let place_type ~span root path =
+    List.fold_left
+      (fun current index ->
+        match Opal_types.tuple_elements current with
+        | Some elements when index < List.length elements -> List.nth elements index
+        | Some elements ->
+            report ~code:"S0053" ~span
+              (Printf.sprintf "tuple index %d is out of range for a tuple of %d elements" index
+                 (List.length elements));
+            Opal_types.Variable (fresh ())
+        | None ->
+            report ~code:"S0054" ~span
+              (Printf.sprintf "'.%d' needs a tuple whose type is known here" index);
+            Opal_types.Variable (fresh ()))
+      root path
+  in
+  (* Shared by [x = v], [t.0 = v], [t.0 += v] and the writes of a tuple assignment. *)
+  let assign_to ~check_type ~binding ~path ~place_type ~place ~operator ~rhs ~value
+      ~root_span ~span =
+    Hashtbl.replace assignment_targets root_span.Opal_span.start_pos.offset binding;
+    (match operator with
+    | Divide_assign | Remainder_assign ->
+        compound_zero_checks := (operator, value, span, place_type) :: !compound_zero_checks
+    | _ -> ());
+    if operator = Set then begin
+      if binding.local_kind = Constant then
+        report ~code:"V0006" ~span "const cannot be assigned after its definition"
+      else if path <> [] && binding.local_kind <> Mutable then
+        report ~code:"V0009" ~span
+          (Printf.sprintf "an element of '%s' can only be assigned when it is a var"
+             binding.local_name)
+      else begin
+        if check_type then
+          constrain ~code:"V0008" span ("assignment to '" ^ binding.local_name ^ "'") rhs place_type;
+        if binding.local_kind = Mutable && binding.initialized then binding.assigned <- true;
+        binding.initialized <- true;
+        emit_flow (Opal_flow.Write { id = binding.local_id; name = binding.local_name; span })
+      end
+    end
+    else if binding.local_kind <> Mutable then
+      report ~code:"V0009" ~span "compound assignment requires a var"
+    else begin
+      let binary =
+        match operator with
+        | Add_assign -> Add
+        | Subtract_assign -> Subtract
+        | Multiply_assign -> Multiply
+        | Divide_assign -> Divide
+        | Remainder_assign -> Remainder
+        | Bitwise_and_assign -> Bitwise_and
+        | Bitwise_or_assign -> Bitwise_or
+        | Bitwise_xor_assign -> Bitwise_xor
+        | Shift_left_assign -> Shift_left
+        | Shift_right_assign -> Shift_right
+        | Set -> assert false
+      in
+      operator_constraints := (binary, place_type, rhs, place, value, span) :: !operator_constraints;
+      (match operator with
+      | Shift_left_assign | Shift_right_assign -> ()
+      | _ ->
+          constrain ~code:"V0008" span
+            ("compound assignment to '" ^ binding.local_name ^ "'")
+            rhs place_type);
+      binding.assigned <- true;
+      emit_flow (Opal_flow.Write { id = binding.local_id; name = binding.local_name; span })
+    end
+  in
+  let check_style kind name span =
+    let rec doubled i =
+      i + 1 < String.length name && ((name.[i] = '_' && name.[i + 1] = '_') || doubled (i + 1))
+    in
+    let valid_name style =
+      String.length name > 0
+      && name.[String.length name - 1] <> '_'
+      && (not (doubled 0))
+      && ((name.[0] >= 'A' && name.[0] <= 'Z')
+         || (name.[0] >= 'a' && name.[0] <= 'z')
+         || name.[0] = '_')
+      && String.for_all (fun c -> style c || (c >= '0' && c <= '9') || c = '_') name
+    in
+    let style_ok =
+      if kind = Constant then valid_name (fun c -> c >= 'A' && c <= 'Z')
+      else valid_name (fun c -> c >= 'a' && c <= 'z')
+    in
+    if (not style_ok) && not (String.length name > 0 && name.[0] = '_') then
+      warn ~span
+        (if kind = Constant then
+           Printf.sprintf
+             "constant name '%s' does not follow the GEMlang SCREAMING_SNAKE_CASE standard" name
+         else Printf.sprintf "value name '%s' does not follow the GEMlang snake_case standard" name)
+  in
   let rec statements info environment unreachable list =
     let terminated = ref false in
     List.iter
@@ -265,33 +358,8 @@ let install (ctx : Opal_semantic_context.t) =
                      span = declaration.binding_span;
                    });
             Hashtbl.replace environment declaration.binding_name binding;
-            let name = declaration.binding_name in
-            let rec doubled i =
-              i + 1 < String.length name
-              && ((name.[i] = '_' && name.[i + 1] = '_') || doubled (i + 1))
-            in
-            let valid_name style =
-              String.length name > 0
-              && name.[String.length name - 1] <> '_'
-              && (not (doubled 0))
-              && ((name.[0] >= 'A' && name.[0] <= 'Z')
-                 || (name.[0] >= 'a' && name.[0] <= 'z')
-                 || name.[0] = '_')
-              && String.for_all (fun c -> style c || (c >= '0' && c <= '9') || c = '_') name
-            in
-            let style_ok =
-              if declaration.binding_kind = Constant then valid_name (fun c -> c >= 'A' && c <= 'Z')
-              else valid_name (fun c -> c >= 'a' && c <= 'z')
-            in
-            if (not style_ok) && not (String.length name > 0 && name.[0] = '_') then
-              warn ~span:declaration.binding_name_span
-                (if declaration.binding_kind = Constant then
-                   Printf.sprintf
-                     "constant name '%s' does not follow the GEMlang SCREAMING_SNAKE_CASE standard"
-                     name
-                 else
-                   Printf.sprintf "value name '%s' does not follow the GEMlang snake_case standard"
-                     name)
+            check_style declaration.binding_kind declaration.binding_name
+              declaration.binding_name_span
         | Assign assignment -> (
             let target_before = Hashtbl.find_opt environment assignment.assignment_name in
             Option.iter (fun binding -> binding.used <- true) target_before;
@@ -310,86 +378,171 @@ let install (ctx : Opal_semantic_context.t) =
                      })
             | _ -> ());
             let rhs = expression info environment assignment.assignment_value in
-            match Hashtbl.find_opt environment assignment.assignment_name with
+            match target_before with
             | None ->
                 report ~code:"V0005" ~span:assignment.assignment_name_span
                   (Printf.sprintf "cannot assign to unknown name '%s'" assignment.assignment_name)
             | Some binding ->
-                Hashtbl.replace assignment_targets assignment.assignment_span.start_pos.offset
-                  binding;
-                (match assignment.assignment_operator with
-                | Divide_assign | Remainder_assign ->
-                    compound_zero_checks :=
-                      ( assignment.assignment_operator,
-                        assignment.assignment_value,
-                        assignment.assignment_span,
-                        binding.local_type )
-                      :: !compound_zero_checks
-                | _ -> ());
-                if assignment.assignment_operator = Set then begin
-                  if binding.local_kind = Constant then
-                    report ~code:"V0006" ~span:assignment.assignment_span
-                      "const cannot be assigned after its definition"
-                  else begin
-                    constrain ~code:"V0008" assignment.assignment_span
-                      ("assignment to '" ^ binding.local_name ^ "'")
-                      rhs binding.local_type;
-                    if binding.local_kind = Mutable && binding.initialized then
-                      binding.assigned <- true;
-                    binding.initialized <- true;
-                    emit_flow
-                      (Opal_flow.Write
-                         {
-                           id = binding.local_id;
-                           name = binding.local_name;
-                           span = assignment.assignment_span;
-                         })
-                  end
-                end
-                else begin
-                  if binding.local_kind <> Mutable then
-                    report ~code:"V0009" ~span:assignment.assignment_span
-                      "compound assignment requires a var"
-                  else begin
-                    let operator =
-                      match assignment.assignment_operator with
-                      | Add_assign -> Add
-                      | Subtract_assign -> Subtract
-                      | Multiply_assign -> Multiply
-                      | Divide_assign -> Divide
-                      | Remainder_assign -> Remainder
-                      | Bitwise_and_assign -> Bitwise_and
-                      | Bitwise_or_assign -> Bitwise_or
-                      | Bitwise_xor_assign -> Bitwise_xor
-                      | Shift_left_assign -> Shift_left
-                      | Shift_right_assign -> Shift_right
-                      | Set -> assert false
+                assign_to ~check_type:true ~binding ~path:[] ~place_type:binding.local_type
+                  ~place:(Name (binding.local_name, assignment.assignment_name_span))
+                  ~operator:assignment.assignment_operator ~rhs
+                  ~value:assignment.assignment_value ~root_span:assignment.assignment_name_span
+                  ~span:assignment.assignment_span)
+        | Assign_place assignment -> (
+            match Opal_semantic_syntax.place_path assignment.place with
+            | None -> ()
+            | Some (name, name_span, path) -> (
+                let target_before = Hashtbl.find_opt environment name in
+                Option.iter (fun binding -> binding.used <- true) target_before;
+                match target_before with
+                | None ->
+                    ignore (expression info environment assignment.place_value);
+                    report ~code:"V0005" ~span:name_span
+                      (Printf.sprintf "cannot assign to unknown name '%s'" name)
+                | Some binding ->
+                    (* The element is read before a compound write, and the tuple must exist. *)
+                    emit_flow (Opal_flow.Read { id = binding.local_id; name; span = name_span });
+                    let rhs = expression info environment assignment.place_value in
+                    let place_type =
+                      place_type ~span:assignment.place_span binding.local_type path
                     in
-                    let left = binding.local_type in
-                    operator_constraints :=
-                      ( operator,
-                        left,
-                        rhs,
-                        Name (binding.local_name, assignment.assignment_name_span),
-                        assignment.assignment_value,
-                        assignment.assignment_span )
-                      :: !operator_constraints;
-                    (match assignment.assignment_operator with
-                    | Shift_left_assign | Shift_right_assign -> ()
-                    | _ ->
-                        constrain ~code:"V0008" assignment.assignment_span
-                          ("compound assignment to '" ^ binding.local_name ^ "'")
-                          rhs binding.local_type);
-                    binding.assigned <- true;
-                    emit_flow
-                      (Opal_flow.Write
-                         {
-                           id = binding.local_id;
-                           name = binding.local_name;
-                           span = assignment.assignment_span;
-                         })
-                  end
-                end))
+                    Expression_table.replace expression_types assignment.place place_type;
+                    assign_to ~check_type:true ~binding ~path ~place_type ~place:assignment.place
+                      ~operator:assignment.place_operator ~rhs ~value:assignment.place_value
+                      ~root_span:name_span ~span:assignment.place_span))
+        | Assign_tuple assignment ->
+            let rhs = expression info environment assignment.tuple_value in
+            let claimed = ref [] in
+            let rec overlaps first second =
+              match (first, second) with
+              | [], _ | _, [] -> true
+              | a :: rest_a, b :: rest_b -> a = b && overlaps rest_a rest_b
+            in
+            (* Resolves every target first; the writes happen after the right side is evaluated. *)
+            let rec resolve = function
+              | Target_discard _ -> (Opal_types.Variable (fresh ()), fun () -> ())
+              | Target_tuple (parts, _) ->
+                  let resolved = List.map resolve parts in
+                  (Opal_types.Tuple_term (List.map fst resolved), fun () -> List.iter (fun (_, write) -> write ()) resolved)
+              | Target_place place -> (
+                  match Opal_semantic_syntax.place_path place with
+                  | None -> (Opal_types.Variable (fresh ()), fun () -> ())
+                  | Some (name, name_span, path) -> (
+                      match Hashtbl.find_opt environment name with
+                      | None ->
+                          report ~code:"V0005" ~span:name_span
+                            (Printf.sprintf "cannot assign to unknown name '%s'" name);
+                          (Opal_types.Variable (fresh ()), fun () -> ())
+                      | Some binding ->
+                          binding.used <- true;
+                          if
+                            List.exists
+                              (fun (id, other) -> id = binding.local_id && overlaps path other)
+                              !claimed
+                          then
+                            report ~code:"S0058" ~span:(Opal_semantic_syntax.expression_span place)
+                              "this target is assigned more than once in the same assignment";
+                          claimed := (binding.local_id, path) :: !claimed;
+                          let place_type =
+                            place_type ~span:(Opal_semantic_syntax.expression_span place)
+                              binding.local_type path
+                          in
+                          Expression_table.replace expression_types place place_type;
+                          ( place_type,
+                            fun () ->
+                              if path <> [] then
+                                emit_flow
+                                  (Opal_flow.Read { id = binding.local_id; name; span = name_span });
+                              assign_to ~check_type:false ~binding ~path ~place_type ~place ~operator:Set ~rhs:place_type
+                                ~value:assignment.tuple_value ~root_span:name_span
+                                ~span:assignment.tuple_span )))
+            in
+            let shape, write = resolve assignment.tuple_targets in
+            constrain ~code:"V0008" assignment.tuple_span "tuple assignment" rhs shape;
+            let temporary =
+              {
+                local_id = fresh_local_id ();
+                local_name = "_tuple";
+                local_kind = Immutable;
+                local_type = rhs;
+                initialized = true;
+                assigned = false;
+                used = true;
+                local_span = assignment.tuple_span;
+                is_parameter = false;
+                constant_value = None;
+                constant_state = 0;
+              }
+            in
+            all_locals := temporary :: !all_locals;
+            emit_flow
+              (Opal_flow.Declare
+                 {
+                   id = temporary.local_id;
+                   kind = Opal_flow.Val;
+                   initialized = true;
+                   span = assignment.tuple_span;
+                 });
+            write ()
+        | Define_pattern declaration ->
+            let initial = expression info environment declaration.pattern_initializer in
+            Option.iter
+              (fun expected ->
+                constrain ~code:"V0004" declaration.pattern_span "initializer for the tuple pattern"
+                  initial (Opal_types.Primitive expected))
+              declaration.pattern_type;
+            let seen = Hashtbl.create 4 and names = ref [] in
+            let rec shape = function
+              | Pattern_discard _ -> Opal_types.Variable (fresh ())
+              | Pattern_name (name, span) ->
+                  let term = Opal_types.Variable (fresh ()) in
+                  if Hashtbl.mem seen name then
+                    report ~code:"S0056" ~span
+                      (Printf.sprintf "the name '%s' is bound more than once in this pattern" name)
+                  else begin
+                    Hashtbl.add seen name ();
+                    names := (name, span, term) :: !names
+                  end;
+                  term
+              | Pattern_tuple (parts, _) -> Opal_types.Tuple_term (List.map shape parts)
+            in
+            let pattern_term = shape declaration.pattern in
+            constrain ~code:"S0057" declaration.pattern_span "tuple pattern" initial pattern_term;
+            let make name span local_type kind =
+              let binding =
+                {
+                  local_id = fresh_local_id ();
+                  local_name = name;
+                  local_kind = kind;
+                  local_type;
+                  initialized = true;
+                  assigned = false;
+                  used = false;
+                  local_span = span;
+                  is_parameter = false;
+                  constant_value = None;
+                  constant_state = 0;
+                }
+              in
+              all_locals := binding :: !all_locals;
+              emit_flow
+                (Opal_flow.Declare
+                   {
+                     id = binding.local_id;
+                     kind = (if kind = Mutable then Opal_flow.Var else Opal_flow.Val);
+                     initialized = true;
+                     span;
+                   });
+              binding
+            in
+            let temporary = make "_tuple" declaration.pattern_span initial Immutable in
+            temporary.used <- true;
+            List.iter
+              (fun (name, span, term) ->
+                let binding = make name span term declaration.pattern_kind in
+                Hashtbl.replace environment name binding;
+                check_style declaration.pattern_kind name span)
+              (List.rev !names))
       list;
     !terminated
   in

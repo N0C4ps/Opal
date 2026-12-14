@@ -1,0 +1,7 @@
+S0056_duplicate_pattern_name.op:2:16: error[S0056]: the name 'same' is bound more than once in this pattern
+  --> S0056_duplicate_pattern_name.op:2:16
+   |
+2 |     val (same, same) = (1, 2)
+   |                ^^^^
+opc: 1 error, 0 warnings
+exit: 1

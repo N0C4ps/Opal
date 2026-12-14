@@ -13,6 +13,7 @@ type t = {
   out : Buffer.t;
   debug_formats : Opal_llvm_runtime.debug_formats;
   local_slots : (int, string) Hashtbl.t;
+  local_types : (int, Opal_ir.value_type) Hashtbl.t;
   loops : (int, loop_context) Hashtbl.t;
   mutable current_block : string;
   mutable block_id : int;
@@ -28,6 +29,7 @@ let create ~target ~runtime_checks ~functions ~debug_formats =
     out = Buffer.create 1024;
     debug_formats;
     local_slots = Hashtbl.create 32;
+    local_types = Hashtbl.create 32;
     loops = Hashtbl.create 16;
     current_block = "entry";
     block_id = 0;
@@ -41,7 +43,8 @@ let start_function st =
   st.block_id <- 0;
   st.temp <- 0;
   st.terminated <- false;
-  Hashtbl.clear st.local_slots
+  Hashtbl.clear st.local_slots;
+  Hashtbl.clear st.local_types
 
 let fresh st =
   let id = st.temp in

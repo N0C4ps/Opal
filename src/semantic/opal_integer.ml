@@ -270,7 +270,7 @@ let signed_divide (negative_a, a) (negative_b, b) =
   let q, r = divide_magnitude (normalize a) (normalize b) in
   ((negative_a <> negative_b && q <> "0", q), (negative_a && r <> "0", r))
 
-let type_to_string = function
+let rec type_to_string = function
   | Opal_ast.Signed bits -> "i" ^ string_of_int bits
   | Opal_ast.Unsigned bits -> "u" ^ string_of_int bits
   | Opal_ast.Isize -> "isize"
@@ -280,3 +280,4 @@ let type_to_string = function
   | Opal_ast.Bool -> "bool"
   | Opal_ast.Char -> "char"
   | Opal_ast.Void -> "void"
+  | Opal_ast.Tuple types -> "(" ^ String.concat ", " (List.map type_to_string types) ^ ")"

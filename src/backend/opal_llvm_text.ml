@@ -8,7 +8,8 @@ type operand = { ty : string; name : string }
 let operand ty name = { ty; name }
 let render { ty; name } = ty ^ " " ^ name
 
-let llvm_type target = function
+(* A void element of a tuple takes no storage, so only the other elements become LLVM fields. *)
+let rec llvm_type target = function
   | Opal_ir.Signed n | Opal_ir.Unsigned n -> "i" ^ string_of_int n
   | Opal_ir.Isize | Opal_ir.Usize -> "i" ^ string_of_int (Opal_target.pointer_bits target)
   | Opal_ir.F32 -> "float"
@@ -16,6 +17,22 @@ let llvm_type target = function
   | Opal_ir.Bool -> "i1"
   | Opal_ir.Char -> "i32"
   | Opal_ir.Void -> "void"
+  | Opal_ir.Tuple elements ->
+      let fields =
+        List.filter_map
+          (fun element -> if element = Opal_ir.Void then None else Some (llvm_type target element))
+          elements
+      in
+      if fields = [] then "{}" else "{ " ^ String.concat ", " fields ^ " }"
+
+let tuple_elements = function Opal_ir.Tuple elements -> elements | _ -> []
+
+(* The LLVM field that holds tuple element [index], or [None] for a void element. *)
+let field_index elements index =
+  if List.nth elements index = Opal_ir.Void then None
+  else
+    let before = List.filteri (fun i element -> i < index && element <> Opal_ir.Void) elements in
+    Some (List.length before)
 
 let type_width target = function
   | Opal_ir.Signed n | Opal_ir.Unsigned n -> n
@@ -25,6 +42,7 @@ let type_width target = function
   | Opal_ir.Bool -> 1
   | Opal_ir.Char -> 32
   | Opal_ir.Void -> 0
+  | Opal_ir.Tuple _ -> 0
 
 let integer_type = function
   | Opal_ir.Signed _ | Opal_ir.Unsigned _ | Opal_ir.Isize | Opal_ir.Usize -> true
@@ -34,13 +52,15 @@ let float_type = function Opal_ir.F32 | Opal_ir.F64 -> true | _ -> false
 let signed_type = function Opal_ir.Signed _ | Opal_ir.Isize -> true | _ -> false
 
 (* Storage alignment of a local slot, in bytes. *)
-let alignment target = function
+let rec alignment target = function
   | Opal_ir.Signed n | Opal_ir.Unsigned n -> max 1 (n / 8)
   | Opal_ir.Isize | Opal_ir.Usize -> Opal_target.pointer_bits target / 8
   | Opal_ir.Bool -> 1
   | Opal_ir.Char | Opal_ir.F32 -> 4
   | Opal_ir.F64 -> 8
   | Opal_ir.Void -> 1
+  | Opal_ir.Tuple elements ->
+      List.fold_left (fun widest element -> max widest (alignment target element)) 1 elements
 
 (* Doubles the width of an integer type, for overflow checks done in a wider type. *)
 let wide_integer_type bits = "i" ^ string_of_int (bits * 2)
@@ -90,3 +110,14 @@ let phi buffer ~dst ty incoming =
 
 let load buffer ~dst ty slot = instruction buffer "%s = load %s, ptr %s" dst ty slot
 let store buffer ty value slot = instruction buffer "store %s %s, ptr %s" ty value slot
+
+let extract_value buffer ~dst (aggregate : operand) index =
+  instruction buffer "%s = extractvalue %s %s, %d" dst aggregate.ty aggregate.name index
+
+let insert_value buffer ~dst (aggregate : operand) (element : operand) index =
+  instruction buffer "%s = insertvalue %s %s, %s %s, %d" dst aggregate.ty aggregate.name element.ty
+    element.name index
+
+let element_pointer buffer ~dst aggregate_type slot indices =
+  instruction buffer "%s = getelementptr %s, ptr %s, i32 0%s" dst aggregate_type slot
+    (String.concat "" (List.map (fun index -> ", i32 " ^ string_of_int index) indices))

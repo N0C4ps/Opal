@@ -1,0 +1,8 @@
+S0043_mut_overlaps_element.op:7:22: error[S0043]: the same variable cannot be mutated and read by two arguments in one call
+  --> S0043_mut_overlaps_element.op:7:22
+   |
+7 |     change(mut pair, pair.0)
+   |                      ^^^^^^
+  = note: the mutable argument 'pair' is supplied here
+opc: 1 error, 0 warnings
+exit: 1

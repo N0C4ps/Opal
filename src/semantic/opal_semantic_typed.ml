@@ -30,6 +30,24 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
   let resolve variable =
     Option.value ~default:(Signed 32) (Opal_types.resolve (Opal_types.Variable variable))
   in
+  let resolved_type term = Option.value ~default:(Signed 32) (Opal_types.resolve term) in
+  let place_path = Opal_semantic_syntax.place_path in
+  let type_of_place place =
+    match Expression_table.find_opt expression_types place with
+    | Some term -> resolved_type term
+    | None -> Signed 32
+  in
+  (* [base.i.j...] with the type of every step taken from the tuple type of [base]. *)
+  let element_chain base base_type path span =
+    fst
+      (List.fold_left
+         (fun (current, current_type) index ->
+           let element_type =
+             match current_type with Tuple elements -> List.nth elements index | other -> other
+           in
+           (Typed_tuple_element (current, index, element_type, span), element_type))
+         (base, base_type) path)
+  in
   let rec typed_expression expr =
     let typ =
       match Expression_table.find_opt expression_types expr with
@@ -66,6 +84,8 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     | Loop_expression loop -> Typed_loop_expression (typed_loop loop)
     | Grouped (operand, _) -> typed_expression operand
     | Mut_argument (operand, _) -> typed_expression operand
+    | Tuple_expression (elements, span) -> Typed_tuple (List.map typed_expression elements, typ, span)
+    | Tuple_access (inner, index, span) -> Typed_tuple_element (typed_expression inner, index, typ, span)
     | Name (name, span) -> (
         match Expression_table.find_opt constant_references expr with
         | Some value -> fold_constant (typed_expression value)
@@ -232,6 +252,110 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                   typed_continue_span = transfer.continue_span;
                 };
             ]
+        | Define_pattern d ->
+            let temporary =
+              Hashtbl.find local_index ("_tuple", d.pattern_span, false)
+            in
+            let temporary_type = resolved_type temporary.local_type in
+            let rec bindings pattern path =
+              match pattern with
+              | Pattern_discard _ -> []
+              | Pattern_name (name, span) -> (
+                  match Hashtbl.find_opt local_index (name, span, false) with
+                  | None -> []
+                  | Some binding ->
+                      [
+                        Typed_define
+                          {
+                            local_id = binding.local_id;
+                            local_name = binding.local_name;
+                            local_kind = binding.local_kind;
+                            local_type = resolved_type binding.local_type;
+                            local_initializer =
+                              Some
+                                (element_chain
+                                   (Typed_local
+                                      (temporary.local_id, "_tuple", temporary_type, d.pattern_span))
+                                   temporary_type path d.pattern_span);
+                            local_span = span;
+                          };
+                      ])
+              | Pattern_tuple (parts, _) ->
+                  List.concat (List.mapi (fun index part -> bindings part (path @ [ index ])) parts)
+            in
+            Typed_define
+              {
+                local_id = temporary.local_id;
+                local_name = "_tuple";
+                local_kind = Immutable;
+                local_type = temporary_type;
+                local_initializer = Some (typed_expression d.pattern_initializer);
+                local_span = d.pattern_span;
+              }
+            :: bindings d.pattern []
+        | Assign_place a -> (
+            match place_path a.place with
+            | None -> []
+            | Some (name, name_span, path) ->
+                let binding_id, binding_name =
+                  match Hashtbl.find_opt assignment_targets name_span.start_pos.offset with
+                  | Some binding -> (binding.local_id, binding.local_name)
+                  | None -> (-1, name)
+                in
+                [
+                  Typed_assign
+                    {
+                      target_id = binding_id;
+                      target_name = binding_name;
+                      target_operator = a.place_operator;
+                      target_value = typed_expression a.place_value;
+                      target_type = type_of_place a.place;
+                      target_span = a.place_span;
+                      target_path = path;
+                    };
+                ])
+        | Assign_tuple a ->
+            let temporary = Hashtbl.find local_index ("_tuple", a.tuple_span, false) in
+            let temporary_type = resolved_type temporary.local_type in
+            let rec writes target path =
+              match target with
+              | Target_discard _ -> []
+              | Target_tuple (parts, _) ->
+                  List.concat (List.mapi (fun index part -> writes part (path @ [ index ])) parts)
+              | Target_place place -> (
+                  match place_path place with
+                  | None -> []
+                  | Some (name, name_span, place_indices) -> (
+                      match Hashtbl.find_opt assignment_targets name_span.start_pos.offset with
+                      | None -> []
+                      | Some binding ->
+                          [
+                            Typed_assign
+                              {
+                                target_id = binding.local_id;
+                                target_name = name;
+                                target_operator = Opal_ast.Set;
+                                target_value =
+                                  element_chain
+                                    (Typed_local
+                                       (temporary.local_id, "_tuple", temporary_type, a.tuple_span))
+                                    temporary_type path a.tuple_span;
+                                target_type = type_of_place place;
+                                target_span = a.tuple_span;
+                                target_path = place_indices;
+                              };
+                          ]))
+            in
+            Typed_define
+              {
+                local_id = temporary.local_id;
+                local_name = "_tuple";
+                local_kind = Immutable;
+                local_type = temporary_type;
+                local_initializer = Some (typed_expression a.tuple_value);
+                local_span = a.tuple_span;
+              }
+            :: writes a.tuple_targets []
         | Assign a ->
             let binding =
               Option.value
@@ -275,6 +399,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                   target_type =
                     Option.value ~default:(Signed 32) (Opal_types.resolve binding.local_type);
                   target_span = a.assignment_span;
+                  target_path = [];
                 };
             ])
       statements

@@ -1,0 +1,5 @@
+fn! main(): u8 {
+    var pair = (1, 2)
+    (pair.0, pair.0) = (3, 4)
+    return pair.0
+}

@@ -44,6 +44,26 @@ let () =
     && List.map (fun t -> t.Opal_token.kind) range_tokens.tokens
        = [ Number "0"; Symbol ".."; Number "4"; Number "0"; Symbol "..="; Number "4"; Eof ])
     "lexer did not separate integer literals from exclusive/inclusive range operators";
+  let element_tokens = Opal_lexer.lex ~file:"elements.op" "t.0.1 t.12 1.5 pair.0" in
+  check
+    (element_tokens.diagnostics = []
+    && List.map (fun t -> t.Opal_token.kind) element_tokens.tokens
+       = [
+           Word "t";
+           Symbol ".";
+           Number "0";
+           Symbol ".";
+           Number "1";
+           Word "t";
+           Symbol ".";
+           Number "12";
+           Number "1.5";
+           Word "pair";
+           Symbol ".";
+           Number "0";
+           Eof;
+         ])
+    "lexer did not split tuple element access into name, dot and integer tokens";
   let comment_lex =
     Opal_lexer.lex ~file:"comments.op"
       "alpha // ignored\n/// summary\nbeta /* outer /* nested */ end */ gamma"
@@ -607,6 +627,7 @@ let () =
               value = constant (Opal_ir.Unsigned 8) 8;
               typ = Opal_ir.Unsigned 8;
               span = warning_span;
+              path = [];
             };
           Opal_ir.Return (Some (constant (Opal_ir.Unsigned 8) 0), warning_span);
         ];

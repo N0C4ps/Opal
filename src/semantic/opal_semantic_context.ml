@@ -112,7 +112,7 @@ type t = {
   conversion_constant_references : expression Expression_table.t;
   debug_print_calls : (string * expression list * Opal_debug_format.piece list) Expression_table.t;
   conversions :
-    (conversion_policy * Opal_types.term * expression * primitive_type * Opal_span.t) list ref;
+    (conversion_policy * Opal_types.term * expression * value_type * Opal_span.t) list ref;
   all_locals : local_info list ref;
   assignment_targets : (int, local_info) Hashtbl.t;
   captured_parent_ids : (int, int) Hashtbl.t;
@@ -191,6 +191,12 @@ let create ~pointer_bits ~target ~constants (program : Opal_ast.program) =
     match Opal_types.unify left right with
     | None -> ()
     | Some (a, b) ->
+        (* A mismatch inside a tuple is reported with the whole tuple types. *)
+        let a, b =
+          if Opal_types.tuple_elements left <> None || Opal_types.tuple_elements right <> None then
+            (Opal_types.approximate left, Opal_types.approximate right)
+          else (a, b)
+        in
         report ~code ~span
           (Printf.sprintf "%s: incompatible types %s and %s" context (Opal_integer.type_to_string a)
              (Opal_integer.type_to_string b))

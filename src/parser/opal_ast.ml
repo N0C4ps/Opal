@@ -1,6 +1,6 @@
 type effect_permission = Pure | General_effects
 
-type primitive_type =
+type value_type =
   | Signed of int
   | Unsigned of int
   | Isize
@@ -10,10 +10,11 @@ type primitive_type =
   | Bool
   | Char
   | Void
+  | Tuple of value_type list
 
 type parameter = {
   name : string;
-  typ : primitive_type option;
+  typ : value_type option;
   mutable_parameter : bool;
   span : Opal_span.t;
 }
@@ -84,14 +85,16 @@ type expression =
   | Call of string * expression list * Opal_span.t
   | If_expression of conditional
   | Loop_expression of loop
-  | Convert of conversion_policy * expression * primitive_type * Opal_span.t
-  | Float_constant of primitive_type * string * Opal_span.t
+  | Convert of conversion_policy * expression * value_type * Opal_span.t
+  | Float_constant of value_type * string * Opal_span.t
+  | Tuple_expression of expression list * Opal_span.t
+  | Tuple_access of expression * int * Opal_span.t
 
 and binding_decl = {
   binding_kind : binding_kind;
   binding_name : string;
   binding_name_span : Opal_span.t;
-  binding_type : primitive_type option;
+  binding_type : value_type option;
   binding_initializer : expression option;
   binding_span : Opal_span.t;
 }
@@ -125,11 +128,41 @@ and loop = {
   loop_span : Opal_span.t;
 }
 
+(* Destructuring patterns for [val]/[var] definitions. *)
+and pattern =
+  | Pattern_name of string * Opal_span.t
+  | Pattern_discard of Opal_span.t
+  | Pattern_tuple of pattern list * Opal_span.t
+
+(* Targets of a tuple reassignment such as [(a, t.0, _) = ...]. *)
+and assignment_target =
+  | Target_discard of Opal_span.t
+  | Target_place of expression
+  | Target_tuple of assignment_target list * Opal_span.t
+
 and statement =
   | Block of statement list * Opal_span.t
   | Return of expression option * Opal_span.t
   | Expression of expression * Opal_span.t
   | Define of binding_decl
+  | Define_pattern of {
+      pattern_kind : binding_kind;
+      pattern : pattern;
+      pattern_type : value_type option;
+      pattern_initializer : expression;
+      pattern_span : Opal_span.t;
+    }
+  | Assign_place of {
+      place : expression;
+      place_operator : assignment_operator;
+      place_value : expression;
+      place_span : Opal_span.t;
+    }
+  | Assign_tuple of {
+      tuple_targets : assignment_target;
+      tuple_value : expression;
+      tuple_span : Opal_span.t;
+    }
   | Nested_function of function_decl
   | If_statement of conditional
   | Loop_statement of loop
@@ -154,7 +187,7 @@ and function_decl = {
   name_span : Opal_span.t;
   permission : effect_permission;
   parameters : parameter list;
-  return_type : primitive_type option;
+  return_type : value_type option;
   body : statement list;
   documentation : string list;
   span : Opal_span.t;
@@ -163,23 +196,25 @@ and function_decl = {
 type program = function_decl list
 
 type typed_expression =
-  | Typed_integer of integer_literal * primitive_type
-  | Typed_float of float_literal * primitive_type
+  | Typed_integer of integer_literal * value_type
+  | Typed_float of float_literal * value_type
   | Typed_boolean of bool * Opal_span.t
   | Typed_character of int * Opal_span.t
-  | Typed_unary_negate of typed_expression * primitive_type * Opal_span.t
-  | Typed_unary of unary_operator * typed_expression * primitive_type * Opal_span.t
+  | Typed_unary_negate of typed_expression * value_type * Opal_span.t
+  | Typed_unary of unary_operator * typed_expression * value_type * Opal_span.t
   | Typed_binary of
-      typed_expression * binary_operator * typed_expression * primitive_type * Opal_span.t
-  | Typed_parameter of string * primitive_type * Opal_span.t
-  | Typed_local of int * string * primitive_type * Opal_span.t
-  | Typed_call of string * typed_call_argument list * primitive_type * Opal_span.t
+      typed_expression * binary_operator * typed_expression * value_type * Opal_span.t
+  | Typed_parameter of string * value_type * Opal_span.t
+  | Typed_local of int * string * value_type * Opal_span.t
+  | Typed_call of string * typed_call_argument list * value_type * Opal_span.t
   | Typed_debug_print of string * typed_expression list * Opal_span.t
   | Typed_debug_read_i32 of Opal_span.t
-  | Typed_convert of conversion_policy * typed_expression * primitive_type * Opal_span.t
-  | Typed_float_constant of primitive_type * string * Opal_span.t
+  | Typed_convert of conversion_policy * typed_expression * value_type * Opal_span.t
+  | Typed_float_constant of value_type * string * Opal_span.t
   | Typed_if_expression of typed_conditional
   | Typed_loop_expression of typed_loop
+  | Typed_tuple of typed_expression list * value_type * Opal_span.t
+  | Typed_tuple_element of typed_expression * int * value_type * Opal_span.t
 
 and typed_call_argument = { typed_argument_mutable : bool; typed_argument_value : typed_expression }
 
@@ -192,7 +227,7 @@ and typed_conditional_branch = {
 
 and typed_conditional = {
   typed_conditional_branches : typed_conditional_branch list;
-  typed_conditional_type : primitive_type;
+  typed_conditional_type : value_type;
   typed_conditional_is_expression : bool;
   typed_conditional_span : Opal_span.t;
 }
@@ -203,7 +238,7 @@ and typed_loop_kind =
   | Typed_for_loop of {
       typed_item_name : string;
       typed_item_id : int;
-      typed_item_type : primitive_type;
+      typed_item_type : value_type;
       typed_start_value : typed_expression;
       typed_inclusive : bool;
       typed_end_value : typed_expression;
@@ -217,7 +252,7 @@ and typed_loop = {
   typed_loop_body : typed_statement list;
   typed_loop_span : Opal_span.t;
   typed_loop_is_expression : bool;
-  typed_loop_result_type : primitive_type;
+  typed_loop_result_type : value_type;
 }
 
 and typed_statement =
@@ -228,16 +263,17 @@ and typed_statement =
       local_id : int;
       local_name : string;
       local_kind : binding_kind;
-      local_type : primitive_type;
+      local_type : value_type;
       local_initializer : typed_expression option;
       local_span : Opal_span.t;
     }
   | Typed_assign of {
       target_id : int;
+      target_path : int list;
       target_name : string;
       target_operator : assignment_operator;
       target_value : typed_expression;
-      target_type : primitive_type;
+      target_type : value_type;
       target_span : Opal_span.t;
     }
   | Typed_if_statement of typed_conditional
@@ -251,7 +287,7 @@ and typed_statement =
 
 type typed_parameter = {
   typed_name : string;
-  typed_type : primitive_type;
+  typed_type : value_type;
   typed_mutable : bool;
   typed_local_id : int;
   typed_span : Opal_span.t;
@@ -262,7 +298,7 @@ type typed_function_decl = {
   typed_name_span : Opal_span.t;
   typed_permission : effect_permission;
   typed_parameters : typed_parameter list;
-  typed_return_type : primitive_type;
+  typed_return_type : value_type;
   typed_body : typed_statement list;
   typed_documentation : string list;
   typed_span : Opal_span.t;
@@ -271,7 +307,7 @@ type typed_function_decl = {
 type typed_constant = {
   constant_name : string;
   constant_name_span : Opal_span.t;
-  constant_type : primitive_type;
+  constant_type : value_type;
   constant_value : typed_expression;
   constant_span : Opal_span.t;
 }
