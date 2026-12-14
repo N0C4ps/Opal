@@ -1,6 +1,6 @@
 # Função `main` e efeitos
 
-**Status:** a sintaxe e o contrato de retorno de `main` estão definidos para o recorte atual. A primeira lista de parâmetros é vazia. Há adaptadores hospedados e um perfil bare metal concreto para RISC-V 64 no QEMU `virt`; outros perfis bare metal seguem específicos de cada alvo.
+**Status:** a sintaxe e o contrato de retorno de `main` estão definidos para o recorte atual. A primeira lista de parâmetros é vazia. Há adaptadores hospedados e seis perfis bare metal no QEMU (x86, x86-64 UEFI, RISC-V 32/64, ARMv7 e AArch64); cada perfil é específico do seu alvo.
 
 ## Decisões já explicadas
 
@@ -75,7 +75,7 @@ Em bare metal não há um contrato universal de código de saída de processo: a
 
 ### Matriz inicial bare metal
 
-Os quatro perfis abaixo são implementados e executados pelo `opc run`; cada um tem seu próprio triple, startup, stack e handler:
+Os seis perfis abaixo são implementados e executados pelo `opc run`; cada um tem seu próprio triple, startup, stack e handler:
 
 | Perfil | Arquitetura/ABI | Mecanismo do handler no emulador |
 | --- | --- | --- |
@@ -91,6 +91,8 @@ Nos perfis RISC-V, `_start` prepara a pilha e chama o adaptador Opal; o handler 
 Nos perfis ARM, `_start` também prepara a pilha. O handler reporta o status por semihosting (`SYS_EXIT_EXTENDED`, operação `0x20`) usando o trap definido pela ABI A32 ou A64; QEMU `virt` é iniciado com semihosting habilitado. [Especificação oficial ARM semihosting](https://github.com/ARM-software/abi-aa/blob/main/semihosting/semihosting.rst) e [documentação do QEMU `virt`](https://www.qemu.org/docs/master/system/arm/virt.html).
 
 No perfil x86 de 32 bits, QEMU carrega o ELF pelo protocolo Multiboot. O perfil x86-64 é uma aplicação EFI PE/COFF carregada pelo OVMF; o runtime chama o código Opal sob a ABI UEFI e usa os dispositivos de depuração do QEMU para devolver o `u8` ao teste.
+
+Os startups também deixam o hardware pronto para o código gerado: o perfil x86 de 32 bits habilita SSE2 (`CR0.EM`, `CR0.MP`, `CR4.OSFXSR`, `CR4.OSXMMEXCPT`) e o AArch64 habilita FP/SIMD em `CPACR_EL1`. Como não há compiler-rt em bare metal, cada programa recebe um runtime freestanding (`src/backend/runtime/opal_runtime.c`) com divisão inteira larga, aritmética e comparações de ponto flutuante em software, e conversões entre inteiros de 128 bits e floats. O teste `dune runtest` o compara com a aritmética do host.
 
 `opc run` propaga o código de saída do QEMU. Esses perfis verificam combinações específicas de ISA, ABI e máquina virtual; eles não afirmam compatibilidade com qualquer placa física dessas famílias.
 

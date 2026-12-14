@@ -37,7 +37,7 @@ Adicionar a tabela global de funções, unicidade de nomes e análise dos escopo
 
 ## Etapa 3 — IR própria, LLVM e contratos de alvo
 
-**Status:** IR independente tipada, lowering e verificação estrutural implementados para tipos primitivos e operadores. LLVM já gera operações, comparações, shifts com resultado definido fora da largura e curto-circuito real. Checks de runtime são padrão, com `--no-runtime-checks` independente de `-O0`–`-O3`. `examples/operators.op` passou nos seis perfis bare metal; os jobs da matriz GitHub Actions para Linux/Windows e macOS Intel/arm64 passaram. WebAssembly permanece fora do escopo.
+**Status:** IR independente tipada, lowering e verificação estrutural implementados para tipos primitivos e operadores. LLVM já gera operações, comparações, shifts com resultado definido fora da largura e curto-circuito real. Checks de runtime são padrão, com `--no-runtime-checks` independente de `-O0`–`-O3`. `examples/operators.op` passou nos seis perfis bare metal, que agora levam um runtime freestanding (divisão larga, soft-float e conversões de 128 bits) verificado contra o host; os jobs da matriz GitHub Actions para Linux/Windows e macOS Intel/arm64 passaram. WebAssembly permanece fora do escopo.
 
 Definir uma IR que modele as operações e os efeitos da Opal, sem usar tipos de LLVM na sua representação pública. Implementar AST → IR, verificação da IR e um backend LLVM substituível. Integrar o linker e gerar executáveis.
 

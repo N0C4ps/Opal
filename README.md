@@ -14,7 +14,7 @@ dune runtest
 dune exec opc -- --help
 ```
 
-`dune runtest --force` runs the portable unit and CLI tests. The GitHub Actions workflow runs the platform matrix in separate jobs: Linux ELF and Windows PE/COFF via Wine, macOS Mach-O, macOS Intel and Apple Silicon, and each bare-metal QEMU profile. To run one compatibility profile locally, build the project and use `dune exec test/compatibility_tests.exe -- PROFILE _build/default/src/opc.exe [TARGET_OR_ARCH]`. Profiles are `linux`, `macos`, `macos-arch` (`x86_64` or `arm64`), and `baremetal` (a target name). A selected profile fails if its required tools or firmware are missing.
+`dune runtest --force` runs the portable unit, golden-diagnostic, runtime-fuzz and CLI tests. The GitHub Actions workflow runs the platform matrix in separate jobs: Linux ELF and Windows PE/COFF via Wine, macOS Mach-O, macOS Intel and Apple Silicon, and each bare-metal QEMU profile. To run one compatibility profile locally, build the project and use `dune exec test/compatibility_tests.exe -- PROFILE _build/default/src/opc.exe [TARGET_OR_ARCH]`. Profiles are `linux`, `macos`, `macos-arch` (`x86_64` or `arm64`), and `baremetal` (a target name). A selected profile fails if its required tools or firmware are missing.
 
 ```sh
 dune exec opc -- check hello.op
@@ -33,7 +33,7 @@ Compiler source is grouped by responsibility under `src/`:
 - `parser/`: AST definitions and parsing
 - `semantic/`: name and type checks. `opal_semantic.ml` only sequences the phases; each phase is its own module over the shared `Opal_semantic_context` (declarations, constants, expressions, conditionals, loops, statements, functions, literals, operators, conversions, results, and the typed-program builder)
 - `ir/`: backend-independent Opal IR, a generic IR walker, and AST lowering
-- `backend/`: backend interface, the LLVM emitter (text layer, runtime text, arithmetic, conversions, debug intrinsics, control flow), and the native linker driver
+- `backend/`: backend interface, the LLVM emitter (text layer, runtime text, arithmetic, conversions, debug intrinsics, control flow), the freestanding bare-metal runtime (C source plus IR wrappers), and the native linker driver
 - `pipeline/`: compiler orchestration
 - `cli/`: `opc` command line
 
