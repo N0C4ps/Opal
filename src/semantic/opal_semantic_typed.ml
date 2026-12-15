@@ -355,11 +355,11 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     List.map
       (function
         | Step_field index ->
-            current :=
-              (match !current with
-              | Some (Tuple elements) when index < List.length elements ->
-                  Some (Opal_nominal.unalias (List.nth elements index))
-              | _ -> None);
+            (current :=
+               match !current with
+               | Some (Tuple elements) when index < List.length elements ->
+                   Some (Opal_nominal.unalias (List.nth elements index))
+               | _ -> None);
             Typed_field index
         | Step_name field -> (
             let found =
@@ -377,16 +377,17 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                 current := None;
                 Typed_field 0)
         | Step_index position ->
-            current :=
-              (match !current with
-              | Some (Array (_, element) | Slice (_, element)) -> Some (Opal_nominal.unalias element)
-              | _ -> None);
+            (current :=
+               match !current with
+               | Some (Array (_, element) | Slice (_, element)) ->
+                   Some (Opal_nominal.unalias element)
+               | _ -> None);
             Typed_element (typed_expression position)
         | Step_deref ->
-            current :=
-              (match !current with
-              | Some (View (_, target)) -> Some (Opal_nominal.unalias target)
-              | _ -> None);
+            (current :=
+               match !current with
+               | Some (View (_, target)) -> Some (Opal_nominal.unalias target)
+               | _ -> None);
             Typed_deref_step)
       steps
   and typed_statements statements =

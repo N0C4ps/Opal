@@ -7,7 +7,9 @@ let check (ctx : Opal_semantic_context.t) (declarations : Opal_nominal.declarati
   let span_of = function
     | Opal_nominal.Alias { span; _ } | Opal_nominal.Struct { span; _ } -> span
   in
-  let name_of = function Opal_nominal.Alias { name; _ } | Opal_nominal.Struct { name; _ } -> name in
+  let name_of = function
+    | Opal_nominal.Alias { name; _ } | Opal_nominal.Struct { name; _ } -> name
+  in
   List.iter
     (fun declaration ->
       let name = name_of declaration in
@@ -16,10 +18,7 @@ let check (ctx : Opal_semantic_context.t) (declarations : Opal_nominal.declarati
           (Printf.sprintf "type '%s' is declared twice" name)
       else Hashtbl.add declared name ();
       let pascal =
-        name <> ""
-        && name.[0] >= 'A'
-        && name.[0] <= 'Z'
-        && String.for_all (fun c -> c <> '_') name
+        name <> "" && name.[0] >= 'A' && name.[0] <= 'Z' && String.for_all (fun c -> c <> '_') name
       in
       if not pascal then
         warn ~span:(span_of declaration)
@@ -119,7 +118,9 @@ let resolve_inferred (ctx : Opal_semantic_context.t) =
                       report ~code:"S0108" ~span:field_span
                         (Printf.sprintf "struct '%s' has no field '%s'" name field)
                   | Some (_, typ) -> (
-                      match Opal_semantic_context.Expression_table.find_opt expression_types value with
+                      match
+                        Opal_semantic_context.Expression_table.find_opt expression_types value
+                      with
                       | Some actual ->
                           constrain ~code:"S0112"
                             (Opal_semantic_syntax.expression_span value)

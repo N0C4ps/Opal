@@ -917,7 +917,8 @@ let install (ctx : Opal_semantic_context.t) =
                   let read =
                     List.concat_map
                       (function
-                        | Step_index e -> referenced_locals e | Step_field _ | Step_name _ | Step_deref -> [])
+                        | Step_index e -> referenced_locals e
+                        | Step_field _ | Step_name _ | Step_deref -> [])
                       path
                   in
                   List.iteri

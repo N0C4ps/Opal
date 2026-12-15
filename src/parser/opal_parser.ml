@@ -45,7 +45,12 @@ let parse (tokens : Opal_token.t list) =
     raise (Parse_error (Opal_diagnostic.error ~code ~span message))
   in
   let fail ?(code = "P0001") message = fail_at ~code (current ()).span message in
-  let accept_word w = if kind () = Word w then (ignore (take ()); true) else false in
+  let accept_word w =
+    if kind () = Word w then (
+      ignore (take ());
+      true)
+    else false
+  in
   let accept_symbol s = if kind () = Symbol s then Some (take ()) else None in
   let parse_conditional_ref : (unit -> Opal_ast.conditional) ref = ref (fun () -> assert false) in
   let parse_loop_ref : ((string * Opal_span.t) option -> Opal_ast.loop) ref =
@@ -692,7 +697,7 @@ let parse (tokens : Opal_token.t list) =
           end
           else name
         in
-        if accept_symbol "(" <> None then
+        if accept_symbol "(" <> None then (
           let rec arguments acc =
             match kind () with
             | Symbol ")" -> List.rev acc
@@ -711,9 +716,12 @@ let parse (tokens : Opal_token.t list) =
           let args = arguments [] in
           no_struct_literal := saved_literals;
           let close = expect_symbol ")" in
-          Call (name, args, cover span close.span)
+          Call (name, args, cover span close.span))
         else if
-          (not !no_struct_literal) && kind () = Symbol "{" && name <> "" && name.[0] >= 'A'
+          (not !no_struct_literal)
+          && kind () = Symbol "{"
+          && name <> ""
+          && name.[0] >= 'A'
           && name.[0] <= 'Z'
         then struct_literal (Some name) span
         else Name (name, span)
@@ -1243,7 +1251,12 @@ let parse (tokens : Opal_token.t list) =
   let condition_expression () =
     let saved = !no_struct_literal in
     no_struct_literal := true;
-    let value = try expression () with e -> no_struct_literal := saved; raise e in
+    let value =
+      try expression ()
+      with e ->
+        no_struct_literal := saved;
+        raise e
+    in
     no_struct_literal := saved;
     value
   in
@@ -1575,8 +1588,13 @@ let parse (tokens : Opal_token.t list) =
               if accept_symbol "=" <> None then Some (parse_expression 0) else None
             in
             let field =
-              { Opal_nominal.field_name; field_type; field_default; field_private;
-                field_span = field_token.span }
+              {
+                Opal_nominal.field_name;
+                field_type;
+                field_default;
+                field_private;
+                field_span = field_token.span;
+              }
             in
             (match kind () with
             | Symbol "," -> ignore (take ())
