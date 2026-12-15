@@ -1,0 +1,22 @@
+S0097_mmio_address.op:3:9: warning[W0001]: 'zero' is never used
+  --> S0097_mmio_address.op:3:9
+   |
+3 |     val zero: mmio u32 = mmio_map(0)
+   |         ^^^^
+S0097_mmio_address.op:3:26: error[S0097]: a register cannot be mapped at address 0: the null address is never valid
+  --> S0097_mmio_address.op:3:26
+   |
+3 |     val zero: mmio u32 = mmio_map(0)
+   |                          ^^^^^^^^^^^
+S0097_mmio_address.op:4:9: warning[W0001]: 'odd' is never used
+  --> S0097_mmio_address.op:4:9
+   |
+4 |     val odd: mmio u32 = mmio_map(0x1002)
+   |         ^^^
+S0097_mmio_address.op:4:25: error[S0097]: address 0x1002 is not aligned to the 4-byte register
+  --> S0097_mmio_address.op:4:25
+   |
+4 |     val odd: mmio u32 = mmio_map(0x1002)
+   |                         ^^^^^^^^^^^^^^^^
+opc: 2 errors, 2 warnings
+exit: 1

@@ -450,6 +450,7 @@ let () =
         permission = Opal_ir.General_effects;
         parameters = [];
         result = Opal_ir.Unsigned 8;
+        is_external = false;
         body =
           [
             Opal_ir.Return
@@ -482,6 +483,7 @@ let () =
       permission = Opal_ir.General_effects;
       parameters = [];
       result = Opal_ir.Unsigned 8;
+      is_external = false;
       body;
       span = warning_span;
     }
@@ -583,6 +585,7 @@ let () =
           };
         ];
       result = Opal_ir.Unsigned 8;
+      is_external = false;
       body =
         [
           Opal_ir.Return
@@ -671,6 +674,7 @@ let () =
       permission = Opal_ir.Pure;
       parameters = [];
       result = Opal_ir.Unsigned 8;
+      is_external = false;
       body =
         [
           Opal_ir.Return
@@ -693,6 +697,7 @@ let () =
       permission = Opal_ir.General_effects;
       parameters = [];
       result = Opal_ir.Unsigned 8;
+      is_external = false;
       body = [ Opal_ir.Return (Some (constant (Opal_ir.Unsigned 8) 0), warning_span) ];
       span = warning_span;
     }
@@ -735,6 +740,7 @@ let () =
           };
         ];
       result = Opal_ir.Unsigned 16;
+      is_external = false;
       body =
         [
           Opal_ir.Return

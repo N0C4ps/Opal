@@ -34,7 +34,7 @@ Notação: `[]T` e `mut []T` são slices; `view T` e `mut view T` são visões �
 - Nenhuma leitura de memória não inicializada (análise de inicialização definitiva).
 - Nenhum endereço nulo (`0x0`) no código seguro. A invariante vale 100%, inclusive para `void` e slices vazios, que guardam um endereço pendente alinhado (`align_of(T)`).
 - Layout e alinhamento determinísticos. `void` ocupa 0 bytes.
-- MMIO e ponteiros crus de FFI ficam em tipos próprios (`mmio<T>`, `raw_ptr<T>`), nunca vazam para `view T`. Ver seção 8. Não existe `unsafe`.
+- MMIO e ponteiros crus de FFI ficam em tipos próprios (`mmio T`, `raw_ptr T`), nunca vazam para `view T`. Ver seção 8. Não existe `unsafe`.
 
 ---
 
@@ -218,41 +218,48 @@ Não há RAII implícito nem GC. Todo valor linear é consumido exatamente uma v
 
 ## 8. MMIO e FFI
 
-Não existe `unsafe` na Opal. MMIO e FFI são construções normais da linguagem, isoladas do resto por tipos próprios que nunca viram `view T`.
+Não existe `unsafe` na Opal. MMIO e FFI são construções normais da linguagem, isoladas do resto por tipos próprios que nunca viram `view T`. Os tipos são prefixos, como `view T` (sem `<T>`, que colidiria com `<` e `>`).
 
 ### 8.1 Acoplamento com `fn!`
 
-- Toda operação de MMIO e toda chamada a função `extern` exige função impura `fn!`.
-- Usar MMIO ou chamar `extern` dentro de `fn` pura ou de `const` é erro de compilação (`E0001` e `V0013`, como qualquer outro efeito).
+- Toda operação de MMIO, `memory_fence()` e toda chamada a função `extern` exige função impura `fn!`.
+- Usar MMIO ou chamar `extern` dentro de `fn` pura ou de `const` é erro (`E0001` e `V0013`, como qualquer outro efeito).
 
-### 8.2 MMIO: `mmio<T>` e `mut mmio<T>`
+### 8.2 MMIO: `mmio T` e `mut mmio T`
 
 Registradores de periféricos não passam pela semântica normal de valor: o otimizador não os guarda em cache, não os funde e não os reordena entre si.
 
-- `mmio<T>` é registrador só de leitura. `mut mmio<T>` é de leitura e escrita. `T` é um escalar de hardware: `u8`, `u16`, `u32`, `u64`, `i8` a `i64`, `usize`, `isize`.
-- Criação por endereço fixo: `val status = mmio_map<u32>(0x101F_1018)` e `var dados = mut mmio_map<u32>(0x101F_1000)`. O endereço é `usize` alinhado a `align_of(T)`: verificado em compilação quando é constante, trap em execução quando é dinâmico.
-- `mmio_read(reg: mmio<T>): T` faz leitura volátil. Aceita também `mut mmio<T>`.
-- `mmio_write(mut reg: mut mmio<T>, valor: T): void` faz escrita volátil, na ordem exata do código.
-- `mmio<T>` não tem `.*`, aritmética de endereço, nem conversão para `view T` ou `T`.
+- `mmio T` é registrador só de leitura. `mut mmio T` é de leitura e escrita (e também lê, como `mut view` lê). `T` é um inteiro de no máximo uma palavra de máquina: `size_of(T) <= size_of(usize)`. Em alvo de 32 bits, `mmio u64` é `S0096`; o programa mapeia as duas metades.
+- Criação por endereço fixo, com `T` vindo da anotação ou do uso:
+  - `val flags: mmio u32 = mmio_map(0x101F_1018)`
+  - `var dados: mut mmio u32 = mut_mmio_map(0x101F_1000)`
+- O endereço é `usize` alinhado a `size_of(T)`. Constante `0` é `S0097`, constante desalinhada também; endereço dinâmico `0` ou desalinhado dá trap. `mmio T` é sempre não nulo.
+- `mmio_read(reg)` faz leitura volátil e aceita `mmio T` e `mut mmio T`. `mmio_write(mut reg, valor)` faz escrita volátil, na ordem do código.
+- `mmio T` não tem `.*`, aritmética de endereço, comparação, nem conversão para `view T` ou `T`.
+- Dois `mut_mmio_map` com o mesmo endereço literal na mesma função são `S0098`. Com endereço calculado, o registrador é compartilhado por natureza e a exclusividade (`S0082`) não se aplica.
+- Só alvos bare-metal. Em alvo hospedado, `mmio_map` e `mut_mmio_map` são `S0095` (o endereço físico não existe no espaço do usuário).
+- `memory_fence()` emite uma barreira completa de hardware e de compilador. Acessos voláteis só se ordenam entre si; a barreira garante que buffers na RAM estejam visíveis antes do `mmio_write` que dispara um periférico (DMA).
+- Portas de E/S do x86 (`in`/`out`) não são memória mapeada: ficam fora do núcleo e virão como intrínsecas do módulo de sistema do x86.
 
-### 8.3 FFI: `extern` e `raw_ptr<T>`
+### 8.3 FFI: `extern` e `raw_ptr T`
 
-- Declaração: `extern "C" fn! write(fd: i32, buf: raw_ptr<u8>, count: usize): isize`. Toda `extern` é `fn!`.
-- `raw_ptr<T>` e `mut raw_ptr<T>` têm uma palavra de máquina e existem só para assinaturas `extern`.
-- Criação: a partir de uma visão já validada (`val p = s.bytes to raw_ptr<u8>`, `val mp = mv to mut raw_ptr<T>`) ou `null_ptr<T>()`.
-- No código Opal, `raw_ptr<T>` não pode ser desreferenciado (`.*`) nem convertido de volta para `view T`. Ponteiro externo não corrompe a memória segura.
-- Tipos compostos que cruzam `extern "C"` levam `@repr_c`: layout e alinhamento da ABI do alvo, sem reordenação.
+- Declaração: `extern "C" fn! write(fd: i32, buf: raw_ptr u8, count: usize): isize`. O `!` é obrigatório (`P0080`); a função não tem corpo. Parâmetros e retorno são números, `bool`, `char` e `raw_ptr` (`S0099` para o resto, e para `mut`/`move`).
+- `raw_ptr T` e `mut raw_ptr T` têm uma palavra de máquina. São os únicos tipos que admitem o endereço `0` (`null_ptr()`, `val nulo: raw_ptr u8 = null_ptr()`), só para APIs C que exigem `NULL`. `view T`, `T` e `mmio T` continuam não nulos. A mutabilidade de `raw_ptr` só documenta a API C: `raw_ptr` e `mut raw_ptr` se unificam.
+- Criação: `s.ptr` em um slice ou view devolve `raw_ptr T` (`mut raw_ptr T` se for `mut`). O comprimento vem explícito por `s.len`: `write(fd, buf.ptr, buf.len)`. `.ptr` em outro tipo é `S0100`.
+- `raw_ptr T` não pode ser desreferenciado (`.*`), comparado, convertido para inteiro nem voltar a `view T`.
+- Vida útil: `.ptr` não prende nem estende a vida do dado. O compilador só garante que o slice ou a view está vivo durante a chamada `extern` síncrona. Reter o ponteiro depois do retorno é contrato da API C (ou da `Region` que o mantém viva).
+- Tipos compostos só cruzam `extern` com layout de ABI definido; `@repr_c` fica para o capítulo de `struct`.
 
 ```opal
 const UART0_DR: usize = 0x101F_1000
 const UART0_FR: usize = 0x101F_1018
 const UART_TX_FULL: u32 = 1 << 5
 
-extern "C" fn! hardware_yield(): void
+extern "C" fn! hardware_yield()
 
 fn! uart_enviar_byte(byte: u8) {
-    val flags = mmio_map<u32>(UART0_FR)
-    var dados = mut mmio_map<u32>(UART0_DR)
+    val flags = mmio_map(UART0_FR)
+    var dados = mut_mmio_map(UART0_DR)
 
     while (mmio_read(flags) & UART_TX_FULL) != 0 {
         hardware_yield()
@@ -261,20 +268,6 @@ fn! uart_enviar_byte(byte: u8) {
     mmio_write(mut dados, byte to u32)
 }
 ```
-
-### 8.4 Dúvidas
-
-- A sintaxe `mmio<T>`, `raw_ptr<T>` e `mmio_map<u32>(...)` usa colchetes angulares, que a Opal não tem hoje (os tipos são prefixos: `view T`, `[]T`). Em expressão, `mmio_map<u32>(x)` também lê como comparação encadeada. Precisa de regra de parse, ou de forma prefixa (`mmio u32`).
-- A invariante "nenhum endereço nulo no código seguro" (seção 1.3) precisa de exceção explícita para `null_ptr<T>()`, que só existe em `raw_ptr` e nunca é desreferenciado. `mmio_map` com endereço `0` deve ser rejeitado?
-- Em alvo hospedado, MMIO de endereço fixo só dá segfault. Deve ser erro de compilação como `S0092`, ou só permitido em bare-metal?
-- Duas `mut mmio_map` para o mesmo endereço são permitidas? O registrador é compartilhado por natureza, então a exclusividade lexical (`S0082`) não se aplica.
-- `volátil` ordena acessos MMIO entre si, mas não em relação à memória normal (DMA, buffer preenchido antes de ligar o periférico). Falta uma barreira explícita?
-- `u64` em alvo de 32 bits não é um acesso único. Limitar `T` à largura de ponteiro, ou documentar como dois acessos?
-- Portas de E/S do x86 (`in`/`out`) não são memória mapeada e ficam fora do `mmio<T>`.
-- `raw_ptr` criado de uma visão não prende o tempo de vida: o código C pode guardar o ponteiro além do fim da região ou do `free_region`. Só vale o contrato do programador.
-- `extern` "é automaticamente `fn!`" mas o exemplo escreve `fn!`. O `!` é obrigatório ou opcional nessa declaração?
-- `@repr_c` é a primeira anotação da linguagem. Enquanto não existe `struct`, vale só para tuplas e arrays?
-- `s.bytes` não existe, e `to` hoje é conversão numérica com política de fronteira. A conversão slice para `raw_ptr` perde o comprimento, que precisa seguir em argumento separado.
 
 ## Exemplos
 
@@ -339,7 +332,7 @@ fn! processar_lote(tamanho: usize, abortar: bool): u8 {
 
 ## Estado da implementação
 
-Já existe no compilador (v0.07): slices `[]T` e `mut []T`, ranges, indexação com limites, regiões de slices sensíveis ao fluxo (`S0076`), sobreposição de `mut` (`S0043`, `S0075`), escrita em iteração (`S0068`, `S0077`), tuplas e arrays por valor, análise de inicialização definitiva. **Etapa A (views) implementada:** `view T`, `mut view T`, `view lugar`, `mut view lugar`, `.*` como leitura e como lugar (`=`, `+=`, `.N`, `[i]`, `mut v.*`), diagnósticos `S0078` a `S0081`, região de views no verificador de regiões (parâmetro `mut` pertence ao chamador e pode ser devolvido), `view` de constante vira dado do programa. **Etapa B (exclusividade lexical) implementada:** um `mut view` ou `mut []T` guardado em variável vive da definição ao último uso (com laços e ramos de `if` exclusivos); qualquer outro acesso a armazenamento sobreposto nesse intervalo é `S0082`, salvo por empréstimos derivados dele. Empréstimos só de leitura (`view`, `[]T`) também são detentores: escrever ou criar um `mut` sobre o mesmo armazenamento enquanto eles ainda serão usados é `S0082`. Campos de tupla são distinguidos (`mut view p.0` e `p.1` coexistem); o resultado de uma chamada que devolve empréstimo cobre o argumento `mut` inteiro. **Etapa C (`move`) implementada para o que existe hoje:** `move` em argumento, `val`, `return`, parâmetro `move x: T`; `mut view` e `mut []T` são afins (`S0086` ao copiar sem `move`), uso após `move` é `S0084`, o `if` junta como "movido se movido em algum ramo", a regra de laço é `S0085`, `move` inválido (parâmetro emprestado, valor copiável, parte de valor) é `S0087`, incompatibilidade com o parâmetro é `S0083`. O parâmetro `move` é um local mutável (pode ser reatribuído) e deve ter tipo não copiável (`S0089`). A regra de consumo de valores lineares (`S0088`: consumir exatamente uma vez, em todos os ramos) está implementada e testada com uma categoria injetada; ela passa a valer para tipos reais com `Region`. **Etapa D (`defer`) implementada:** `defer <stmt>` e `defer { ... }`; o bloco é copiado para cada saída do escopo que o declarou (fim do escopo, `return` depois de avaliar o operando num temporário, `break`/`continue` dos escopos internos ao laço), em ordem LIFO, e as passagens de regiões, exclusividade e `move` enxergam o código já expandido (operandos contam como usos na saída). `return`/`break`/`continue` que saem do bloco são `S0090`. Não roda em trap por construção. **Etapa E (`Region`) implementada:** tipo linear `Region`, `new_region`, `new_region_with_capacity` (só hospedado, `S0092`), `new_region_from_buffer`, `reset_region`, `free_region(move r)`, `alloc` e `alloc_slice` (exigem `fn!`), `in reg` no tipo de retorno (`S0094`), só dados simples (`S0093`). Runtime gerado em LLVM: blocos encadeados no hospedado, trap de OOM no bare-metal. A exclusividade (`S0082`) trata alocações da mesma região como compartilhadas. **Etapa F implementada:** guard de pilha (função recursiva, ou cuja pilha estimada passa de 4096 bytes, confere `sp - estimativa` contra o limite e dá trap; as demais são cobertas pelo guard de um chamador ou cabem na folga, o que elimina o guard estaticamente; o limite é `sp` na entrada menos o orçamento do alvo: 12 KB bare-metal, 64 KB UEFI, 6 MB hospedado, 768 KB hospedado no Windows nativo) e slice de array de `void` com endereço alinhado não nulo. **Refinamentos:** uma `Region` criada com `new_region_from_buffer` segura o buffer até o último uso (incluindo o `free_region`): acessar o buffer antes disso é `S0082`. A estimativa do guard de pilha é um limite superior (cada expressão ganha um slot, arrays temporários e argumentos de saída contam), e o orçamento hospedado é escolhido perguntando ao clang pelo alvo (`-dumpmachine`): 768 KB para Windows, 6 MB nos demais. **Todo o resto desta spec é novo.**
+Já existe no compilador (v0.07): slices `[]T` e `mut []T`, ranges, indexação com limites, regiões de slices sensíveis ao fluxo (`S0076`), sobreposição de `mut` (`S0043`, `S0075`), escrita em iteração (`S0068`, `S0077`), tuplas e arrays por valor, análise de inicialização definitiva. **Etapa A (views) implementada:** `view T`, `mut view T`, `view lugar`, `mut view lugar`, `.*` como leitura e como lugar (`=`, `+=`, `.N`, `[i]`, `mut v.*`), diagnósticos `S0078` a `S0081`, região de views no verificador de regiões (parâmetro `mut` pertence ao chamador e pode ser devolvido), `view` de constante vira dado do programa. **Etapa B (exclusividade lexical) implementada:** um `mut view` ou `mut []T` guardado em variável vive da definição ao último uso (com laços e ramos de `if` exclusivos); qualquer outro acesso a armazenamento sobreposto nesse intervalo é `S0082`, salvo por empréstimos derivados dele. Empréstimos só de leitura (`view`, `[]T`) também são detentores: escrever ou criar um `mut` sobre o mesmo armazenamento enquanto eles ainda serão usados é `S0082`. Campos de tupla são distinguidos (`mut view p.0` e `p.1` coexistem); o resultado de uma chamada que devolve empréstimo cobre o argumento `mut` inteiro. **Etapa C (`move`) implementada para o que existe hoje:** `move` em argumento, `val`, `return`, parâmetro `move x: T`; `mut view` e `mut []T` são afins (`S0086` ao copiar sem `move`), uso após `move` é `S0084`, o `if` junta como "movido se movido em algum ramo", a regra de laço é `S0085`, `move` inválido (parâmetro emprestado, valor copiável, parte de valor) é `S0087`, incompatibilidade com o parâmetro é `S0083`. O parâmetro `move` é um local mutável (pode ser reatribuído) e deve ter tipo não copiável (`S0089`). A regra de consumo de valores lineares (`S0088`: consumir exatamente uma vez, em todos os ramos) está implementada e testada com uma categoria injetada; ela passa a valer para tipos reais com `Region`. **Etapa D (`defer`) implementada:** `defer <stmt>` e `defer { ... }`; o bloco é copiado para cada saída do escopo que o declarou (fim do escopo, `return` depois de avaliar o operando num temporário, `break`/`continue` dos escopos internos ao laço), em ordem LIFO, e as passagens de regiões, exclusividade e `move` enxergam o código já expandido (operandos contam como usos na saída). `return`/`break`/`continue` que saem do bloco são `S0090`. Não roda em trap por construção. **Etapa E (`Region`) implementada:** tipo linear `Region`, `new_region`, `new_region_with_capacity` (só hospedado, `S0092`), `new_region_from_buffer`, `reset_region`, `free_region(move r)`, `alloc` e `alloc_slice` (exigem `fn!`), `in reg` no tipo de retorno (`S0094`), só dados simples (`S0093`). Runtime gerado em LLVM: blocos encadeados no hospedado, trap de OOM no bare-metal. A exclusividade (`S0082`) trata alocações da mesma região como compartilhadas. **Etapa F implementada:** guard de pilha (função recursiva, ou cuja pilha estimada passa de 4096 bytes, confere `sp - estimativa` contra o limite e dá trap; as demais são cobertas pelo guard de um chamador ou cabem na folga, o que elimina o guard estaticamente; o limite é `sp` na entrada menos o orçamento do alvo: 12 KB bare-metal, 64 KB UEFI, 6 MB hospedado, 768 KB hospedado no Windows nativo) e slice de array de `void` com endereço alinhado não nulo. **Refinamentos:** uma `Region` criada com `new_region_from_buffer` segura o buffer até o último uso (incluindo o `free_region`): acessar o buffer antes disso é `S0082`. A estimativa do guard de pilha é um limite superior (cada expressão ganha um slot, arrays temporários e argumentos de saída contam), e o orçamento hospedado é escolhido perguntando ao clang pelo alvo (`-dumpmachine`): 768 KB para Windows, 6 MB nos demais. **MMIO e FFI (seção 8) implementados:** `mmio T`, `mut mmio T`, `mmio_map`, `mut_mmio_map`, `mmio_read`, `mmio_write`, `memory_fence`, `extern \"C\" fn!`, `raw_ptr T`, `null_ptr()` e `.ptr`; diagnósticos `S0095` a `S0100` e `P0080`. Acesso volátil no LLVM (`load volatile` e `store volatile`), `extern` vira `declare` com `zeroext`/`signext` para inteiros pequenos. **Todo o resto desta spec é novo.**
 
 Itens de implementação pendentes:
 
@@ -352,4 +345,4 @@ Itens de implementação pendentes:
 7. ~~Região `region(r)` e `in reg` no verificador de regiões; relaxar "parâmetro array é local" para parâmetros `mut`, `view` e `mut view`~~ (feito nas etapas A e E).
 8. ~~Slice de `void` com endereço pendente não nulo (hoje o ponteiro é `null` nesse caso).~~ (feito)
 9. ~~Guard de pilha com eliminação estática~~ (feito; a estimativa de quadro é conservadora e por IR).
-10. MMIO e FFI (seção 8): especificada, nada implementado. As dúvidas da seção 8.4 precisam de resposta antes.
+10. ~~MMIO e FFI (seção 8)~~ (feito). Faltam `@repr_c` (com `struct`) e as intrínsecas de portas do x86.

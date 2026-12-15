@@ -1,0 +1,13 @@
+S0095_mmio_hosted.op:2:9: warning[W0001]: 'reg' is never used
+  --> S0095_mmio_hosted.op:2:9
+   |
+2 |     val reg: mmio u32 = mmio_map(0x1000)
+   |         ^^^
+S0095_mmio_hosted.op:2:25: error[S0095]: 'mmio_map' is available only on bare-metal targets
+  --> S0095_mmio_hosted.op:2:25
+   |
+2 |     val reg: mmio u32 = mmio_map(0x1000)
+   |                         ^^^^^^^^^^^^^^^^
+  = note: registers have fixed physical addresses, which a hosted program cannot map
+opc: 1 error, 1 warning
+exit: 1

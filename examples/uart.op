@@ -1,0 +1,22 @@
+// target: aarch64-qemu-virt
+// Sends bytes to the PL011 UART of the QEMU virt board through memory-mapped registers.
+const UART0_DR: usize = 0x09000000
+const UART0_FR: usize = 0x09000018
+const UART_TX_FULL: u32 = 1 << 5
+
+fn! uart_send(byte: u8) {
+    val flags = mmio_map(UART0_FR)
+    var data = mut_mmio_map(UART0_DR)
+
+    while (mmio_read(flags) & UART_TX_FULL) != 0 {
+    }
+
+    mmio_write(mut data, byte to u32)
+}
+
+fn! main(): u8 {
+    uart_send(72)
+    uart_send(105)
+    memory_fence()
+    return 0
+}

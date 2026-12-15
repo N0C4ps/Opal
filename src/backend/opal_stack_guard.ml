@@ -20,7 +20,7 @@ let rec layout ~bits (typ : Opal_ir.value_type) =
   | Opal_ir.Signed n | Opal_ir.Unsigned n ->
       let bytes = max 1 (n / 8) in
       (bytes, min bytes 16)
-  | Isize | Usize | Region | View _ -> (pointer, pointer)
+  | Isize | Usize | Region | View _ | Mmio _ | Raw_pointer _ -> (pointer, pointer)
   | F32 -> (4, 4)
   | F64 -> (8, 8)
   | Bool -> (1, 1)

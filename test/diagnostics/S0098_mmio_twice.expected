@@ -1,0 +1,8 @@
+S0098_mmio_twice.op:4:32: error[S0098]: address 0x1000 is mapped as a writable register twice
+  --> S0098_mmio_twice.op:4:32
+   |
+4 |     var second: mut mmio u32 = mut_mmio_map(0x1000)
+   |                                ^^^^^^^^^^^^^^^^^^^^
+  = note: the same literal address is already mapped as writable here
+opc: 1 error, 0 warnings
+exit: 1

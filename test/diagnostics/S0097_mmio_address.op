@@ -1,0 +1,6 @@
+// target: riscv32-qemu-virt
+fn! main(): u8 {
+    val zero: mmio u32 = mmio_map(0)
+    val odd: mmio u32 = mmio_map(0x1002)
+    return 0
+}

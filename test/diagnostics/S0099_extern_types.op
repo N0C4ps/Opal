@@ -1,0 +1,4 @@
+extern "C" fn! bad(values: []u8, count: usize): isize
+extern "C" fn! worse(item: (i32, i32)): i32
+
+fn! main(): u8 { return 0 }

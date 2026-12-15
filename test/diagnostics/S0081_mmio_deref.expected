@@ -1,0 +1,22 @@
+S0081_mmio_deref.op:4:9: warning[W0001]: 'a' is never used
+  --> S0081_mmio_deref.op:4:9
+   |
+4 |     val a = reg.*
+   |         ^
+S0081_mmio_deref.op:4:13: error[S0081]: '.*' needs a view, but the value has type mmio u32
+  --> S0081_mmio_deref.op:4:13
+   |
+4 |     val a = reg.*
+   |             ^^^^^
+S0081_mmio_deref.op:6:9: warning[W0001]: 'b' is never used
+  --> S0081_mmio_deref.op:6:9
+   |
+6 |     val b = p.*
+   |         ^
+S0081_mmio_deref.op:6:13: error[S0081]: '.*' needs a view, but the value has type raw_ptr u8
+  --> S0081_mmio_deref.op:6:13
+   |
+6 |     val b = p.*
+   |             ^^^
+opc: 2 errors, 2 warnings
+exit: 1

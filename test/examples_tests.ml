@@ -1,4 +1,5 @@
-(* Runs every example with [opc run] and compares the exit status. An example missing from the
+(* Runs every example with [opc run] (or [opc check] for a bare-metal one) and compares the exit
+   status. An example missing from the
    table is an error, so new examples must be registered here. *)
 
 let expected =
@@ -12,6 +13,7 @@ let expected =
     ("debug_output.op", 0);
     ("defer.op", 3);
     ("exit_code.op", 42);
+    ("ffi.op", 10);
     ("function_reinforcement.op", 0);
     ("hello.op", 0);
     ("loops.op", 42);
@@ -22,6 +24,7 @@ let expected =
     ("regions.op", 3);
     ("slices.op", 5);
     ("tuples.op", 5);
+    ("uart.op", 0);
     ("variables.op", 42);
     ("views.op", 4);
   ]
@@ -29,9 +32,25 @@ let expected =
 (* A trap exits with 123 on Linux and Windows and with 103 on macOS. *)
 let is_trap code = code = 123 || code = 103
 
+(* An example that starts with [// target: NAME] is for a bare-metal board: it is only checked. *)
+let target_of file =
+  let prefix = "// target: " in
+  let ic = open_in_bin file in
+  let line = try input_line ic with End_of_file -> "" in
+  close_in_noerr ic;
+  let n = String.length prefix in
+  if String.length line > n && String.sub line 0 n = prefix then
+    Some (String.trim (String.sub line n (String.length line - n)))
+  else None
+
 let run opc file =
   let null = Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0 in
-  let pid = Unix.create_process opc [| opc; "run"; file |] null null null in
+  let arguments =
+    match target_of file with
+    | Some target -> [| opc; "check"; "--target=" ^ target; file |]
+    | None -> [| opc; "run"; file |]
+  in
+  let pid = Unix.create_process opc arguments null null null in
   let _, status = Unix.waitpid [] pid in
   Unix.close null;
   match status with Unix.WEXITED n -> n | _ -> 255

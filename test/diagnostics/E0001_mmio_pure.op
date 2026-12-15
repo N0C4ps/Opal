@@ -1,0 +1,7 @@
+// target: riscv32-qemu-virt
+fn read_status(): u32 {
+    val reg: mmio u32 = mmio_map(0x1000)
+    return mmio_read(reg)
+}
+
+fn! main(): u8 { return 0 }

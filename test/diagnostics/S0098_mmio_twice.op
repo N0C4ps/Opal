@@ -1,0 +1,8 @@
+// target: riscv32-qemu-virt
+fn! main(): u8 {
+    var first: mut mmio u32 = mut_mmio_map(0x1000)
+    var second: mut mmio u32 = mut_mmio_map(0x1000)
+    mmio_write(mut first, 1)
+    mmio_write(mut second, 2)
+    return 0
+}

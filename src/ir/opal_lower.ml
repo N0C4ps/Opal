@@ -10,6 +10,8 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Char -> Opal_ir.Char
     | Opal_ast.Void -> Opal_ir.Void
     | Opal_ast.Region -> Opal_ir.Region
+    | Opal_ast.Mmio (_, target) -> Opal_ir.Mmio (value_type target)
+    | Opal_ast.Raw_pointer (_, target) -> Opal_ir.Raw_pointer (value_type target)
     | Opal_ast.Tuple elements -> Opal_ir.Tuple (List.map value_type elements)
     | Opal_ast.Array (length, element) -> Opal_ir.Array (length, value_type element)
     | Opal_ast.Slice (_, element) ->
@@ -73,6 +75,32 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
         Opal_ir.Parameter { name; typ = value_type typ; span }
     | Opal_ast.Typed_local (id, name, typ, span) ->
         Opal_ir.Local_variable { id; name; typ = value_type typ; span }
+    | Opal_ast.Typed_call (callee, arguments, typ, span)
+      when String.length callee > 8 && String.sub callee 0 8 = "opal.hw." ->
+        let op =
+          match callee with
+          | "opal.hw.mmio_map" -> Opal_ir.Mmio_map
+          | "opal.hw.mmio_read" -> Opal_ir.Mmio_read
+          | "opal.hw.mmio_write" -> Opal_ir.Mmio_write
+          | "opal.hw.fence" -> Opal_ir.Memory_fence
+          | "opal.hw.null" -> Opal_ir.Null_pointer
+          | "opal.hw.slice_pointer" -> Opal_ir.Slice_pointer
+          | other -> invalid_arg ("unknown hardware operation " ^ other)
+        in
+        Opal_ir.Hardware_op
+          {
+            op;
+            arguments =
+              List.map
+                (fun argument ->
+                  {
+                    Opal_ir.mutable_argument = argument.Opal_ast.typed_argument_mutable;
+                    value = expression argument.typed_argument_value;
+                  })
+                arguments;
+            typ = value_type typ;
+            span;
+          }
     | Opal_ast.Typed_call (callee, arguments, typ, span)
       when String.length callee > 12 && String.sub callee 0 12 = "opal.region." ->
         let op =
@@ -288,6 +316,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
               })
             fn.typed_parameters;
         result = value_type fn.typed_return_type;
+        is_external = fn.typed_extern;
         body = List.map statement fn.typed_body;
         span = fn.typed_span;
       })

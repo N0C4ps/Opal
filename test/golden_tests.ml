@@ -12,6 +12,19 @@ let write path text =
   let oc = open_out_bin path in
   Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc text)
 
+(* A first line [// target: NAME] selects the compilation target of a diagnostics test. *)
+let target_flag file =
+  let prefix = "// target: " in
+  try
+    let ic = open_in_bin file in
+    let line = try input_line ic with End_of_file -> "" in
+    close_in_noerr ic;
+    let n = String.length prefix in
+    if String.length line > n && String.sub line 0 n = prefix then
+      [ "--target=" ^ String.trim (String.sub line n (String.length line - n)) ]
+    else []
+  with Sys_error _ -> []
+
 (* Runs opc inside [directory] so diagnostics show the bare file name. *)
 let run_check ~opc ~directory file =
   let output = Filename.temp_file "opal-golden-" ".txt" in
@@ -22,7 +35,9 @@ let run_check ~opc ~directory file =
       let previous = Sys.getcwd () in
       Sys.chdir directory;
       let pid =
-        Unix.create_process opc [| opc; "check"; "--color=never"; file |] Unix.stdin fd fd
+        Unix.create_process opc
+          (Array.of_list ([ opc; "check"; "--color=never" ] @ target_flag file @ [ file ]))
+          Unix.stdin fd fd
       in
       let _, status = Unix.waitpid [] pid in
       Sys.chdir previous;

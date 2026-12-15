@@ -205,6 +205,26 @@ let test_runtime_support opc target =
            optimization code detail))
     [ "-O0"; "-O2" ]
 
+(* Reads one register of a device that every QEMU machine of the target has, with a value that
+   never changes: the PL011 peripheral id on the ARM virt boards, the 16550 line status on the
+   RISC-V virt boards (transmitter idle) and the HPET revision on the x86 PC. *)
+let test_hardware opc root target =
+  let address, width, expected =
+    match target with
+    | "armv7-qemu-virt" | "aarch64-qemu-virt" -> ("0x09000FE0", "u32", 0x11)
+    | "riscv32-qemu-virt" | "riscv64-qemu-virt" -> ("0x10000005", "u8", 0x60)
+    | _ -> ("0xFED00000", "u32", 1)
+  in
+  let source = Filename.concat root "hardware.op" in
+  write source
+    (Printf.sprintf
+       "fn! main(): u8 { val reg: mmio %s = mmio_map(%s) memory_fence() return mmio_read(reg) wrap \
+        to u8 }\n"
+       width address);
+  let code, detail = run [| opc; "run"; "--target=" ^ target; source |] in
+  require (code = expected)
+    (Printf.sprintf "%s MMIO register read: expected %d, got %d: %s" target expected code detail)
+
 let test_macos_x86_64_build opc root source output_dir =
   tool "clang";
   tool "file";
@@ -325,6 +345,7 @@ let main () =
           require (target <> "") "baremetal profile requires a target";
           test_baremetal opc source target;
           test_runtime_support opc target;
+          test_hardware opc root target;
           print_endline (target ^ " QEMU execution passed")
       | _ -> failwith ("unknown compatibility profile: " ^ profile))
 

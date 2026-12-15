@@ -47,10 +47,11 @@ let install (ctx : Opal_semantic_context.t) =
   let expression_span = Opal_semantic_syntax.expression_span in
   (* The region operations are built-in functions: a synthetic signature lets the ordinary call
      checks cover arity, argument modes ([mut], [move]), place rules and effects. *)
-  let region_builtin name span =
+  let region_builtin ?(arguments = []) name span =
     let new_variable = fresh in
     let open Opal_types in
     let usize = Primitive Usize and region = Primitive Region in
+    let fresh_term () = Variable (new_variable ()) in
     let spec =
       match name with
       | "new_region" -> Some ([], region)
@@ -73,10 +74,40 @@ let install (ctx : Opal_semantic_context.t) =
                 ("value", false, false, value);
               ],
               Slice_term (true, value) )
+      | "mmio_map" | "mut_mmio_map" ->
+          Some
+            ( [ ("address", false, false, usize) ],
+              Mmio_term (name = "mut_mmio_map", Variable (new_variable ())) )
+      | "mmio_read" ->
+          let value = Variable (new_variable ()) in
+          Some ([ ("reg", false, false, Mmio_term (false, value)) ], value)
+      | "mmio_write" ->
+          let value = Variable (new_variable ()) in
+          Some
+            ( [ ("reg", true, false, Mmio_term (true, value)); ("value", false, false, value) ],
+              Primitive Void )
+      | "memory_fence" -> Some ([], Primitive Void)
+      | "null_ptr" -> Some ([], Raw_term (false, Variable (new_variable ())))
+      | "opal.slice_pointer" -> (
+          match arguments with
+          | [ source ] -> (
+              match (slice_parts source, view_parts source) with
+              | Some (m, element), _ | None, Some (m, element) ->
+                  Some ([ ("source", false, false, source) ], Raw_term (m, element))
+              | None, None ->
+                  report ~code:"S0100" ~span
+                    ~notes:[ "a slice or a view has an address; other values do not" ]
+                    "'.ptr' needs a slice or a view";
+                  Some ([ ("source", false, false, source) ], Raw_term (false, fresh_term ())))
+          | _ -> None)
       | _ -> None
     in
     Option.map
       (fun (parameters, result) ->
+        if (name = "mmio_map" || name = "mut_mmio_map") && ctx.target = Opal_target.Hosted then
+          report ~code:"S0095" ~span
+            ~notes:[ "registers have fixed physical addresses, which a hosted program cannot map" ]
+            (Printf.sprintf "'%s' is available only on bare-metal targets" name);
         if
           (name = "new_region" || name = "new_region_with_capacity")
           && ctx.target <> Opal_target.Hosted
@@ -90,16 +121,24 @@ let install (ctx : Opal_semantic_context.t) =
           variable
         in
         let symbol =
-          "opal.region."
-          ^
           match name with
-          | "new_region" -> "new"
-          | "new_region_with_capacity" -> "with_capacity"
-          | "new_region_from_buffer" -> "from_buffer"
-          | "reset_region" -> "reset"
-          | "free_region" -> "free"
-          | "alloc_slice" -> "alloc_slice"
-          | other -> other
+          | "mmio_map" | "mut_mmio_map" -> "opal.hw.mmio_map"
+          | "mmio_read" -> "opal.hw.mmio_read"
+          | "mmio_write" -> "opal.hw.mmio_write"
+          | "memory_fence" -> "opal.hw.fence"
+          | "null_ptr" -> "opal.hw.null"
+          | "opal.slice_pointer" -> "opal.hw.slice_pointer"
+          | _ -> (
+              "opal.region."
+              ^
+              match name with
+              | "new_region" -> "new"
+              | "new_region_with_capacity" -> "with_capacity"
+              | "new_region_from_buffer" -> "from_buffer"
+              | "reset_region" -> "reset"
+              | "free_region" -> "free"
+              | "alloc_slice" -> "alloc_slice"
+              | other -> other)
         in
         {
           declaration =
@@ -116,6 +155,7 @@ let install (ctx : Opal_semantic_context.t) =
                   parameters;
               return_type = None;
               return_region = None;
+              extern_abi = None;
               body = [];
               documentation = [];
               span;
@@ -601,7 +641,7 @@ let install (ctx : Opal_semantic_context.t) =
           match
             match resolve_signature caller name with
             | Some callee -> Some callee
-            | None -> region_builtin name span
+            | None -> region_builtin ~arguments:argument_types name span
           with
           | None ->
               report ~code:"S0011" ~span (Printf.sprintf "call to unknown function '%s'" name);

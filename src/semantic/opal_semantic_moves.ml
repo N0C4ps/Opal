@@ -74,7 +74,7 @@ type loop_frame = {
   mutable breaks : state;
 }
 
-let analyze_function ~(category : value_type -> category)
+let analyze_function ~(target : Opal_target.t) ~(category : value_type -> category)
     ~(report : code:string -> span:Opal_span.t -> notes:string list -> string -> unit)
     (fn : typed_function_decl) =
   let report ?(notes = []) ~code ~span message = report ~code ~span ~notes message in
@@ -94,6 +94,8 @@ let analyze_function ~(category : value_type -> category)
       if category p.typed_type = Linear && not p.typed_mutable then
         linear := (p.typed_local_id, p.typed_name, p.typed_span) :: !linear)
     fn.typed_parameters;
+  (* Constant addresses of the writable registers this function maps. *)
+  let mapped_registers = Hashtbl.create 4 in
   let moved_now () = match !state with Some m -> m | None -> Ids.empty in
   let check_live id name span =
     match !state with
@@ -180,6 +182,49 @@ let analyze_function ~(category : value_type -> category)
                 ]
               (Printf.sprintf "a value of type %s cannot be allocated in a region"
                  (Opal_integer.type_to_string stored))
+        | "opal.hw.mmio_map", Mmio (writable, stored) -> (
+            let pointer_bits = Opal_target.pointer_bits target in
+            let width =
+              match stored with
+              | Signed n | Unsigned n -> Some n
+              | Isize | Usize -> Some pointer_bits
+              | _ -> None
+            in
+            match width with
+            | None ->
+                report ~code:"S0096" ~span
+                  ~notes:[ "a register is an integer of at most one machine word" ]
+                  (Printf.sprintf "a register cannot hold a value of type %s"
+                     (Opal_integer.type_to_string stored))
+            | Some n when n > pointer_bits ->
+                report ~code:"S0096" ~span
+                  ~notes:
+                    [
+                      "a wider access is not one bus transaction; map the low and high words as \
+                       separate registers";
+                    ]
+                  (Printf.sprintf "a %d-bit register is wider than the %d-bit machine word" n
+                     pointer_bits)
+            | Some n -> (
+                match arguments with
+                | [ { typed_argument_value = Typed_integer (literal, _); _ } ]
+                  when not literal.negative -> (
+                    match int_of_string_opt literal.digits with
+                    | Some 0 ->
+                        report ~code:"S0097" ~span
+                          "a register cannot be mapped at address 0: the null address is never valid"
+                    | Some address when address mod (max 1 (n / 8)) <> 0 ->
+                        report ~code:"S0097" ~span
+                          (Printf.sprintf "address 0x%x is not aligned to the %d-byte register" address
+                             (max 1 (n / 8)))
+                    | Some address when writable ->
+                        if Hashtbl.mem mapped_registers address then
+                          report ~code:"S0098" ~span
+                            ~notes:[ "the same literal address is already mapped as writable here" ]
+                            (Printf.sprintf "address 0x%x is mapped as a writable register twice" address)
+                        else Hashtbl.replace mapped_registers address ()
+                    | _ -> ())
+                | _ -> ()))
         | _ -> ());
         List.iter
           (fun (a : typed_call_argument) -> walk ~consume:false a.typed_argument_value)
@@ -310,10 +355,10 @@ let analyze_function ~(category : value_type -> category)
   check_linear_exit fn.typed_span
 
 (* [category] is a parameter so the linear rules can be exercised before a linear type exists. *)
-let check ?(category = category) (program : typed_program) =
+let check ?(target = Opal_target.Hosted) ?(category = category) (program : typed_program) =
   let diagnostics = ref [] in
   let report ~code ~span ~notes message =
     diagnostics := Opal_diagnostic.error ~code ~span ~notes message :: !diagnostics
   in
-  List.iter (analyze_function ~category ~report) program.typed_functions;
+  List.iter (analyze_function ~target ~category ~report) program.typed_functions;
   List.rev !diagnostics

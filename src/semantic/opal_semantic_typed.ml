@@ -480,6 +480,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                       if p.name = name then Some index else find (index + 1) rest
                 in
                 find 0 info.declaration.parameters);
+          typed_extern = info.declaration.extern_abi <> None;
           typed_body = typed_statements info.declaration.body;
           typed_documentation = info.declaration.documentation;
           typed_span = info.declaration.span;

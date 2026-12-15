@@ -1,0 +1,6 @@
+// target: riscv32-qemu-virt
+fn! main(): u8 {
+    val reg: mmio u64 = mmio_map(0x1000)
+    val flag: mmio bool = mmio_map(0x2000)
+    return 0
+}

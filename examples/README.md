@@ -32,6 +32,10 @@ These `.op` examples use only syntax currently implemented by the compiler.
 
 `recursion.op` shows a recursive function; recursion is guarded against stack overflow. It exits with status `21`.
 
+`ffi.op` calls C through `extern "C" fn!`, passing a slice as `s.ptr` and `s.len`. It prints `hi` and exits with status `10`.
+
+`uart.op` writes to the PL011 UART of the QEMU virt board through `mmio` registers. It is for `--target=aarch64-qemu-virt`, so the test suite only checks it.
+
 `regions.op` demonstrates `Region`: `new_region`, `alloc`, `alloc_slice`, `in reg` on a returned slice and `free_region(move reg)`. It exits with status `3`.
 
 `loops.op` demonstrates descending ranges, labels, `continue`, loop expressions, and `break give`. It prints the sum and exits with status `42`.
@@ -71,6 +75,8 @@ dune exec opc -- check examples/defer.op
 dune exec opc -- run examples/defer.op
 dune exec opc -- run examples/recursion.op
 dune exec opc -- run examples/regions.op
+dune exec opc -- run examples/ffi.op
+dune exec opc -- run --target aarch64-qemu-virt examples/uart.op
 dune exec opc -- check examples/function_reinforcement.op
 dune exec opc -- run examples/function_reinforcement.op
 dune exec opc -- emit-llvm examples/exit_code.op

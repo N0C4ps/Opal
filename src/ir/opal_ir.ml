@@ -10,6 +10,8 @@ type value_type =
   | Char
   | Void
   | Region
+  | Mmio of value_type
+  | Raw_pointer of value_type
   | Tuple of value_type list
   | Array of int * value_type
   | Slice of bool * value_type
@@ -112,7 +114,21 @@ type expression =
       typ : value_type;
       span : Opal_span.t;
     }
+  | Hardware_op of {
+      op : hardware_op;
+      arguments : call_argument list;
+      typ : value_type;
+      span : Opal_span.t;
+    }
   | Deref of { view : expression; typ : value_type; span : Opal_span.t }
+
+and hardware_op =
+  | Mmio_map
+  | Mmio_read
+  | Mmio_write
+  | Memory_fence
+  | Null_pointer
+  | Slice_pointer
 
 and region_op =
   | Region_new
@@ -204,6 +220,7 @@ type function_ = {
   permission : effect_permission;
   parameters : parameter list;
   result : value_type;
+  is_external : bool; (* declared here and defined elsewhere (C ABI): no body *)
   body : statement list;
   span : Opal_span.t;
 }
@@ -234,6 +251,7 @@ let expression_type = function
   | Slice_make { typ; _ }
   | View_make { typ; _ }
   | Region_op { typ; _ }
+  | Hardware_op { typ; _ }
   | Deref { typ; _ }
   | Binary { typ; _ } ->
       typ
@@ -257,6 +275,8 @@ let rec value_type_name = function
   | Char -> "char"
   | Void -> "void"
   | Region -> "Region"
+  | Mmio target -> "mmio " ^ value_type_name target
+  | Raw_pointer target -> "raw_ptr " ^ value_type_name target
   | Tuple types -> "(" ^ String.concat ", " (List.map value_type_name types) ^ ")"
   | Array (length, element) -> "[" ^ string_of_int length ^ "]" ^ value_type_name element
   | Slice (mutable_view, element) ->
@@ -282,6 +302,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
     | Slice (_, element) -> valid_type element
     | View (_, target) -> valid_type target
     | Region -> true
+    | Mmio target | Raw_pointer target -> valid_type target
     | typ -> valid_integer typ || valid_float typ || typ = Bool || typ = Char
   in
   let rec supports_equality = function
@@ -627,6 +648,20 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         | Region_alloc_slice, [ Region; Usize; value ], [ true; false; false ] ->
             shape (valid_type value && typ = Slice (false, value))
         | _ -> shape false)
+    | Hardware_op { op; arguments; typ; _ } -> (
+        List.iter (fun argument -> verify_expr fn parameters locals argument.value) arguments;
+        let types = List.map (fun argument -> expression_type argument.value) arguments in
+        if fn.permission = Pure then error "pure IR function uses a hardware operation";
+        let shape ok = if not ok then error "IR hardware operation has the wrong arguments" in
+        match (op, types) with
+        | Mmio_map, [ Usize ] -> shape (match typ with Mmio t -> valid_integer t | _ -> false)
+        | Mmio_read, [ Mmio t ] -> shape (typ = t)
+        | Mmio_write, [ Mmio t; value ] -> shape (value = t && typ = Void)
+        | Memory_fence, [] -> shape (typ = Void)
+        | Null_pointer, [] -> shape (match typ with Raw_pointer _ -> true | _ -> false)
+        | Slice_pointer, [ (Slice (_, e) | View (_, e)) ] ->
+            shape (match typ with Raw_pointer t -> t = e | _ -> false)
+        | _ -> shape false)
     | View_make { place; typ; _ } -> (
         verify_expr fn parameters locals place;
         match typ with
@@ -725,7 +760,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
                   if typ <> fn.result then
                     error ("return type mismatch in IR function '" ^ fn.name ^ "'"));
               terminated := true
-          | Expression (((Call _ | Debug_print _ | Region_op _) as value), _) ->
+          | Expression (((Call _ | Debug_print _ | Region_op _ | Hardware_op _) as value), _) ->
               verify_expr fn parameters locals value
           | Expression (_, _) ->
               error ("non-void expression used as a statement in IR function '" ^ fn.name ^ "'")
@@ -978,7 +1013,11 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
               }
           end)
         fn.parameters;
-      if (not (verify_statements fn parameters locals false fn.body)) && fn.result <> Void then
+      if
+        (not fn.is_external)
+        && (not (verify_statements fn parameters locals false fn.body))
+        && fn.result <> Void
+      then
         error ("IR function '" ^ fn.name ^ "' can reach its end without returning"))
     module_;
   match List.rev !errors with [] -> Ok () | errors -> Error errors
@@ -994,6 +1033,8 @@ let rec string_of_primitive_type = function
   | Char -> "char"
   | Void -> "void"
   | Region -> "Region"
+  | Mmio target -> "mmio " ^ string_of_primitive_type target
+  | Raw_pointer target -> "raw_ptr " ^ string_of_primitive_type target
   | Tuple types -> "(" ^ String.concat ", " (List.map string_of_primitive_type types) ^ ")"
   | Array (length, element) -> "[" ^ string_of_int length ^ "]" ^ string_of_primitive_type element
   | Slice (mutable_view, element) ->

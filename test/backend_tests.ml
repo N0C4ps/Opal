@@ -149,6 +149,7 @@ let () =
         typed_parameters = [];
         typed_return_type = Opal_ast.Unsigned 8;
         typed_return_in = None;
+        typed_extern = false;
         typed_body = body;
         typed_documentation = [];
         typed_span = span;

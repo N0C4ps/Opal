@@ -6,6 +6,14 @@ module State = Opal_llvm_state
 
 let value_of (result : operand option) = Option.get result
 
+(* [zeroext] or [signext] for integers narrower than the C [int]. *)
+let extension_attribute = function
+  | Opal_ir.Unsigned n when n < 32 -> " zeroext"
+  | Opal_ir.Signed n when n < 32 -> " signext"
+  | Opal_ir.Bool -> " zeroext"
+  | _ -> ""
+
+
 (* Arrays are never loaded as LLVM aggregates: an expression of array type evaluates to the
    address of storage that holds the array, so large arrays cost no more than their copies. *)
 let is_array = function Opal_ir.Array _ -> true | _ -> false
@@ -171,8 +179,61 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
       let pointer = value_of (expression st view) in
       if typ = Opal_ir.Void then None else Some (load_value st typ pointer.name)
   | Opal_ir.Region_op { op; arguments; typ; _ } -> region_op st op arguments typ
+  | Opal_ir.Hardware_op { op; arguments; typ; _ } -> hardware_op st op arguments typ
   | Opal_ir.Conditional c -> conditional st c
   | Opal_ir.Loop_expression l -> loop st l
+
+(* MMIO and the C boundary. Register accesses are volatile: never cached, merged or reordered
+   with each other. *)
+and hardware_op st op (arguments : Opal_ir.call_argument list) typ : operand option =
+  let w = llvm_type st.target Opal_ir.Usize in
+  let value (argument : Opal_ir.call_argument) = value_of (expression st argument.value) in
+  match (op, arguments) with
+  | Opal_ir.Mmio_map, [ address ] ->
+      let address = value address in
+      let target_type = match typ with Opal_ir.Mmio t -> t | other -> other in
+      let bytes = alignment st.target target_type in
+      let zero = State.fresh st and low = State.fresh st and misaligned = State.fresh st in
+      compare_integers st.out ~dst:zero "eq" w address.name "0";
+      State.trap_if_required st zero;
+      instruction st.out "%s = and %s %s, %d" low w address.name (bytes - 1);
+      compare_integers st.out ~dst:misaligned "ne" w low "0";
+      State.trap_if_required st misaligned;
+      let dst = State.fresh st in
+      instruction st.out "%s = inttoptr %s %s to ptr" dst w address.name;
+      Some (operand "ptr" dst)
+  | Opal_ir.Mmio_read, [ register ] ->
+      let pointer = value register in
+      let ty = llvm_type st.target typ in
+      let dst = State.fresh st in
+      instruction st.out "%s = load volatile %s, ptr %s, align %d" dst ty pointer.name
+        (alignment st.target typ);
+      Some (operand ty dst)
+  | Opal_ir.Mmio_write, [ register; written ] ->
+      let slot =
+        match place_pointer st register.value with
+        | Some slot -> slot
+        | None -> invalid_arg "mmio_write on a place without storage"
+      in
+      let pointer = State.fresh st in
+      load st.out ~dst:pointer "ptr" slot;
+      let written = value written in
+      instruction st.out "store volatile %s %s, ptr %s, align %d" written.ty written.name pointer
+        (alignment st.target (Opal_ir.expression_type (List.nth arguments 1).value));
+      None
+  | Opal_ir.Memory_fence, [] ->
+      instruction st.out "fence seq_cst";
+      None
+  | Opal_ir.Null_pointer, [] -> Some (operand "ptr" "null")
+  | Opal_ir.Slice_pointer, [ source ] -> (
+      let operand_value = value source in
+      match Opal_ir.expression_type source.value with
+      | Opal_ir.Slice _ ->
+          let dst = State.fresh st in
+          extract_value st.out ~dst operand_value 0;
+          Some (operand "ptr" dst)
+      | _ -> Some operand_value)
+  | _ -> invalid_arg "malformed hardware operation"
 
 (* The runtime calls behind [Region] values; the region handle of a [mut] argument is read from
    the place that holds it. *)
@@ -850,6 +911,8 @@ and short_circuit st operator left right =
 (* Calls pass mutable arguments by address; void parameters carry no argument. *)
 and call st ~callee ~arguments ~typ =
   let target_fn = List.find_opt (fun (fn : Opal_ir.function_) -> fn.name = callee) st.functions in
+  let external_call = match target_fn with Some fn -> fn.is_external | None -> false in
+  let symbol name = if external_call then "@" ^ name else symbol name in
   let rec render_arguments index = function
     | [] -> []
     | (argument : Opal_ir.call_argument) :: rest -> (
@@ -867,6 +930,19 @@ and call st ~callee ~arguments ~typ =
             in
             if is_void then None else Option.map render rendered
           end
+        in
+        let value =
+          match (value, target_fn) with
+          | Some rendered, Some fn when external_call && index < List.length fn.parameters -> (
+              (* The C ABI wants small integers extended by the caller. *)
+              match String.index_opt rendered ' ' with
+              | Some cut ->
+                  let attribute = extension_attribute (List.nth fn.parameters index).typ in
+                  Some
+                    (String.sub rendered 0 cut ^ attribute
+                    ^ String.sub rendered cut (String.length rendered - cut))
+              | None -> Some rendered)
+          | _ -> value
         in
         let remaining = render_arguments (index + 1) rest in
         match value with Some value -> value :: remaining | None -> remaining)
@@ -888,8 +964,9 @@ and call st ~callee ~arguments ~typ =
   end
   else begin
     let dst = State.fresh st in
-    instruction st.out "%s = call %s %s(%s)" dst (llvm_type st.target typ) (symbol callee)
-      (String.concat ", " arguments);
+    instruction st.out "%s = call%s %s %s(%s)" dst
+      (if external_call then extension_attribute typ else "")
+      (llvm_type st.target typ) (symbol callee) (String.concat ", " arguments);
     Some (operand (llvm_type st.target typ) dst)
   end
 
@@ -1236,6 +1313,19 @@ let stack_guard (st : State.t) use =
     (String.sub id 1 (String.length id - 1));
   st.current_block <- String.sub id 1 (String.length id - 1) ^ ".fits"
 
+let declare_external (st : State.t) (fn : Opal_ir.function_) =
+  let parameters =
+    fn.parameters
+    |> List.filter (fun (p : Opal_ir.parameter) -> p.typ <> Opal_ir.Void)
+    |> List.map (fun (p : Opal_ir.parameter) ->
+        llvm_type st.target p.typ ^ extension_attribute p.typ)
+    |> String.concat ", "
+  in
+  Printf.bprintf st.out "declare%s %s @%s(%s)\n"
+    (extension_attribute fn.result)
+    (llvm_type st.target fn.result)
+    fn.name parameters
+
 let emit_function ?(guards = Hashtbl.create 1) (st : State.t) (fn : Opal_ir.function_) =
   State.start_function st;
   List.iter
@@ -1300,6 +1390,11 @@ let uses_for_loop module_ =
     ~statement:(function Opal_ir.Loop { kind = Opal_ir.For_loop _; _ } -> true | _ -> false)
     module_
 
+let uses_hardware module_ =
+  Opal_ir_walk.exists_in_module
+    ~expression:(function Opal_ir.Hardware_op { op = Opal_ir.Mmio_map; _ } -> true | _ -> false)
+    module_
+
 let uses_region module_ =
   Opal_ir_walk.exists_in_module
     ~expression:(function Opal_ir.Region_op _ -> true | _ -> false)
@@ -1336,6 +1431,7 @@ let emit_for_target ?(runtime_checks = true) ?(windows = false) target (module_ 
       if
         runtime_checks || uses_for_loop module_ || has_debug_read || uses_array_index module_
         || uses_region module_ || guarded
+        || uses_hardware module_
       then Buffer.add_string out Opal_llvm_runtime.trap_declaration;
       if has_debug_read then begin
         Buffer.add_string out Opal_llvm_runtime.debug_read_declarations;
@@ -1358,7 +1454,10 @@ let emit_for_target ?(runtime_checks = true) ?(windows = false) target (module_ 
       if guarded then
         Buffer.add_string out
           (Opal_llvm_runtime.stack_declarations ~bits:(Opal_target.pointer_bits target));
-      List.iter (emit_function ~guards st) module_;
+      List.iter (fun (fn : Opal_ir.function_) -> if fn.is_external then declare_external st fn) module_;
+      List.iter
+        (fun (fn : Opal_ir.function_) -> if not fn.is_external then emit_function ~guards st fn)
+        module_;
       Buffer.add_buffer out st.globals;
       let entry = Opal_llvm_runtime.entry_points target in
       Buffer.add_string out

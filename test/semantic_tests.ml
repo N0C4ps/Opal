@@ -663,6 +663,7 @@ let () =
       typed_name = "narrowed";
       typed_return_type = F32;
       typed_return_in = None;
+      typed_extern = false;
       typed_body = [ Typed_return (Some (Typed_float (_, F32)), _) ];
       _;
     }

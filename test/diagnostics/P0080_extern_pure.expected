@@ -1,0 +1,7 @@
+P0080_extern_pure.op:1:12: error[P0080]: an extern function must be declared 'fn!': it has effects the compiler cannot see
+  --> P0080_extern_pure.op:1:12
+   |
+1 | extern "C" fn pure_c(value: i32): i32
+   |            ^^
+opc: 1 error, 0 warnings
+exit: 1

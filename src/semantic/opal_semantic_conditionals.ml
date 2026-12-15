@@ -50,7 +50,8 @@ let install (ctx : Opal_semantic_context.t) =
       | Some Char -> Some `Char
       | Some Void -> Some `Void
       | Some Region -> None
-      | Some (Tuple _ | Array _ | Slice _ | View _ | Array_pending _) -> None
+      | Some (Tuple _ | Array _ | Slice _ | View _ | Mmio _ | Raw_pointer _ | Array_pending _) ->
+          None
       | None -> None
     in
     let rec floating_constant expression =

@@ -1,0 +1,10 @@
+// Calls C through the extern boundary. A slice reaches C as a raw pointer plus a length.
+extern "C" fn! abs(value: i32): i32
+extern "C" fn! write(fd: i32, buf: raw_ptr u8, count: usize): isize
+
+fn! main(): u8 {
+    val message: [3]u8 = [104, 105, 10]
+    val text = message[..]
+    val written = write(1, text.ptr, text.len)
+    return (abs(-7) + (written wrap to i32)) wrap to u8
+}

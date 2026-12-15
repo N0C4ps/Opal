@@ -50,7 +50,7 @@ let analyze ?category ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hos
     if Opal_diagnostic.has_errors diagnostics then []
     else
       Opal_semantic_slice_regions.check typed_program
-      @ Opal_semantic_moves.check ?category typed_program
+      @ Opal_semantic_moves.check ~target:ctx.target ?category typed_program
   in
   (* A deferred block is checked once per exit it is copied to; report each problem once. *)
   let region_errors =

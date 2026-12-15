@@ -1,0 +1,13 @@
+S0100_pointer_of_scalar.op:3:9: warning[W0001]: 'p' is never used
+  --> S0100_pointer_of_scalar.op:3:9
+   |
+3 |     val p = value.ptr
+   |         ^
+S0100_pointer_of_scalar.op:3:13: error[S0100]: '.ptr' needs a slice or a view
+  --> S0100_pointer_of_scalar.op:3:13
+   |
+3 |     val p = value.ptr
+   |             ^^^^^^^^^
+  = note: a slice or a view has an address; other values do not
+opc: 1 error, 1 warning
+exit: 1

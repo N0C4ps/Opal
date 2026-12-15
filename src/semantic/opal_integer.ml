@@ -287,4 +287,8 @@ let rec type_to_string = function
       (if mutable_view then "mut []" else "[]") ^ type_to_string element
   | Opal_ast.View (mutable_view, target) ->
       (if mutable_view then "mut view " else "view ") ^ type_to_string target
+  | Opal_ast.Mmio (mutable_register, target) ->
+      (if mutable_register then "mut mmio " else "mmio ") ^ type_to_string target
+  | Opal_ast.Raw_pointer (mutable_pointer, target) ->
+      (if mutable_pointer then "mut raw_ptr " else "raw_ptr ") ^ type_to_string target
   | Opal_ast.Array_pending (_, element) -> "[?]" ^ type_to_string element

@@ -66,6 +66,10 @@ type value_type =
   (* [[]T] when false, [mut []T] when true: a view of contiguous elements. *)
   | Slice of bool * value_type
   | View of bool * value_type
+  (* A memory-mapped hardware register ([mut mmio T] when true) and a C pointer ([mut raw_ptr T])
+     that only crosses the [extern] boundary. *)
+  | Mmio of bool * value_type
+  | Raw_pointer of bool * value_type
   (* [[N]T] whose length still has to be resolved to a number. *)
   | Array_pending of length_expression * value_type
 
@@ -221,6 +225,7 @@ and function_decl = {
   parameters : parameter list;
   return_type : value_type option;
   return_region : (string * Opal_span.t) option; (* [in reg]: the parameter that owns the result *)
+  extern_abi : string option; (* [extern "C" fn!]: declared here, defined elsewhere, no body *)
   body : statement list;
   documentation : string list;
   span : Opal_span.t;
@@ -356,6 +361,7 @@ type typed_function_decl = {
   typed_parameters : typed_parameter list;
   typed_return_type : value_type;
   typed_return_in : int option; (* index of the parameter named by [in] *)
+  typed_extern : bool;
   typed_body : typed_statement list;
   typed_documentation : string list;
   typed_span : Opal_span.t;

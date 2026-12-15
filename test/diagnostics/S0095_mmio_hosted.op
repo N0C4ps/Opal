@@ -1,0 +1,4 @@
+fn! main(): u8 {
+    val reg: mmio u32 = mmio_map(0x1000)
+    return 0
+}

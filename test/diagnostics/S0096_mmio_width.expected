@@ -1,0 +1,24 @@
+S0096_mmio_width.op:3:9: warning[W0001]: 'reg' is never used
+  --> S0096_mmio_width.op:3:9
+   |
+3 |     val reg: mmio u64 = mmio_map(0x1000)
+   |         ^^^
+S0096_mmio_width.op:3:25: error[S0096]: a 64-bit register is wider than the 32-bit machine word
+  --> S0096_mmio_width.op:3:25
+   |
+3 |     val reg: mmio u64 = mmio_map(0x1000)
+   |                         ^^^^^^^^^^^^^^^^
+  = note: a wider access is not one bus transaction; map the low and high words as separate registers
+S0096_mmio_width.op:4:9: warning[W0001]: 'flag' is never used
+  --> S0096_mmio_width.op:4:9
+   |
+4 |     val flag: mmio bool = mmio_map(0x2000)
+   |         ^^^^
+S0096_mmio_width.op:4:27: error[S0096]: a register cannot hold a value of type bool
+  --> S0096_mmio_width.op:4:27
+   |
+4 |     val flag: mmio bool = mmio_map(0x2000)
+   |                           ^^^^^^^^^^^^^^^^
+  = note: a register is an integer of at most one machine word
+opc: 2 errors, 2 warnings
+exit: 1

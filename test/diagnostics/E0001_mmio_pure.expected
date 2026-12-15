@@ -1,0 +1,12 @@
+E0001_mmio_pure.op:3:25: error[E0001]: pure function 'read_status' cannot call effectful function 'mmio_map'
+  --> E0001_mmio_pure.op:3:25
+   |
+3 |     val reg: mmio u32 = mmio_map(0x1000)
+   |                         ^^^^^^^^^^^^^^^^
+E0001_mmio_pure.op:4:12: error[E0001]: pure function 'read_status' cannot call effectful function 'mmio_read'
+  --> E0001_mmio_pure.op:4:12
+   |
+4 |     return mmio_read(reg)
+   |            ^^^^^^^^^^^^^^
+opc: 2 errors, 0 warnings
+exit: 1

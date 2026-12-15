@@ -1,0 +1,14 @@
+S0099_extern_types.op:1:20: error[S0099]: parameter 'values' of extern 'bad' has type []u8, which has no C layout
+  --> S0099_extern_types.op:1:20
+   |
+1 | extern "C" fn! bad(values: []u8, count: usize): isize
+   |                    ^^^^^^^^^^^^
+  = note: numbers, bool, char and raw_ptr cross the C boundary
+S0099_extern_types.op:2:22: error[S0099]: parameter 'item' of extern 'worse' has type (i32, i32), which has no C layout
+  --> S0099_extern_types.op:2:22
+   |
+2 | extern "C" fn! worse(item: (i32, i32)): i32
+   |                      ^^^^^^^^^^^^^^^^
+  = note: numbers, bool, char and raw_ptr cross the C boundary
+opc: 2 errors, 0 warnings
+exit: 1

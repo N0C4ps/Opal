@@ -1,0 +1,5 @@
+fn! main(): u8 {
+    val value: i32 = 5
+    val p = value.ptr
+    return 0
+}

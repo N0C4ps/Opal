@@ -48,6 +48,35 @@ let check (ctx : Opal_semantic_context.t) =
                 ~notes:[ "'in' binds a returned view or slice to a region" ]
                 (Printf.sprintf "'%s' returns no view or slice, so it cannot be 'in %s'" f.name name)
           ));
+      (* A C function crosses the boundary with machine scalars and raw pointers only. *)
+      if f.extern_abi <> None then begin
+        let c_type = function
+          | Opal_ast.Signed _ | Unsigned _ | Isize | Usize | F32 | F64 | Bool | Char
+          | Raw_pointer _ ->
+              true
+          | _ -> false
+        in
+        List.iter
+          (fun (p : Opal_ast.parameter) ->
+            (match p.typ with
+            | Some t when not (c_type t) ->
+                report ~code:"S0099" ~span:p.span
+                  ~notes:[ "numbers, bool, char and raw_ptr cross the C boundary" ]
+                  (Printf.sprintf "parameter '%s' of extern '%s' has type %s, which has no C layout"
+                     p.name f.name (Opal_integer.type_to_string t))
+            | _ -> ());
+            if p.mutable_parameter || p.move_parameter then
+              report ~code:"S0099" ~span:p.span
+                (Printf.sprintf "parameter '%s' of extern '%s' cannot be 'mut' or 'move'" p.name
+                   f.name))
+          f.parameters;
+        match f.return_type with
+        | Some t when t <> Void && not (c_type t) ->
+            report ~code:"S0099" ~span:f.name_span
+              (Printf.sprintf "extern '%s' returns %s, which has no C layout" f.name
+                 (Opal_integer.type_to_string t))
+        | _ -> ()
+      end;
       List.iter
         (fun (capture : Opal_ast.binding_decl) ->
           let local_type =
@@ -100,7 +129,7 @@ let check (ctx : Opal_semantic_context.t) =
                 local_type = Opal_types.Variable info.parameter_types.(i);
                 initialized = true;
                 assigned = false;
-                used = false;
+                used = f.extern_abi <> None;
                 local_span = parameter.span;
                 is_parameter = true;
                 constant_value = None;
@@ -142,7 +171,7 @@ let check (ctx : Opal_semantic_context.t) =
         | None -> has_value_return
       in
       if must_return_value then begin
-        if not returns then
+        if (not returns) && f.extern_abi = None then
           report ~code:"S0022" ~span:f.span
             (Printf.sprintf "not every path in function '%s' returns a value" f.name)
       end

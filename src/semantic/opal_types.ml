@@ -13,6 +13,8 @@ and term =
   | Array_term of int * term
   | Slice_term of bool * term
   | View_term of bool * term
+  | Mmio_term of bool * term
+  | Raw_term of bool * term
 
 type solver = { mutable next_id : int }
 
@@ -41,6 +43,8 @@ let rec normalize = function
       Array_term (length, normalize (Primitive element))
   | Primitive (Opal_ast.Slice (m, element)) -> Slice_term (m, normalize (Primitive element))
   | Primitive (Opal_ast.View (m, target)) -> View_term (m, normalize (Primitive target))
+  | Primitive (Opal_ast.Mmio (m, target)) -> Mmio_term (m, normalize (Primitive target))
+  | Primitive (Opal_ast.Raw_pointer (m, target)) -> Raw_term (m, normalize (Primitive target))
   | term -> term
 
 let rec resolve term =
@@ -55,6 +59,8 @@ let rec resolve term =
       Option.map (fun element -> Opal_ast.Array (length, element)) (resolve element)
   | Slice_term (m, element) -> Option.map (fun e -> Opal_ast.Slice (m, e)) (resolve element)
   | View_term (m, target) -> Option.map (fun e -> Opal_ast.View (m, e)) (resolve target)
+  | Mmio_term (m, target) -> Option.map (fun e -> Opal_ast.Mmio (m, e)) (resolve target)
+  | Raw_term (m, target) -> Option.map (fun e -> Opal_ast.Raw_pointer (m, e)) (resolve target)
   | Variable v -> Option.bind (root v).binding resolve
 
 (* The best known type for diagnostics: unresolved leaves are shown as the default [i32]. *)
@@ -65,6 +71,8 @@ let rec approximate term =
   | Array_term (length, element) -> Opal_ast.Array (length, approximate element)
   | Slice_term (m, element) -> Opal_ast.Slice (m, approximate element)
   | View_term (m, target) -> Opal_ast.View (m, approximate target)
+  | Mmio_term (m, target) -> Opal_ast.Mmio (m, approximate target)
+  | Raw_term (m, target) -> Opal_ast.Raw_pointer (m, approximate target)
   | Variable v -> (
       match (root v).binding with Some bound -> approximate bound | None -> Opal_ast.Signed 32)
 
@@ -112,6 +120,12 @@ let rec unify left right =
       if a = b || a then unify x y else Some (approximate left, approximate right)
   | View_term (a, x), View_term (b, y) ->
       if a = b || a then unify x y else Some (approximate left, approximate right)
+  | Mmio_term (a, x), Mmio_term (b, y) ->
+      (* [mut mmio T] reads like [mmio T]; never back. *)
+      if a = b || a then unify x y else Some (approximate left, approximate right)
+  | Raw_term (_, x), Raw_term (_, y) ->
+      (* Mutability only documents the C API: the pointer cannot be used from Opal. *)
+      unify x y
   | Variable v, other -> unify_variable v other ~flipped:false
   | other, Variable v -> unify_variable v other ~flipped:true
   | a, b -> Some (approximate a, approximate b)

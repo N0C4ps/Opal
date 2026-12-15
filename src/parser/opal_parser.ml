@@ -106,6 +106,9 @@ let parse (tokens : Opal_token.t list) =
       "char";
       "void";
       "Region";
+      "extern";
+      "mmio";
+      "raw_ptr";
       "repeat";
       "view";
       "move";
@@ -135,6 +138,14 @@ let parse (tokens : Opal_token.t list) =
     | { kind = Word "char"; _ } -> Char
     | { kind = Word "void"; _ } -> Void
     | { kind = Word "Region"; _ } -> Region
+    | { kind = Word "mut"; _ } when kind () = Word "mmio" ->
+        ignore (take ());
+        Mmio (true, value_type ())
+    | { kind = Word "mmio"; _ } -> Mmio (false, value_type ())
+    | { kind = Word "mut"; _ } when kind () = Word "raw_ptr" ->
+        ignore (take ());
+        Raw_pointer (true, value_type ())
+    | { kind = Word "raw_ptr"; _ } -> Raw_pointer (false, value_type ())
     | { kind = Symbol "("; span } -> (
         if kind () = Symbol ")" then
           fail_at ~code:"P0070" span
@@ -429,6 +440,12 @@ let parse (tokens : Opal_token.t list) =
         in
         parse_postfix
           (Tuple_access (expression, position, cover (expression_span expression) index_token.span))
+    | Symbol ".", Word "ptr" ->
+        (* [s.ptr]: the C pointer to the first element of a slice or view. *)
+        ignore (take ());
+        let property = take () in
+        let span = cover (expression_span expression) property.span in
+        parse_postfix (Call ("opal.slice_pointer", [ expression ], span))
     | Symbol ".", Word "len" ->
         ignore (take ());
         let property = take () in
@@ -1311,9 +1328,12 @@ let parse (tokens : Opal_token.t list) =
     }
   in
   parse_loop_ref := parse_loop;
-  let function_decl parent_path docs =
+  let function_decl ?extern_abi parent_path docs =
     let fn_token = take () in
     let permission = if accept_symbol "!" <> None then General_effects else Pure in
+    if extern_abi <> None && permission = Pure then
+      fail_at ~code:"P0080" fn_token.span
+        "an extern function must be declared 'fn!': it has effects the compiler cannot see";
     let name_span = (current ()).span in
     let name = identifier () in
     ignore (expect_symbol "(");
@@ -1371,6 +1391,22 @@ let parse (tokens : Opal_token.t list) =
           Some (name, token.span)
       | _ -> None
     in
+    if extern_abi <> None then
+      {
+        name;
+        symbol_name = name;
+        parent_path;
+        name_span;
+        permission;
+        parameters;
+        return_type;
+        return_region;
+        extern_abi;
+        body = [];
+        documentation = docs;
+        span = cover fn_token.span a.(!index - 1).span;
+      }
+    else
     let previous_scope = !current_function_scope in
     current_function_scope := parent_path @ [ name ];
     let parsed_body =
@@ -1391,6 +1427,7 @@ let parse (tokens : Opal_token.t list) =
       parameters;
       return_type;
       return_region;
+      extern_abi = None;
       body;
       documentation = docs;
       span = cover fn_token.span body_span;
@@ -1416,6 +1453,23 @@ let parse (tokens : Opal_token.t list) =
     | Word "fn" -> (
         try
           let f = function_decl [] (List.rev docs) in
+          declarations [] (f :: acc) constants
+        with Parse_error d ->
+          diagnostics := d :: !diagnostics;
+          synchronize ();
+          declarations [] acc constants)
+    | Word "extern" -> (
+        try
+          let extern_token = take () in
+          let abi =
+            match take () with
+            | { kind = Quoted "C"; _ } -> "C"
+            | { span; _ } ->
+                fail_at ~code:"P0081" span "an extern function names its ABI: extern \"C\" fn!"
+          in
+          if kind () <> Word "fn" then
+            fail_at ~code:"P0082" extern_token.span "'extern \"C\"' must be followed by 'fn!'";
+          let f = function_decl ~extern_abi:abi [] (List.rev docs) in
           declarations [] (f :: acc) constants
         with Parse_error d ->
           diagnostics := d :: !diagnostics;
