@@ -1,4 +1,4 @@
-S0011_unknown_function.op:2:5: error[S0020]: return from 'main': incompatible types i32 and u8
+S0011_unknown_function.op:2:5: error[S0020]: return from 'main': incompatible types u8 and i32
   --> S0011_unknown_function.op:2:5
    |
 2 |     return nowhere()

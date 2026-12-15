@@ -124,5 +124,6 @@ and unify_variable v other ~flipped =
       | _, None ->
           r.binding <- Some other;
           None
-      | _, Some bound -> if flipped then unify other bound else unify bound other
+      | _, Some bound -> if flipped then Option.map (fun (a, b) -> (b, a)) (unify other bound)
+        else unify bound other
 )
