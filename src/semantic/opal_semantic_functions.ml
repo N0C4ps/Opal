@@ -27,6 +27,28 @@ let check (ctx : Opal_semantic_context.t) =
       let f = info.declaration and environment = Hashtbl.create 16 in
       active_function := Some info;
       current_flow_events := [];
+      (match f.return_region with
+      | None -> ()
+      | Some (name, span) -> (
+          let owner =
+            List.find_opt (fun (p : Opal_ast.parameter) -> p.name = name) f.parameters
+          in
+          (match owner with
+          | None ->
+              report ~code:"S0094" ~span
+                (Printf.sprintf "'in %s' does not name a parameter of '%s'" name f.name)
+          | Some { typ = Some (Region | View (_, Region)); mutable_parameter = false; _ }
+          | Some { typ = Some Region; _ } ->
+              ()
+          | Some _ ->
+              report ~code:"S0094" ~span
+                (Printf.sprintf "'in %s' needs a parameter of type Region or view Region" name));
+          match f.return_type with
+          | Some (View _ | Slice _) -> ()
+          | _ ->
+              report ~code:"S0094" ~span
+                ~notes:[ "'in' binds a returned view or slice to a region" ]
+                (Printf.sprintf "'%s' returns no view or slice, so it cannot be 'in %s'" f.name name)));
       List.iter
         (fun (capture : Opal_ast.binding_decl) ->
           let local_type =

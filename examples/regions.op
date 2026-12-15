@@ -1,0 +1,15 @@
+// Regions: dynamic allocation with a single owner and a single release.
+fn! fill(mut reg: Region, n: usize): mut []i32 in reg {
+    return alloc_slice(mut reg, n, 2)
+}
+
+fn! main(): u8 {
+    var reg = new_region()
+    val counter = alloc(mut reg, 40)
+    counter.* += 1
+    val cells = fill(mut reg, 4)
+    cells[3] = 1
+    val result = counter.* + cells[0] + cells[3] - 41
+    free_region(move reg)
+    return result wrap to u8
+}

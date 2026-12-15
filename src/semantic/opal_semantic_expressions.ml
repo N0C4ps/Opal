@@ -45,6 +45,82 @@ let install (ctx : Opal_semantic_context.t) =
   let compile_time_argument = Opal_semantic_constants.compile_time_argument ctx in
   let expand_known_constants = Opal_semantic_constants.expand_known_constants ctx in
   let expression_span = Opal_semantic_syntax.expression_span in
+  (* The region operations are built-in functions: a synthetic signature lets the ordinary call
+     checks cover arity, argument modes ([mut], [move]), place rules and effects. *)
+  let region_builtin name span =
+    let new_variable = fresh in
+    let open Opal_types in
+    let usize = Primitive Usize and region = Primitive Region in
+    let spec =
+      match name with
+      | "new_region" -> Some ([], region)
+      | "new_region_with_capacity" -> Some ([ ("bytes", false, false, usize) ], region)
+      | "new_region_from_buffer" ->
+          Some ([ ("buffer", false, false, Slice_term (true, Primitive (Unsigned 8))) ], region)
+      | "reset_region" -> Some ([ ("reg", true, false, region) ], Primitive Void)
+      | "free_region" -> Some ([ ("reg", false, true, region) ], Primitive Void)
+      | "alloc" ->
+          let value = Variable (new_variable ()) in
+          Some ([ ("reg", true, false, region); ("value", false, false, value) ], View_term (true, value))
+      | "alloc_slice" ->
+          let value = Variable (new_variable ()) in
+          Some
+            ( [ ("reg", true, false, region); ("count", false, false, usize); ("value", false, false, value) ],
+              Slice_term (true, value) )
+      | _ -> None
+    in
+    Option.map
+      (fun (parameters, result) ->
+        if
+          (name = "new_region" || name = "new_region_with_capacity")
+          && ctx.target <> Opal_target.Hosted
+        then
+          report ~code:"S0092" ~span
+            ~notes:[ "build the region over a buffer with new_region_from_buffer" ]
+            (Printf.sprintf "'%s' needs a heap and is available only on hosted targets" name);
+        let bind term =
+          let variable = new_variable () in
+          ignore (unify (Variable variable) term);
+          variable
+        in
+        let symbol =
+          "opal.region."
+          ^
+          match name with
+          | "new_region" -> "new"
+          | "new_region_with_capacity" -> "with_capacity"
+          | "new_region_from_buffer" -> "from_buffer"
+          | "reset_region" -> "reset"
+          | "free_region" -> "free"
+          | "alloc_slice" -> "alloc_slice"
+          | other -> other
+        in
+        {
+          declaration =
+            {
+              name;
+              symbol_name = symbol;
+              parent_path = [];
+              name_span = span;
+              permission = General_effects;
+              parameters =
+                List.map
+                  (fun (pname, mutable_parameter, move_parameter, _) ->
+                    { name = pname; typ = None; mutable_parameter; move_parameter; span })
+                  parameters;
+              return_type = None;
+              return_region = None;
+              body = [];
+              documentation = [];
+              span;
+            };
+          parameter_types = Array.of_list (List.map (fun (_, _, _, term) -> bind term) parameters);
+          return_type = bind result;
+          captured_constants = [];
+          forbidden_captures = [];
+        })
+      spec
+  in
   let rec expression caller environment expr =
     let inferred =
       match expr with
@@ -517,7 +593,11 @@ let install (ctx : Opal_semantic_context.t) =
           let argument_types =
             List.map (fun (_, value) -> expression caller environment value) arguments
           in
-          match resolve_signature caller name with
+          match
+            (match resolve_signature caller name with
+            | Some callee -> Some callee
+            | None -> region_builtin name span)
+          with
           | None ->
               report ~code:"S0011" ~span (Printf.sprintf "call to unknown function '%s'" name);
               Opal_types.Primitive (Signed 32)

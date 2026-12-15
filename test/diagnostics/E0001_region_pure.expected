@@ -1,0 +1,7 @@
+E0001_region_pure.op:2:12: error[E0001]: pure function 'make' cannot call effectful function 'alloc'
+  --> E0001_region_pure.op:2:12
+   |
+2 |     return alloc(mut reg, 1)
+   |            ^^^^^^^^^^^^^^^^^
+opc: 1 error, 0 warnings
+exit: 1

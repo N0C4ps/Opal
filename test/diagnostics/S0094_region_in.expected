@@ -1,0 +1,7 @@
+S0094_region_in.op:1:52: error[S0094]: 'in other' does not name a parameter of 'first'
+  --> S0094_region_in.op:1:52
+   |
+1 | fn! first(mut reg: Region, n: usize): mut []i32 in other {
+   |                                                    ^^^^^
+opc: 1 error, 0 warnings
+exit: 1

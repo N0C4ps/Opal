@@ -148,6 +148,7 @@ let () =
         typed_permission = Opal_ast.General_effects;
         typed_parameters = [];
         typed_return_type = Opal_ast.Unsigned 8;
+        typed_return_in = None;
         typed_body = body;
         typed_documentation = [];
         typed_span = span;

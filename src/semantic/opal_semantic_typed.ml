@@ -469,6 +469,16 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                 })
               info.declaration.parameters;
           typed_return_type = resolve info.return_type;
+          typed_return_in =
+            (match info.declaration.return_region with
+            | None -> None
+            | Some (name, _) ->
+                let rec find index = function
+                  | [] -> None
+                  | (p : Opal_ast.parameter) :: rest ->
+                      if p.name = name then Some index else find (index + 1) rest
+                in
+                find 0 info.declaration.parameters);
           typed_body = typed_statements info.declaration.body;
           typed_documentation = info.declaration.documentation;
           typed_span = info.declaration.span;

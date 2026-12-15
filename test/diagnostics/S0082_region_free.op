@@ -1,0 +1,6 @@
+fn! main(): u8 {
+    var reg = new_region()
+    val cell = alloc(mut reg, 5)
+    free_region(move reg)
+    return cell.*
+}

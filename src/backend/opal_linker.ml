@@ -345,7 +345,7 @@ let target_profile = function
       Some
         (profile ~script:(Some arm_linker_script)
            ~clang_args:
-             [ "--target=aarch64-none-elf"; "-march=armv8-a"; "-nostdlib"; "-fuse-ld=lld" ]
+             [ "--target=aarch64-none-elf"; "-march=armv8-a"; "-mstrict-align"; "-nostdlib"; "-fuse-ld=lld" ]
            ~startup:aarch64_startup ~qemu:"qemu-system-aarch64"
            ~qemu_args:
              [

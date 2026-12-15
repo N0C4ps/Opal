@@ -1,0 +1,18 @@
+S0093_region_data.op:3:9: warning[W0002]: var 'x' is never reassigned; consider val
+  --> S0093_region_data.op:3:9
+   |
+3 |     var x: i32 = 1
+   |         ^
+S0093_region_data.op:4:9: warning[W0001]: 'a' is never used
+  --> S0093_region_data.op:4:9
+   |
+4 |     val a = alloc(mut reg, view x)
+   |         ^
+S0093_region_data.op:4:13: error[S0093]: a value of type view i32 cannot be allocated in a region
+  --> S0093_region_data.op:4:13
+   |
+4 |     val a = alloc(mut reg, view x)
+   |             ^^^^^^^^^^^^^^^^^^^^^^
+  = note: a region holds plain data only: numbers, tuples and arrays of them; a view, a slice or a Region could outlive what it points to
+opc: 1 error, 2 warnings
+exit: 1

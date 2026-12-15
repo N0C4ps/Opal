@@ -48,7 +48,12 @@ let rec type_of = function
 
 (* The storage a slice of [base] points into: a root variable, with the constant range
    when it is known. *)
-type origin = { root : int; fields : int list; range : (int * int) option }
+type origin = {
+  root : int;
+  fields : int list;
+  range : (int * int) option;
+  region : bool; (* storage handed out by a region: separate allocations never overlap *)
+}
 
 (* The state at one program point: the region and origins of each slice-carrying variable. *)
 type state = {
@@ -106,6 +111,7 @@ type event = {
   locs : origin list;
   actor : int option; (* the borrow variable the access goes through *)
   write : bool;
+  shared : bool; (* an allocation: borrows its region without excluding other allocations *)
   span : Opal_span.t;
 }
 
@@ -120,7 +126,7 @@ type holder = {
   mutable uses : (int * (int * int) list) list;
 }
 
-let analyze_function
+let analyze_function ~(bound : string -> int option)
     ~(report : code:string -> span:Opal_span.t -> notes:string list -> string -> unit)
     (fn : typed_function_decl) =
   let scope = { depth = Hashtbl.create 16 } in
@@ -215,10 +221,15 @@ let analyze_function
           | Some id -> rank_of_variable id
           | None -> caller_region
         else static_region
-    | Typed_call (_, arguments, _, _) ->
+    | Typed_call (callee, arguments, _, _) ->
+        (* The argument named by [in] is the region the result lives in. *)
+        let owner = bound callee in
         List.fold_left
-          (fun rank (a : typed_call_argument) -> max rank (region a.typed_argument_value))
-          static_region arguments
+          (fun rank (i, (a : typed_call_argument)) ->
+            let value = a.typed_argument_value in
+            max rank (if owner = Some i then place_region value else region value))
+          static_region
+          (List.mapi (fun i a -> (i, a)) arguments)
     | Typed_tuple (elements, _, _) | Typed_array (elements, _, _) ->
         List.fold_left (fun rank e -> max rank (region e)) static_region elements
     | Typed_array_repeat (value, _, _, _) -> region value
@@ -248,12 +259,12 @@ let analyze_function
                       Option.map (fun n -> if slice_inclusive then n + 1 else n) (constant_value e)
                 in
                 let range = match (low, high) with Some a, Some b -> Some (a, b) | _ -> None in
-                [ { root = root_id root; fields; range } ]
+                [ { root = root_id root; fields; range; region = false } ]
             | None -> [])
         | _ -> [])
     | Typed_view { view_operand; _ } -> (
         match place_loc view_operand with
-        | Some (root, fields) -> [ { root = root_id root; fields; range = None } ]
+        | Some (root, fields) -> [ { root = root_id root; fields; range = None; region = false } ]
         | None -> [])
     | Typed_deref (inner, _, _) -> origins_of inner
     | Typed_move (inner, _) -> origins_of inner
@@ -261,10 +272,10 @@ let analyze_function
         if carries_slice t then Option.value ~default:[] (Hashtbl.find_opt !current.views id)
         else []
     | Typed_parameter (name, t, _) ->
-        if carries_slice t then [ { root = parameter_origin_root name; fields = []; range = None } ] else []
-    | Typed_call (_, arguments, result, _) ->
+        if carries_slice t then [ { root = parameter_origin_root name; fields = []; range = None; region = false } ] else []
+    | Typed_call (callee, arguments, result, _) ->
         List.concat_map
-          (fun (a : typed_call_argument) ->
+          (fun (i, (a : typed_call_argument)) ->
             let value = a.typed_argument_value in
             (* A borrow returned from a call borrows what the call received as [mut]. *)
             let from_place =
@@ -272,17 +283,21 @@ let analyze_function
               then
                 match (type_of value, place_loc value) with
                 | (View _ | Slice _), _ | _, None -> []
-                | _, Some (root, fields) -> [ { root = root_id root; fields; range = None } ]
+                | _, Some (root, fields) ->
+                    [ { root = root_id root; fields; range = None; region = bound callee = Some i } ]
               else []
             in
             from_place @ origins_of value)
-          arguments
+          (List.mapi (fun i a -> (i, a)) arguments)
     | Typed_tuple (elements, _, _) | Typed_array (elements, _, _) ->
         List.concat_map origins_of elements
     | Typed_convert (_, inner, _, _) -> origins_of inner
     | _ -> []
   in
   let overlap a b =
+    (* Two allocations from one region are different storage. *)
+    if a.region && b.region then false
+    else
     let rec prefix x y =
       match (x, y) with [], _ | _, [] -> true | i :: xs, j :: ys -> i = j && prefix xs ys
     in
@@ -307,8 +322,8 @@ let analyze_function
   in
   let is_borrow_type = function View _ | Slice _ -> true | _ -> false in
   let is_mut_borrow = function View (true, _) | Slice (true, _) -> true | _ -> false in
-  let access ?(write = false) ~actor span locs =
-    events := { t = tick (); path = !branch_path; locs; actor; write; span } :: !events
+  let access ?(write = false) ?(shared = false) ~actor span locs =
+    events := { t = tick (); path = !branch_path; locs; actor; write; shared; span } :: !events
   in
   let latest id = match Hashtbl.find_opt holders id with Some { contents = h :: _ } -> Some h | _ -> None in
   let use_holder ?(write = false) span id =
@@ -363,7 +378,8 @@ let analyze_function
                     match e.actor with Some a -> List.mem h.id (ancestors a) | None -> false
                   in
                   if
-                    (h.mutable_borrow || e.write)
+                    (not e.shared)
+                    && (h.mutable_borrow || e.write)
                     && (not through_borrow)
                     && e.t > h.def_time
                     && (not (exclusive e.path h.def_path))
@@ -426,17 +442,23 @@ let analyze_function
   let rec walk_expression ~final depth expr =
     let again = walk_expression ~final depth in
     match expr with
-    | Typed_call (_, arguments, _, span) ->
-        List.iter (fun (a : typed_call_argument) -> again a.typed_argument_value) arguments;
+    | Typed_call (callee, arguments, _, span) ->
+        List.iteri
+          (fun i (a : typed_call_argument) ->
+            (* The region an allocation is made in is named, not read or written. *)
+            match a.typed_argument_value with
+            | Typed_local _ when bound callee = Some i -> ()
+            | value -> again value)
+          arguments;
         if final then
-          List.iter
-            (fun (a : typed_call_argument) ->
+          List.iteri
+            (fun i (a : typed_call_argument) ->
               let value = a.typed_argument_value in
               if a.typed_argument_mutable && not (is_borrow_type (type_of value)) then
                 match place_loc value with
                 | Some (root, fields) when not (has_deref value) ->
-                    access ~write:true ~actor:None span
-                      [ { root = root_id root; fields; range = None } ]
+                    access ~write:true ~shared:(bound callee = Some i) ~actor:None span
+                      [ { root = root_id root; fields; range = None; region = false } ]
                 | _ -> ())
             arguments;
         if final then begin
@@ -449,6 +471,9 @@ let analyze_function
                 check_iteration_write span written)
               arguments
         end
+    | Typed_move (Typed_local (id, _, t, span), _) when final && not (is_borrow_type t) ->
+        (* Moving a variable ends it: nothing derived from it may still be in use. *)
+        access ~write:true ~actor:None span [ { root = id; fields = []; range = None; region = false } ]
     | (Typed_view { view_type = View (true, _); view_operand = place; _ } as creation)
       when final ->
         again place;
@@ -467,7 +492,7 @@ let analyze_function
         | _ -> ())
     | Typed_tuple_element (_, _, _, span) as chain when final && field_chain chain <> None ->
         let id, fields = Option.get (field_chain chain) in
-        access ~actor:None span [ { root = id; fields; range = None } ]
+        access ~actor:None span [ { root = id; fields; range = None; region = false } ]
     | Typed_unary_negate (e, _, _)
     | Typed_unary (_, e, _, _)
     | Typed_convert (_, e, _, _)
@@ -487,13 +512,13 @@ let analyze_function
             (fun n -> (n, n + 1))
             (match position with Typed_integer _ -> constant_value position | _ -> None)
         in
-        access ~actor:None span [ { root = id; fields = []; range } ]
+        access ~actor:None span [ { root = id; fields = []; range; region = false } ]
     | Typed_local (id, _, t, span) when final ->
         if is_borrow_type t then use_holder span id
-        else access ~actor:None span [ { root = id; fields = []; range = None } ]
+        else access ~actor:None span [ { root = id; fields = []; range = None; region = false } ]
     | Typed_parameter (name, t, span) when final && not (is_borrow_type t) ->
         access ~actor:None span
-          [ { root = parameter_origin_root name; fields = []; range = None } ]
+          [ { root = parameter_origin_root name; fields = []; range = None; region = false } ]
     | Typed_binary (a, _, b, _, _) | Typed_index (a, b, _, _) ->
         again a;
         again b
@@ -624,7 +649,7 @@ let analyze_function
               | _ -> None
             in
             access ~write:true ~actor:None a.target_span
-              [ { root = a.target_id; fields; range } ]
+              [ { root = a.target_id; fields; range; region = false } ]
         end;
         if final && !iterating <> [] then
           check_iteration_write a.target_span
@@ -662,7 +687,7 @@ let analyze_function
           | Typed_slice_length (e, _) -> origins_of e
           | Typed_array_length (e, _, _) -> (
               match place_loc e with
-              | Some (root, fields) -> [ { root = root_id root; fields; range = None } ]
+              | Some (root, fields) -> [ { root = root_id root; fields; range = None; region = false } ]
               | None -> [])
           | _ -> [])
       | _ -> []
@@ -705,5 +730,13 @@ let check (program : typed_program) =
     diagnostics := Opal_diagnostic.error ~code ?span ?notes message :: !diagnostics
   in
   let report ~code ~span ~notes message = report ~code ~span ~notes message in
-  List.iter (analyze_function ~report) program.typed_functions;
+  let bound_table = Hashtbl.create 8 in
+  Hashtbl.replace bound_table "opal.region.alloc" 0;
+  Hashtbl.replace bound_table "opal.region.alloc_slice" 0;
+  List.iter
+    (fun (f : typed_function_decl) ->
+      Option.iter (Hashtbl.replace bound_table f.typed_name) f.typed_return_in)
+    program.typed_functions;
+  let bound name = Hashtbl.find_opt bound_table name in
+  List.iter (analyze_function ~bound ~report) program.typed_functions;
   List.rev !diagnostics

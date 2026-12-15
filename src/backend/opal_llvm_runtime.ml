@@ -163,3 +163,249 @@ let debug_format_constants formats =
            (Opal_llvm_text.c_string text)))
     (List.rev formats.order);
   Buffer.contents buffer
+
+(* ---- Regions: the arena allocator behind [Region] ----
+
+   A region is a header { cur, end, chain, growable, first_end } followed by its first block.
+   Allocation bumps [cur]. A hosted region that runs out chains a new block (a large request
+   gets a block of its own); one built over a caller buffer cannot grow and traps instead.
+   Everything is internal LLVM text so every target, hosted or freestanding, shares it.
+   [$W] is the pointer-sized integer type, [$B] its size in bytes and [$H] the header size. *)
+let region_template =
+  {|%opal.region = type { ptr, ptr, ptr, $W, ptr }
+
+define internal ptr @opal.region.from_buffer(ptr %base, $W %length) {
+entry:
+  %base.int = ptrtoint ptr %base to $W
+  %plus = add $W %base.int, $BM
+  %up = and $W %plus, $BI
+  %delta = sub $W %up, %base.int
+  %reg = getelementptr i8, ptr %base, $W %delta
+  %need = add $W %delta, $H
+  %short = icmp ult $W %length, %need
+  br i1 %short, label %fail, label %ready
+fail:
+  call void @llvm.trap()
+  unreachable
+ready:
+  %start = getelementptr i8, ptr %reg, $W $H
+  %end = getelementptr i8, ptr %base, $W %length
+  %cur.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 0
+  %end.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 1
+  %chain.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 2
+  %growable.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 3
+  %first.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 4
+  store ptr %start, ptr %cur.slot
+  store ptr %end, ptr %end.slot
+  store ptr null, ptr %chain.slot
+  store $W 0, ptr %growable.slot
+  store ptr %end, ptr %first.slot
+  ret ptr %reg
+}
+
+define internal void @opal.region.reset(ptr %reg) {
+entry:
+$RELEASE_CALL  %cur.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 0
+  %end.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 1
+  %first.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 4
+  %start = getelementptr i8, ptr %reg, $W $H
+  %first = load ptr, ptr %first.slot
+  store ptr %start, ptr %cur.slot
+  store ptr %first, ptr %end.slot
+  ret void
+}
+
+$HOSTED
+define internal ptr @opal.region.alloc(ptr %reg, $W %size, $W %align) {
+entry:
+  %empty = icmp eq $W %size, 0
+  br i1 %empty, label %zero, label %sized
+zero:
+  %dangling = inttoptr $W %align to ptr
+  ret ptr %dangling
+fail:
+  call void @llvm.trap()
+  unreachable
+sized:
+  %cur.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 0
+  %end.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 1
+  %cur = load ptr, ptr %cur.slot
+  %end = load ptr, ptr %end.slot
+  %cur.int = ptrtoint ptr %cur to $W
+  %mask = sub $W %align, 1
+  %inverse = xor $W %mask, -1
+  %plus = add $W %cur.int, %mask
+  %up = and $W %plus, %inverse
+  %end.int = ptrtoint ptr %end to $W
+  %no.wrap = icmp uge $W %up, %cur.int
+  %inside = icmp ule $W %up, %end.int
+  %room = sub $W %end.int, %up
+  %enough = icmp ule $W %size, %room
+  %both = and i1 %no.wrap, %inside
+  %fits = and i1 %both, %enough
+  br i1 %fits, label %fast, label %slow
+fast:
+  %delta = sub $W %up, %cur.int
+  %aligned = getelementptr i8, ptr %cur, $W %delta
+  %after = getelementptr i8, ptr %aligned, $W %size
+  store ptr %after, ptr %cur.slot
+  ret ptr %aligned
+$SLOW}
+|}
+
+let region_hosted_template =
+  {|declare ptr @malloc($W)
+declare void @free(ptr)
+
+define internal void @opal.region.release(ptr %reg) {
+entry:
+  %chain.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 2
+  br label %head
+head:
+  %block = load ptr, ptr %chain.slot
+  %done = icmp eq ptr %block, null
+  br i1 %done, label %exit, label %body
+body:
+  %next = load ptr, ptr %block
+  store ptr %next, ptr %chain.slot
+  call void @free(ptr %block)
+  br label %head
+exit:
+  ret void
+}
+
+define internal ptr @opal.region.with_capacity($W %capacity) {
+entry:
+  %total = add $W %capacity, $H
+  %wrapped = icmp ult $W %total, %capacity
+  br i1 %wrapped, label %fail, label %reserve
+fail:
+  call void @llvm.trap()
+  unreachable
+reserve:
+  %reg = call ptr @malloc($W %total)
+  %missing = icmp eq ptr %reg, null
+  br i1 %missing, label %fail, label %ready
+ready:
+  %start = getelementptr i8, ptr %reg, $W $H
+  %end = getelementptr i8, ptr %reg, $W %total
+  %cur.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 0
+  %end.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 1
+  %chain.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 2
+  %growable.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 3
+  %first.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 4
+  store ptr %start, ptr %cur.slot
+  store ptr %end, ptr %end.slot
+  store ptr null, ptr %chain.slot
+  store $W 1, ptr %growable.slot
+  store ptr %end, ptr %first.slot
+  ret ptr %reg
+}
+
+define internal ptr @opal.region.new() {
+entry:
+  %reg = call ptr @opal.region.with_capacity($W 65536)
+  ret ptr %reg
+}
+
+define internal void @opal.region.free(ptr %reg) {
+entry:
+  %growable.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 3
+  %growable = load $W, ptr %growable.slot
+  %owned = icmp ne $W %growable, 0
+  br i1 %owned, label %release, label %done
+release:
+  call void @opal.region.release(ptr %reg)
+  call void @free(ptr %reg)
+  br label %done
+done:
+  ret void
+}
+
+|}
+
+let region_freestanding_template =
+  {|define internal void @opal.region.free(ptr %reg) {
+entry:
+  ret void
+}
+
+|}
+
+let region_slow_hosted =
+  {|slow:
+  %growable.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 3
+  %growable = load $W, ptr %growable.slot
+  %can.grow = icmp ne $W %growable, 0
+  br i1 %can.grow, label %grow, label %fail
+grow:
+  %big = icmp ugt $W %size, 32768
+  %body = select i1 %big, $W %size, $W 65536
+  %need0 = add $W %body, %align
+  %need = add $W %need0, $B
+  %wrapped = icmp ult $W %need, %size
+  br i1 %wrapped, label %fail, label %reserve
+reserve:
+  %block = call ptr @malloc($W %need)
+  %missing = icmp eq ptr %block, null
+  br i1 %missing, label %fail, label %link
+link:
+  %chain.slot = getelementptr %opal.region, ptr %reg, i32 0, i32 2
+  %old.chain = load ptr, ptr %chain.slot
+  store ptr %old.chain, ptr %block
+  store ptr %block, ptr %chain.slot
+  %data = getelementptr i8, ptr %block, $W $B
+  %data.int = ptrtoint ptr %data to $W
+  %data.plus = add $W %data.int, %mask
+  %data.up = and $W %data.plus, %inverse
+  %data.delta = sub $W %data.up, %data.int
+  %block.aligned = getelementptr i8, ptr %data, $W %data.delta
+  %block.after = getelementptr i8, ptr %block.aligned, $W %size
+  br i1 %big, label %dedicated, label %fresh
+fresh:
+  store ptr %block.after, ptr %cur.slot
+  %block.end = getelementptr i8, ptr %block, $W %need
+  store ptr %block.end, ptr %end.slot
+  ret ptr %block.aligned
+dedicated:
+  ret ptr %block.aligned
+|}
+
+let region_slow_freestanding = "slow:\n  br label %fail\n"
+
+let region_runtime ~bits ~hosted =
+  let word = bits / 8 in
+  let replace_one text key value =
+    let n = String.length key in
+    let buffer = Buffer.create (String.length text) in
+    let i = ref 0 in
+    while !i < String.length text do
+      if !i + n <= String.length text && String.sub text !i n = key then begin
+        Buffer.add_string buffer value;
+        i := !i + n
+      end
+      else begin
+        Buffer.add_char buffer text.[!i];
+        incr i
+      end
+    done;
+    Buffer.contents buffer
+  in
+  let replace text pairs =
+    List.fold_left (fun text (key, value) -> replace_one text key value) text pairs
+  in
+  let pairs =
+    [
+      ("$RELEASE_CALL", if hosted then "  call void @opal.region.release(ptr %reg)\n" else "");
+      ("$HOSTED", if hosted then region_hosted_template else region_freestanding_template);
+      ("$SLOW", if hosted then region_slow_hosted else region_slow_freestanding);
+      ("$BM", string_of_int (word - 1));
+      ("$BI", string_of_int (-word));
+      ("$B", string_of_int word);
+      ("$H", Printf.sprintf "ptrtoint (ptr getelementptr (%%opal.region, ptr null, i32 1) to i%d)" bits);
+      ("$W", Printf.sprintf "i%d" bits);
+    ]
+  in
+  (* Longer keys first, and nested templates are expanded before the outer text is scanned. *)
+  let expanded = replace region_template pairs in
+  replace expanded pairs

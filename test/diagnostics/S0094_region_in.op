@@ -1,0 +1,5 @@
+fn! first(mut reg: Region, n: usize): mut []i32 in other {
+    return alloc_slice(mut reg, n, 0)
+}
+
+fn! main(): u8 { return 0 }

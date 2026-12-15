@@ -60,6 +60,7 @@ type value_type =
   | Bool
   | Char
   | Void
+  | Region
   | Tuple of value_type list
   | Array of int * value_type
   (* [[]T] when false, [mut []T] when true: a view of contiguous elements. *)
@@ -219,6 +220,7 @@ and function_decl = {
   permission : effect_permission;
   parameters : parameter list;
   return_type : value_type option;
+  return_region : (string * Opal_span.t) option; (* [in reg]: the parameter that owns the result *)
   body : statement list;
   documentation : string list;
   span : Opal_span.t;
@@ -349,6 +351,7 @@ type typed_function_decl = {
   typed_permission : effect_permission;
   typed_parameters : typed_parameter list;
   typed_return_type : value_type;
+  typed_return_in : int option; (* index of the parameter named by [in] *)
   typed_body : typed_statement list;
   typed_documentation : string list;
   typed_span : Opal_span.t;

@@ -1,0 +1,7 @@
+fn! main(): u8 {
+    var reg = new_region()
+    var x: i32 = 1
+    val a = alloc(mut reg, view x)
+    free_region(move reg)
+    return 0
+}

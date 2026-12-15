@@ -13,6 +13,7 @@ module Id_set = Set.Make (Int)
 type category = Copy | Affine | Linear
 
 let rec category = function
+  | Region -> Linear
   | View (true, _) | Slice (true, _) -> Affine
   | Tuple elements -> List.fold_left (fun worst t -> max_category worst (category t)) Copy elements
   | Array (_, element) -> category element
@@ -20,6 +21,13 @@ let rec category = function
 
 and max_category a b =
   match (a, b) with Linear, _ | _, Linear -> Linear | Affine, _ | _, Affine -> Affine | _ -> Copy
+
+(* Data that may live in a region: no view, slice or region inside. *)
+let rec plain = function
+  | View _ | Slice _ | Region -> false
+  | Tuple elements -> List.for_all plain elements
+  | Array (_, element) -> plain element
+  | _ -> true
 
 let rec type_of = function
   | Typed_integer (_, t)
@@ -160,7 +168,19 @@ let analyze_function ~(category : value_type -> category)
             report ~code:"S0087" ~span
               ~notes:[ "a value is moved as a whole variable, never by parts" ]
               "only a whole variable can be moved")
-    | Typed_call (_, arguments, _, _) ->
+    | Typed_call (callee, arguments, result, span) ->
+        (match (callee, result) with
+        | ("opal.region.alloc" | "opal.region.alloc_slice"), (View (_, stored) | Slice (_, stored))
+          when not (plain stored) ->
+            report ~code:"S0093" ~span
+              ~notes:
+                [
+                  "a region holds plain data only: numbers, tuples and arrays of them; a view, a \
+                   slice or a Region could outlive what it points to";
+                ]
+              (Printf.sprintf "a value of type %s cannot be allocated in a region"
+                 (Opal_integer.type_to_string stored))
+        | _ -> ());
         List.iter (fun (a : typed_call_argument) -> walk ~consume:false a.typed_argument_value) arguments
     | Typed_tuple (elements, _, _) | Typed_array (elements, _, _) -> List.iter (walk ~consume:true) elements
     | Typed_debug_print (_, arguments, _) -> List.iter value arguments

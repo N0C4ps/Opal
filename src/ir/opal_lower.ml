@@ -9,6 +9,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Bool -> Opal_ir.Bool
     | Opal_ast.Char -> Opal_ir.Char
     | Opal_ast.Void -> Opal_ir.Void
+    | Opal_ast.Region -> Opal_ir.Region
     | Opal_ast.Tuple elements -> Opal_ir.Tuple (List.map value_type elements)
     | Opal_ast.Array (length, element) -> Opal_ir.Array (length, value_type element)
     | Opal_ast.Slice (_, element) ->
@@ -72,6 +73,33 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
         Opal_ir.Parameter { name; typ = value_type typ; span }
     | Opal_ast.Typed_local (id, name, typ, span) ->
         Opal_ir.Local_variable { id; name; typ = value_type typ; span }
+    | Opal_ast.Typed_call (callee, arguments, typ, span)
+      when String.length callee > 12 && String.sub callee 0 12 = "opal.region." ->
+        let op =
+          match callee with
+          | "opal.region.new" -> Opal_ir.Region_new
+          | "opal.region.with_capacity" -> Opal_ir.Region_with_capacity
+          | "opal.region.from_buffer" -> Opal_ir.Region_from_buffer
+          | "opal.region.reset" -> Opal_ir.Region_reset
+          | "opal.region.free" -> Opal_ir.Region_free
+          | "opal.region.alloc" -> Opal_ir.Region_alloc
+          | "opal.region.alloc_slice" -> Opal_ir.Region_alloc_slice
+          | other -> invalid_arg ("unknown region operation " ^ other)
+        in
+        Opal_ir.Region_op
+          {
+            op;
+            arguments =
+              List.map
+                (fun argument ->
+                  {
+                    Opal_ir.mutable_argument = argument.Opal_ast.typed_argument_mutable;
+                    value = expression argument.typed_argument_value;
+                  })
+                arguments;
+            typ = value_type typ;
+            span;
+          }
     | Opal_ast.Typed_call (callee, arguments, typ, span) ->
         Opal_ir.Call
           {

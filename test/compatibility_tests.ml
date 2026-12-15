@@ -144,6 +144,12 @@ let source_for path expected =
         take_view(move b) var y: i32 = 5 var c = mut view x c = mut view y take_view(move c) c = \
         mut view x take_view(move c) var p: i32 = 1 var q: i32 = 2 val pv = mut view p val qv = mut view q \
         rebind(move pv, qv) return x == 3 and y == 6 and p == 2 and q == 12 }\n\
+        fn! region_fill(mut reg: Region, n: usize): mut []i32 in reg { return alloc_slice(mut reg, n, 3) }\n\
+        fn! region_probe(): bool { var memory: [512]u8 = [0 repeat 512] var reg = \
+        new_region_from_buffer(mut memory[..]) val cell = alloc(mut reg, 5) cell.* += 1 val xs = \
+        region_fill(mut reg, 10) xs[9] = 4 val ok = cell.* == 6 and xs.len == 10 and xs[0] + xs[9] == 7 \
+        reset_region(mut reg) val again = alloc(mut reg, (1, 2)) val fine = again.*.1 == 2 \
+        free_region(move reg) return ok and fine }\n\
         fn view_probe(): bool { var x: i32 = 1 var pair: (i32, u8) = (2, 3) var grid: [2]u8 = \
         [4, 5] val m = mut view x bump_view(m) m.* += 10 val c = cell(mut pair) c.* = 20 val g = \
         mut view grid g.*[1] = 9 val k = view VIEW_K return read_view(view x) == 12 and pair.0 == \
@@ -151,7 +157,7 @@ let source_for path expected =
         const LOOP_CHECK: bool = loop_sum() == 43\n\
         fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
         true } break give false } if found and conversion_probe() and arithmetic_probe() and \
-        tuple_probe() and array_probe() and slice_probe() and view_probe() and move_probe() and defer_probe() and nested_probe() { var output: u8 = 0 \
+        tuple_probe() and array_probe() and slice_probe() and view_probe() and move_probe() and defer_probe() and region_probe() and nested_probe() { var output: u8 = 0 \
         while output < %d { output += 1 } return output } return 1 }\n"
        expected)
 

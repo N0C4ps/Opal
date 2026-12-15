@@ -1,0 +1,5 @@
+fn make(mut reg: Region): mut view i32 {
+    return alloc(mut reg, 1)
+}
+
+fn! main(): u8 { return 0 }

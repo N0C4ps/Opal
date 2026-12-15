@@ -9,6 +9,7 @@ type value_type =
   | Bool
   | Char
   | Void
+  | Region
   | Tuple of value_type list
   | Array of int * value_type
   | Slice of bool * value_type
@@ -105,7 +106,22 @@ type expression =
     }
   | Slice_length of { slice : expression; span : Opal_span.t }
   | View_make of { place : expression; typ : value_type; span : Opal_span.t }
+  | Region_op of {
+      op : region_op;
+      arguments : call_argument list;
+      typ : value_type;
+      span : Opal_span.t;
+    }
   | Deref of { view : expression; typ : value_type; span : Opal_span.t }
+
+and region_op =
+  | Region_new
+  | Region_with_capacity
+  | Region_from_buffer
+  | Region_reset
+  | Region_free
+  | Region_alloc
+  | Region_alloc_slice
 
 and conditional_branch = {
   condition : expression option;
@@ -217,6 +233,7 @@ let expression_type = function
   | Array_index { typ; _ }
   | Slice_make { typ; _ }
   | View_make { typ; _ }
+  | Region_op { typ; _ }
   | Deref { typ; _ }
   | Binary { typ; _ } ->
       typ
@@ -239,6 +256,7 @@ let rec value_type_name = function
   | Bool -> "bool"
   | Char -> "char"
   | Void -> "void"
+  | Region -> "Region"
   | Tuple types -> "(" ^ String.concat ", " (List.map value_type_name types) ^ ")"
   | Array (length, element) -> "[" ^ string_of_int length ^ "]" ^ value_type_name element
   | Slice (mutable_view, element) ->
@@ -263,6 +281,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
     | Array (length, element) -> length >= 0 && valid_type element
     | Slice (_, element) -> valid_type element
     | View (_, target) -> valid_type target
+    | Region -> true
     | typ -> valid_integer typ || valid_float typ || typ = Bool || typ = Char
   in
   let rec supports_equality = function
@@ -591,6 +610,23 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         match expression_type slice with
         | Slice _ -> ()
         | _ -> error "slice length of a non-slice value")
+    | Region_op { op; arguments; typ; _ } -> (
+        List.iter (fun argument -> verify_expr fn parameters locals argument.value) arguments;
+        let types = List.map (fun argument -> expression_type argument.value) arguments in
+        let mutable_modes = List.map (fun argument -> argument.mutable_argument) arguments in
+        if fn.permission = Pure then error "pure IR function uses a region";
+        let shape ok = if not ok then error "IR region operation has the wrong arguments" in
+        match (op, types, mutable_modes) with
+        | Region_new, [], _ -> shape (typ = Region)
+        | Region_with_capacity, [ Usize ], _ -> shape (typ = Region)
+        | Region_from_buffer, [ Slice (_, Unsigned 8) ], _ -> shape (typ = Region)
+        | Region_reset, [ Region ], [ true ] -> shape (typ = Void)
+        | Region_free, [ Region ], [ false ] -> shape (typ = Void)
+        | Region_alloc, [ Region; value ], [ true; false ] ->
+            shape (valid_type value && typ = View (false, value))
+        | Region_alloc_slice, [ Region; Usize; value ], [ true; false; false ] ->
+            shape (valid_type value && typ = Slice (false, value))
+        | _ -> shape false)
     | View_make { place; typ; _ } -> (
         verify_expr fn parameters locals place;
         match typ with
@@ -689,7 +725,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
                   if typ <> fn.result then
                     error ("return type mismatch in IR function '" ^ fn.name ^ "'"));
               terminated := true
-          | Expression (((Call _ | Debug_print _) as value), _) ->
+          | Expression (((Call _ | Debug_print _ | Region_op _) as value), _) ->
               verify_expr fn parameters locals value
           | Expression (_, _) ->
               error ("non-void expression used as a statement in IR function '" ^ fn.name ^ "'")
@@ -957,6 +993,7 @@ let rec string_of_primitive_type = function
   | Bool -> "bool"
   | Char -> "char"
   | Void -> "void"
+  | Region -> "Region"
   | Tuple types -> "(" ^ String.concat ", " (List.map string_of_primitive_type types) ^ ")"
   | Array (length, element) -> "[" ^ string_of_int length ^ "]" ^ string_of_primitive_type element
   | Slice (mutable_view, element) ->

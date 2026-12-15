@@ -105,6 +105,7 @@ let parse (tokens : Opal_token.t list) =
       "bool";
       "char";
       "void";
+      "Region";
       "repeat";
       "view";
       "move";
@@ -133,6 +134,7 @@ let parse (tokens : Opal_token.t list) =
     | { kind = Word "bool"; _ } -> Bool
     | { kind = Word "char"; _ } -> Char
     | { kind = Word "void"; _ } -> Void
+    | { kind = Word "Region"; _ } -> Region
     | { kind = Symbol "("; span } -> (
         if kind () = Symbol ")" then
           fail_at ~code:"P0070" span
@@ -1356,6 +1358,15 @@ let parse (tokens : Opal_token.t list) =
     let parameters = parameters [] in
     ignore (expect_symbol ")");
     let return_type = if accept_symbol ":" <> None then Some (value_type ()) else None in
+    let return_region =
+      match kind () with
+      | Word "in" ->
+          ignore (take ());
+          let token = current () in
+          let name = identifier () in
+          Some (name, token.span)
+      | _ -> None
+    in
     let previous_scope = !current_function_scope in
     current_function_scope := parent_path @ [ name ];
     let parsed_body =
@@ -1375,6 +1386,7 @@ let parse (tokens : Opal_token.t list) =
       permission;
       parameters;
       return_type;
+      return_region;
       body;
       documentation = docs;
       span = cover fn_token.span body_span;

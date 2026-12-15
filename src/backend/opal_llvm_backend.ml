@@ -170,8 +170,130 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
   | Opal_ir.Deref { view; typ; _ } -> (
       let pointer = value_of (expression st view) in
       if typ = Opal_ir.Void then None else Some (load_value st typ pointer.name))
+  | Opal_ir.Region_op { op; arguments; typ; _ } -> region_op st op arguments typ
   | Opal_ir.Conditional c -> conditional st c
   | Opal_ir.Loop_expression l -> loop st l
+
+(* The runtime calls behind [Region] values; the region handle of a [mut] argument is read from
+   the place that holds it. *)
+and region_op st op (arguments : Opal_ir.call_argument list) typ : operand option =
+  let w = llvm_type st.target Opal_ir.Usize in
+  let handle (argument : Opal_ir.call_argument) =
+    match place_pointer st argument.value with
+    | Some slot ->
+        let dst = State.fresh st in
+        load st.out ~dst "ptr" slot;
+        dst
+    | None -> invalid_arg "region operation on a place without storage"
+  in
+  let native name = Printf.sprintf "ptrtoint (ptr getelementptr (%s, ptr null, i32 1) to %s)" name w in
+  let size_native typ = native (llvm_type st.target typ) in
+  let align_native typ = Printf.sprintf "%d" (alignment st.target typ) in
+  let call_returning_pointer fmt =
+    Printf.ksprintf
+      (fun text ->
+        let dst = State.fresh st in
+        instruction st.out "%s = %s" dst text;
+        dst)
+      fmt
+  in
+  match (op, arguments) with
+  | Opal_ir.Region_new, _ -> Some (operand "ptr" (call_returning_pointer "call ptr @opal.region.new()"))
+  | Opal_ir.Region_with_capacity, [ capacity ] ->
+      let capacity = value_of (expression st capacity.value) in
+      Some
+        (operand "ptr"
+           (call_returning_pointer "call ptr @opal.region.with_capacity(%s %s)" w capacity.name))
+  | Opal_ir.Region_from_buffer, [ buffer ] ->
+      let slice = value_of (expression st buffer.value) in
+      let pointer = State.fresh st and length = State.fresh st in
+      extract_value st.out ~dst:pointer slice 0;
+      extract_value st.out ~dst:length slice 1;
+      Some
+        (operand "ptr"
+           (call_returning_pointer "call ptr @opal.region.from_buffer(ptr %s, %s %s)" pointer w
+              length))
+  | Opal_ir.Region_reset, [ reg ] ->
+      let reg = handle reg in
+      instruction st.out "call void @opal.region.reset(ptr %s)" reg;
+      None
+  | Opal_ir.Region_free, [ reg ] ->
+      let reg = value_of (expression st reg.value) in
+      instruction st.out "call void @opal.region.free(ptr %s)" reg.name;
+      None
+  | Opal_ir.Region_alloc, [ reg; value ] ->
+      let reg = handle reg in
+      let element = Opal_ir.expression_type value.value in
+      let stored = expression st value.value in
+      if element = Opal_ir.Void then
+        Some (operand "ptr" (Printf.sprintf "inttoptr (%s 1 to ptr)" w))
+      else begin
+        let pointer =
+          call_returning_pointer "call ptr @opal.region.alloc(ptr %s, %s %s, %s %s)" reg w
+            (size_native element) w (align_native element)
+        in
+        store_value st element (value_of stored) pointer;
+        Some (operand "ptr" pointer)
+      end
+  | Opal_ir.Region_alloc_slice, [ reg; count; value ] ->
+      let reg = handle reg in
+      let element = Opal_ir.expression_type value.value in
+      let count = value_of (expression st count.value) in
+      let stored = expression st value.value in
+      let slice_type = llvm_type st.target typ in
+      let pointer =
+        if element = Opal_ir.Void then Printf.sprintf "inttoptr (%s 1 to ptr)" w
+        else begin
+          (* [n * size_of(T)] overflowing is a trap, like running out of memory. *)
+          let product = State.fresh st in
+          instruction st.out "%s = call { %s, i1 } @llvm.umul.with.overflow.%s(%s %s, %s %s)" product
+            w w w count.name w (size_native element);
+          let bytes = State.fresh st and overflow = State.fresh st in
+          instruction st.out "%s = extractvalue { %s, i1 } %s, 0" bytes w product;
+          instruction st.out "%s = extractvalue { %s, i1 } %s, 1" overflow w product;
+          let trap = State.fresh_block st "opal.region.overflow." in
+          let continue = State.fresh_block st "opal.region.sized." in
+          conditional_branch st.out overflow trap continue;
+          label st.out trap;
+          instruction st.out "call void @llvm.trap()";
+          instruction st.out "unreachable";
+          label st.out continue;
+          st.current_block <- continue;
+          let base =
+            call_returning_pointer "call ptr @opal.region.alloc(ptr %s, %s %s, %s %s)" reg w bytes
+              w (align_native element)
+          in
+          (* Every element starts as the given value. *)
+          let before = st.current_block in
+          let head = State.fresh_block st "opal.fill.head." in
+          let body = State.fresh_block st "opal.fill.body." in
+          let exit = State.fresh_block st "opal.fill.exit." in
+          branch st.out head;
+          label st.out head;
+          st.current_block <- head;
+          let index = State.fresh st and next = State.fresh st in
+          phi st.out ~dst:index w [ ("0", before); (next, body) ];
+          let more = State.fresh st in
+          compare_integers st.out ~dst:more "ult" w index count.name;
+          conditional_branch st.out more body exit;
+          label st.out body;
+          st.current_block <- body;
+          let slot = State.fresh st in
+          instruction st.out "%s = getelementptr %s, ptr %s, %s %s" slot
+            (llvm_type st.target element) base w index;
+          store_value st element (value_of stored) slot;
+          instruction st.out "%s = add %s %s, 1" next w index;
+          branch st.out head;
+          label st.out exit;
+          st.current_block <- exit;
+          base
+        end
+      in
+      let first = State.fresh st and second = State.fresh st in
+      instruction st.out "%s = insertvalue %s undef, ptr %s, 0" first slice_type pointer;
+      instruction st.out "%s = insertvalue %s %s, %s %s, 1" second slice_type first w count.name;
+      Some (operand slice_type second)
+  | _ -> invalid_arg "malformed region operation"
 
 (* Element-wise equality of two tuple values, left to right, stopping at the first difference. *)
 and value_equality st typ (lhs : operand) (rhs : operand) : operand =
@@ -1143,6 +1265,12 @@ let uses_for_loop module_ =
     ~statement:(function Opal_ir.Loop { kind = Opal_ir.For_loop _; _ } -> true | _ -> false)
     module_
 
+let uses_region module_ =
+  Opal_ir_walk.exists_in_module
+    ~expression:(function Opal_ir.Region_op _ -> true | _ -> false)
+    ~statement:(fun _ -> false)
+    module_
+
 let uses_array_index module_ =
   Opal_ir_walk.exists_in_module
     ~expression:(function Opal_ir.Array_index _ | Opal_ir.Slice_make _ -> true | _ -> false)
@@ -1166,13 +1294,23 @@ let emit_for_target ?(runtime_checks = true) target (module_ : Opal_ir.module_) 
       let has_debug_read = Opal_llvm_debug.uses_read module_ in
       Buffer.add_string out Opal_llvm_runtime.header;
       Buffer.add_string out (Opal_llvm_runtime.target_preamble target);
-      if runtime_checks || uses_for_loop module_ || has_debug_read || uses_array_index module_ then
+      if
+        runtime_checks || uses_for_loop module_ || has_debug_read || uses_array_index module_
+        || uses_region module_
+      then
         Buffer.add_string out Opal_llvm_runtime.trap_declaration;
       if has_debug_read then begin
         Buffer.add_string out Opal_llvm_runtime.debug_read_declarations;
         Buffer.add_string out Opal_llvm_runtime.debug_read_function
       end;
       Buffer.add_string out Opal_llvm_runtime.memory_declarations;
+      if uses_region module_ then begin
+        Buffer.add_string out "declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n";
+        Buffer.add_string out "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n";
+        Buffer.add_string out
+          (Opal_llvm_runtime.region_runtime ~bits:(Opal_target.pointer_bits target)
+             ~hosted:(target = Opal_target.Hosted))
+      end;
       Buffer.add_string out (Opal_llvm_runtime.saturating_conversion_declarations ());
       if Opal_llvm_runtime.debug_formats_used debug_formats then begin
         Buffer.add_string out Opal_llvm_runtime.debug_print_declaration;
