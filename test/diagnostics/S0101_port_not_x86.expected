@@ -1,0 +1,8 @@
+S0101_port_not_x86.op:3:20: error[S0101]: 'arch.x86.port_in' is available only on x86 bare-metal targets
+  --> S0101_port_not_x86.op:3:20
+   |
+3 |     val byte: u8 = arch.x86.port_in(0x60)
+   |                    ^^^^^^^^^^^^^^^^^^^^^^
+  = note: I/O ports are an x86 feature; other targets map devices with mmio_map
+opc: 1 error, 0 warnings
+exit: 1

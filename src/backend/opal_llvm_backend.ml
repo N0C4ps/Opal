@@ -223,6 +223,31 @@ and hardware_op st op (arguments : Opal_ir.call_argument list) typ : operand opt
   | Opal_ir.Memory_fence, [] ->
       instruction st.out "fence seq_cst";
       None
+  | Opal_ir.Port_in, [ port ] ->
+      let port = value port in
+      let ty = llvm_type st.target typ in
+      let dst = State.fresh st in
+      let register, mnemonic =
+        match typ with
+        | Opal_ir.Unsigned 8 -> ("al", "inb %dx, %al")
+        | Opal_ir.Unsigned 16 -> ("ax", "inw %dx, %ax")
+        | _ -> ("eax", "inl %dx, %eax")
+      in
+      instruction st.out "%s = call %s asm sideeffect \"%s\", \"={%s},{dx},~{memory}\"(i16 %s)" dst
+        ty mnemonic register port.name;
+      Some (operand ty dst)
+  | Opal_ir.Port_out, [ port; written ] ->
+      let port = value port and written = value written in
+      let register, mnemonic =
+        match written.ty with
+        | "i8" -> ("al", "outb %al, %dx")
+        | "i16" -> ("ax", "outw %ax, %dx")
+        | _ -> ("eax", "outl %eax, %dx")
+      in
+      instruction st.out
+        "call void asm sideeffect \"%s\", \"{%s},{dx},~{memory}\"(%s %s, i16 %s)" mnemonic
+        register written.ty written.name port.name;
+      None
   | Opal_ir.Null_pointer, [] -> Some (operand "ptr" "null")
   | Opal_ir.Slice_pointer, [ source ] -> (
       let operand_value = value source in

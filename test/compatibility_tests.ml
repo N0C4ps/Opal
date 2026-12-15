@@ -223,7 +223,18 @@ let test_hardware opc root target =
        width address);
   let code, detail = run [| opc; "run"; "--target=" ^ target; source |] in
   require (code = expected)
-    (Printf.sprintf "%s MMIO register read: expected %d, got %d: %s" target expected code detail)
+    (Printf.sprintf "%s MMIO register read: expected %d, got %d: %s" target expected code detail);
+  (* x86 only: select CMOS register D through port 0x70 and read it back from port 0x71; its
+     top bit ("battery good") is always set. *)
+  if target = "x86-qemu-multiboot" || target = "x86_64-qemu-uefi" then begin
+    let ports = Filename.concat root "ports.op" in
+    write ports
+      "fn! main(): u8 { val select: u8 = 0x0D arch.x86.port_out(0x70, select) val status: u8 = \
+       arch.x86.port_in(0x71) return status }\n";
+    let code, detail = run [| opc; "run"; "--target=" ^ target; ports |] in
+    require (code = 0x80)
+      (Printf.sprintf "%s port I/O: expected 128, got %d: %s" target code detail)
+  end
 
 let test_macos_x86_64_build opc root source output_dir =
   tool "clang";

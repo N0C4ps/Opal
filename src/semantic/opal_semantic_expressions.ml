@@ -87,6 +87,15 @@ let install (ctx : Opal_semantic_context.t) =
             ( [ ("reg", true, false, Mmio_term (true, value)); ("value", false, false, value) ],
               Primitive Void )
       | "memory_fence" -> Some ([], Primitive Void)
+      | "arch.x86.port_in" ->
+          Some ([ ("port", false, false, Primitive (Unsigned 16)) ], Variable (new_variable ()))
+      | "arch.x86.port_out" ->
+          Some
+            ( [
+                ("port", false, false, Primitive (Unsigned 16));
+                ("value", false, false, Variable (new_variable ()));
+              ],
+              Primitive Void )
       | "null_ptr" -> Some ([], Raw_term (false, Variable (new_variable ())))
       | "opal.slice_pointer" -> (
           match arguments with
@@ -104,6 +113,14 @@ let install (ctx : Opal_semantic_context.t) =
     in
     Option.map
       (fun (parameters, result) ->
+        if
+          (name = "arch.x86.port_in" || name = "arch.x86.port_out")
+          && ctx.target <> Opal_target.X86_qemu_multiboot
+          && ctx.target <> Opal_target.X86_64_qemu_uefi
+        then
+          report ~code:"S0101" ~span
+            ~notes:[ "I/O ports are an x86 feature; other targets map devices with mmio_map" ]
+            (Printf.sprintf "'%s' is available only on x86 bare-metal targets" name);
         if (name = "mmio_map" || name = "mut_mmio_map") && ctx.target = Opal_target.Hosted then
           report ~code:"S0095" ~span
             ~notes:[ "registers have fixed physical addresses, which a hosted program cannot map" ]
@@ -126,6 +143,8 @@ let install (ctx : Opal_semantic_context.t) =
           | "mmio_read" -> "opal.hw.mmio_read"
           | "mmio_write" -> "opal.hw.mmio_write"
           | "memory_fence" -> "opal.hw.fence"
+          | "arch.x86.port_in" -> "opal.hw.port_in"
+          | "arch.x86.port_out" -> "opal.hw.port_out"
           | "null_ptr" -> "opal.hw.null"
           | "opal.slice_pointer" -> "opal.hw.slice_pointer"
           | _ -> (

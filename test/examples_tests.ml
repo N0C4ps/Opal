@@ -19,6 +19,7 @@ let expected =
     ("loops.op", 42);
     ("operators.op", 42);
     ("orthogonality.op", 42);
+    ("ports.op", 0);
     ("primitive-types.op", 42);
     ("recursion.op", 21);
     ("regions.op", 3);

@@ -616,6 +616,25 @@ let parse (tokens : Opal_token.t list) =
         | token ->
             fail_at ~code:"P0021" token.span "expected NAN or INFINITY after floating-point type")
     | { kind = Word name; span } when not (List.mem name reserved) ->
+        (* [arch.x86.name(...)]: the intrinsics of the x86 system module. *)
+        let name =
+          if
+            name = "arch"
+            && kind () = Symbol "."
+            && !index + 3 < Array.length a
+            && a.(!index + 1).kind = Word "x86"
+            && a.(!index + 2).kind = Symbol "."
+            && match a.(!index + 3).kind with Word _ -> true | _ -> false
+          then begin
+            ignore (take ());
+            ignore (take ());
+            ignore (take ());
+            match take () with
+            | { kind = Word member; _ } -> "arch.x86." ^ member
+            | _ -> name
+          end
+          else name
+        in
         if accept_symbol "(" <> None then
           let rec arguments acc =
             match kind () with

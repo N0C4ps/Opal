@@ -1,0 +1,19 @@
+S0102_port_width.op:3:9: warning[W0001]: 'wide' is never used
+  --> S0102_port_width.op:3:9
+   |
+3 |     val wide: u64 = arch.x86.port_in(0x10)
+   |         ^^^^
+S0102_port_width.op:3:21: error[S0102]: a port cannot be read as u64
+  --> S0102_port_width.op:3:21
+   |
+3 |     val wide: u64 = arch.x86.port_in(0x10)
+   |                     ^^^^^^^^^^^^^^^^^^^^^^
+  = note: a port access is 8, 16 or 32 bits wide: use a u8, u16 or u32 value
+S0102_port_width.op:5:5: error[S0102]: a port cannot be written with u64
+  --> S0102_port_width.op:5:5
+   |
+5 |     arch.x86.port_out(0x80, big)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = note: a port access is 8, 16 or 32 bits wide: use a u8, u16 or u32 value
+opc: 2 errors, 1 warning
+exit: 1

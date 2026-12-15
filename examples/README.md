@@ -36,6 +36,8 @@ These `.op` examples use only syntax currently implemented by the compiler.
 
 `uart.op` writes to the PL011 UART of the QEMU virt board through `mmio` registers. It is for `--target=aarch64-qemu-virt`, so the test suite only checks it.
 
+`ports.op` reads the CMOS "battery good" register through the x86 I/O ports (`arch.x86.port_in` and `arch.x86.port_out`). It is for `--target=x86-qemu-multiboot`, so the test suite only checks it.
+
 `regions.op` demonstrates `Region`: `new_region`, `alloc`, `alloc_slice`, `in reg` on a returned slice and `free_region(move reg)`. It exits with status `3`.
 
 `loops.op` demonstrates descending ranges, labels, `continue`, loop expressions, and `break give`. It prints the sum and exits with status `42`.
@@ -75,6 +77,7 @@ dune exec opc -- check examples/defer.op
 dune exec opc -- run examples/defer.op
 dune exec opc -- run examples/recursion.op
 dune exec opc -- run examples/regions.op
+dune exec opc -- run --target x86-qemu-multiboot examples/ports.op
 dune exec opc -- run examples/ffi.op
 dune exec opc -- run --target aarch64-qemu-virt examples/uart.op
 dune exec opc -- check examples/function_reinforcement.op

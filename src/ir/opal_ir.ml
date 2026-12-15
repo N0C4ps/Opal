@@ -122,7 +122,15 @@ type expression =
     }
   | Deref of { view : expression; typ : value_type; span : Opal_span.t }
 
-and hardware_op = Mmio_map | Mmio_read | Mmio_write | Memory_fence | Null_pointer | Slice_pointer
+and hardware_op =
+  | Mmio_map
+  | Mmio_read
+  | Mmio_write
+  | Memory_fence
+  | Port_in
+  | Port_out
+  | Null_pointer
+  | Slice_pointer
 
 and region_op =
   | Region_new
@@ -652,6 +660,9 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         | Mmio_read, [ Mmio t ] -> shape (typ = t)
         | Mmio_write, [ Mmio t; value ] -> shape (value = t && typ = Void)
         | Memory_fence, [] -> shape (typ = Void)
+        | Port_in, [ Unsigned 16 ] ->
+            shape (typ = Unsigned 8 || typ = Unsigned 16 || typ = Unsigned 32)
+        | Port_out, [ Unsigned 16; Unsigned (8 | 16 | 32) ] -> shape (typ = Void)
         | Null_pointer, [] -> shape (match typ with Raw_pointer _ -> true | _ -> false)
         | Slice_pointer, [ (Slice (_, e) | View (_, e)) ] ->
             shape (match typ with Raw_pointer t -> t = e | _ -> false)

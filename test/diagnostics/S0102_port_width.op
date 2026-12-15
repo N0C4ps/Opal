@@ -1,0 +1,7 @@
+// target: x86-qemu-multiboot
+fn! main(): u8 {
+    val wide: u64 = arch.x86.port_in(0x10)
+    val big: u64 = 5
+    arch.x86.port_out(0x80, big)
+    return 0
+}

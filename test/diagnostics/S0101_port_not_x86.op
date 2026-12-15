@@ -1,0 +1,5 @@
+// target: riscv32-qemu-virt
+fn! main(): u8 {
+    val byte: u8 = arch.x86.port_in(0x60)
+    return byte
+}

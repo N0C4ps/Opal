@@ -182,6 +182,22 @@ let analyze_function ~(target : Opal_target.t) ~(category : value_type -> catego
                 ]
               (Printf.sprintf "a value of type %s cannot be allocated in a region"
                  (Opal_integer.type_to_string stored))
+        | "opal.hw.port_in", Unsigned (8 | 16 | 32) -> ()
+        | "opal.hw.port_in", other ->
+            report ~code:"S0102" ~span
+              ~notes:[ "a port access is 8, 16 or 32 bits wide: use a u8, u16 or u32 value" ]
+              (Printf.sprintf "a port cannot be read as %s" (Opal_integer.type_to_string other))
+        | "opal.hw.port_out", _ -> (
+            match arguments with
+            | [ _; { typed_argument_value; _ } ] -> (
+                match type_of typed_argument_value with
+                | Unsigned (8 | 16 | 32) -> ()
+                | other ->
+                    report ~code:"S0102" ~span
+                      ~notes:[ "a port access is 8, 16 or 32 bits wide: use a u8, u16 or u32 value" ]
+                      (Printf.sprintf "a port cannot be written with %s"
+                         (Opal_integer.type_to_string other)))
+            | _ -> ())
         | "opal.hw.mmio_map", Mmio (writable, stored) -> (
             let pointer_bits = Opal_target.pointer_bits target in
             let width =

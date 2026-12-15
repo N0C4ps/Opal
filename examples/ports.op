@@ -1,0 +1,8 @@
+// target: x86-qemu-multiboot
+// Reads the CMOS "battery good" register through the x86 I/O ports.
+fn! main(): u8 {
+    val select: u8 = 0x0D
+    arch.x86.port_out(0x70, select)
+    val status: u8 = arch.x86.port_in(0x71)
+    return status wrap to u8
+}

@@ -83,6 +83,8 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
           | "opal.hw.mmio_read" -> Opal_ir.Mmio_read
           | "opal.hw.mmio_write" -> Opal_ir.Mmio_write
           | "opal.hw.fence" -> Opal_ir.Memory_fence
+          | "opal.hw.port_in" -> Opal_ir.Port_in
+          | "opal.hw.port_out" -> Opal_ir.Port_out
           | "opal.hw.null" -> Opal_ir.Null_pointer
           | "opal.hw.slice_pointer" -> Opal_ir.Slice_pointer
           | other -> invalid_arg ("unknown hardware operation " ^ other)
