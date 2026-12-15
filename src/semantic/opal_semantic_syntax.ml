@@ -145,3 +145,52 @@ and expression_writes name expression =
   | Loop_expression loop -> statements_write name loop.loop_body
   | Integer _ | Float _ | Boolean _ | Character _ | Format_string _ | Name _ | Float_constant _ ->
       false
+
+(* Whether the statements pass a [mut] argument or take a slice. The compile-time evaluator
+   does not model views of storage, so such a body always runs at runtime. *)
+let rec statements_use_views statements = List.exists statement_uses_views statements
+
+and statement_uses_views = function
+  | Assign assignment -> expression_uses_views assignment.assignment_value
+  | Assign_place assignment ->
+      expression_uses_views assignment.place || expression_uses_views assignment.place_value
+  | Assign_tuple assignment -> expression_uses_views assignment.tuple_value
+  | Return (value, _) -> Option.fold ~none:false ~some:expression_uses_views value
+  | Expression (value, _) -> expression_uses_views value
+  | Block (body, _) -> statements_use_views body
+  | Define declaration ->
+      Option.fold ~none:false ~some:expression_uses_views declaration.binding_initializer
+  | Define_pattern declaration -> expression_uses_views declaration.pattern_initializer
+  | If_statement conditional -> conditional_uses_views conditional
+  | Loop_statement loop -> statements_use_views loop.loop_body
+  | Break transfer -> Option.fold ~none:false ~some:expression_uses_views transfer.break_value
+  | Nested_function _ | Continue _ -> false
+
+and conditional_uses_views conditional =
+  List.exists
+    (fun branch ->
+      Option.fold ~none:false ~some:expression_uses_views branch.branch_condition
+      || statements_use_views branch.branch_body
+      || Option.fold ~none:false ~some:expression_uses_views branch.branch_result)
+    conditional.conditional_branches
+
+and expression_uses_views expression =
+  let again = expression_uses_views in
+  match expression with
+  | Mut_argument _ | Slice_expression _ -> true
+  | Call (_, arguments, _) -> List.exists again arguments
+  | Grouped (inner, _)
+  | Unary_negate (inner, _)
+  | Unary (_, inner, _)
+  | Convert (_, inner, _, _)
+  | Tuple_access (inner, _, _)
+  | Array_length (inner, _) ->
+      again inner
+  | Binary node -> again node.left || again node.right
+  | Tuple_expression (elements, _) | Array_expression (elements, _) -> List.exists again elements
+  | Array_repeat (value, count, _) -> again value || again count
+  | Index (array, position, _) -> again array || again position
+  | If_expression conditional -> conditional_uses_views conditional
+  | Loop_expression loop -> statements_use_views loop.loop_body
+  | Integer _ | Float _ | Boolean _ | Character _ | Format_string _ | Name _ | Float_constant _ ->
+      false

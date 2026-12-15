@@ -224,9 +224,15 @@ let install (ctx : Opal_semantic_context.t) =
                 constrain ~code:"T0010" (expression_span condition) "if condition" typ
                   (Opal_types.Primitive Bool);
               (match condition with
-              | Call _
+              | Call (callee_name, _, _)
                 when (not !checking_unreachable_branch)
-                     && compile_time_argument environment condition ->
+                     && compile_time_argument environment condition
+                     && (* Bodies that take views of storage always run at runtime. *)
+                     not
+                       (match resolve_signature caller callee_name with
+                       | Some target ->
+                           Opal_semantic_syntax.statements_use_views target.declaration.body
+                       | None -> false) ->
                   ignore (with_constant (fun () -> expression caller environment condition))
               | _ -> ());
               (match condition with

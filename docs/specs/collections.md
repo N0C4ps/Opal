@@ -287,7 +287,7 @@ Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA
 
 ### Slices (visões contíguas)
 
-**Status:** implementada (v0.07) e testada em hospedeiro e nos 6 perfis bare-metal. Exemplo: `examples/slices.op`. Diagnósticos: `S0070`–`S0076`. `for item in s` rejeita (`S0077`) escritas no corpo por qualquer visão da mesma origem, e fatias de constantes (inclusive arrays aninhados e tuplas de escalares) viram dados estáticos e podem ser retornadas. Limitações atuais: o verificador de regiões é insensível ao fluxo (junção por variável); funções puras sem argumentos chamadas sozinhas numa condição de `if` são avaliadas em compilação e não podem passar `mut` (comportamento anterior aos slices).
+**Status:** implementada (v0.07) e testada em hospedeiro e nos 6 perfis bare-metal. Exemplo: `examples/slices.op`. Diagnósticos: `S0070`–`S0076`. `for item in s` rejeita (`S0077`) escritas no corpo por qualquer visão da mesma origem, e fatias de constantes (inclusive arrays aninhados e tuplas de escalares) viram dados estáticos e podem ser retornadas. O verificador de regiões é sensível ao fluxo (atribuições totais substituem a região da variável; ramos e laços juntam estados). Funções cujo corpo usa `mut` ou slices rodam sempre em runtime, mesmo quando chamadas numa condição de `if` com argumentos constantes.
 
 **Status:** especificação do autor registrada e confirmada, já com a correção da sintaxe de `mut`; nada implementado.
 

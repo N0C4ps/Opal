@@ -1,0 +1,16 @@
+fn zero(d: mut []i32) {
+    d[0] = 0
+}
+
+fn probe(): bool {
+    var v: [5]i32 = [1, 2, 3, 4, 5]
+    zero(mut v[..2])
+    return v[0] == 0
+}
+
+fn! main(): u8 {
+    if probe() {
+        return 7
+    }
+    return 1
+}

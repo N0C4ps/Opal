@@ -1,0 +1,13 @@
+fn bad(a: []i32, n: i32): []i32 {
+    val local = [9, 9]
+    var s = a[..]
+    if n > 0 { s = local[..] }
+    return s
+}
+fn bad2(a: []i32): []i32 {
+    val local = [9, 9]
+    var s = a[..]
+    while s.len > 5 { s = local[..] }
+    return s
+}
+fn! main(): u8 { return 0 }

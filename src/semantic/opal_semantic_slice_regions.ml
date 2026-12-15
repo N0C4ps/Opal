@@ -47,12 +47,14 @@ let type_of = function
    when it is known. *)
 type origin = { root : int; range : (int * int) option }
 
-type scope = {
-  rank : (int, int) Hashtbl.t; (* variable -> region rank *)
-  origins : (int, origin list) Hashtbl.t; (* slice variable -> storage it may view *)
-  depth : (int, int) Hashtbl.t; (* variable -> declaration depth *)
-  mutable changed : bool;
+(* The state at one program point: the region and origins of each slice-carrying variable. *)
+type state = {
+  ranks : (int, int) Hashtbl.t;
+  views : (int, origin list) Hashtbl.t;
+  mutable dead : bool; (* the point cannot be reached, as after a [return] *)
 }
+
+type scope = { depth : (int, int) Hashtbl.t (* variable -> declaration depth *) }
 
 let constant_value = function
   | Typed_integer ({ negative = false; digits; _ }, _) -> int_of_string_opt digits
@@ -67,13 +69,41 @@ let rec place_root = function
 let analyze_function
     ~(report : code:string -> span:Opal_span.t -> notes:string list -> string -> unit)
     (fn : typed_function_decl) =
-  let scope =
-    {
-      rank = Hashtbl.create 16;
-      origins = Hashtbl.create 16;
-      depth = Hashtbl.create 16;
-      changed = false;
-    }
+  let scope = { depth = Hashtbl.create 16 } in
+  let current = ref { ranks = Hashtbl.create 16; views = Hashtbl.create 16; dead = false } in
+  let copy_state st =
+    { ranks = Hashtbl.copy st.ranks; views = Hashtbl.copy st.views; dead = st.dead }
+  in
+  (* [join_into target other]: the state where either path may have been taken. *)
+  let join_into target other =
+    if other.dead then ()
+    else if target.dead then begin
+      Hashtbl.reset target.ranks;
+      Hashtbl.reset target.views;
+      Hashtbl.iter (Hashtbl.replace target.ranks) other.ranks;
+      Hashtbl.iter (Hashtbl.replace target.views) other.views;
+      target.dead <- false
+    end
+    else begin
+      Hashtbl.iter
+        (fun id rank ->
+          let mine = Option.value ~default:static_region (Hashtbl.find_opt target.ranks id) in
+          Hashtbl.replace target.ranks id (max mine rank))
+        other.ranks;
+      Hashtbl.iter
+        (fun id origins ->
+          let mine = Option.value ~default:[] (Hashtbl.find_opt target.views id) in
+          Hashtbl.replace target.views id
+            (List.fold_left (fun all o -> if List.mem o all then all else o :: all) mine origins))
+        other.views
+    end
+  in
+  let same_state a b =
+    let sorted table = List.sort compare (List.of_seq (Hashtbl.to_seq table)) in
+    let norm table =
+      List.map (fun (k, v) -> (k, List.sort compare v)) (sorted table)
+    in
+    a.dead = b.dead && sorted a.ranks = sorted b.ranks && norm a.views = norm b.views
   in
   let parameter_ids = Hashtbl.create 8 in
   let mutable_parameters = Hashtbl.create 8 in
@@ -82,23 +112,24 @@ let analyze_function
       Hashtbl.replace parameter_ids p.typed_name p.typed_local_id;
       Hashtbl.replace scope.depth p.typed_local_id 0;
       if p.typed_mutable then Hashtbl.replace mutable_parameters p.typed_local_id ();
-      if carries_slice p.typed_type then Hashtbl.replace scope.rank p.typed_local_id caller_region)
+      if carries_slice p.typed_type then
+        Hashtbl.replace !current.ranks p.typed_local_id caller_region)
     fn.typed_parameters;
-  let rank_of_variable id = Option.value ~default:static_region (Hashtbl.find_opt scope.rank id) in
-  let join_rank id rank =
-    if rank > rank_of_variable id then begin
-      Hashtbl.replace scope.rank id rank;
-      scope.changed <- true
-    end
+  let rank_of_variable id =
+    Option.value ~default:static_region (Hashtbl.find_opt !current.ranks id)
   in
-  let join_origins id origins =
-    let current = Option.value ~default:[] (Hashtbl.find_opt scope.origins id) in
-    let merged =
-      List.fold_left (fun all o -> if List.mem o all then all else o :: all) current origins
-    in
-    if List.length merged <> List.length current then begin
-      Hashtbl.replace scope.origins id merged;
-      scope.changed <- true
+  (* A whole-variable assignment replaces what the variable may view; an element write adds. *)
+  let set_variable ~replace id rank origins =
+    let st = !current in
+    if replace then begin
+      Hashtbl.replace st.ranks id rank;
+      Hashtbl.replace st.views id origins
+    end
+    else begin
+      Hashtbl.replace st.ranks id (max rank (rank_of_variable id));
+      let mine = Option.value ~default:[] (Hashtbl.find_opt st.views id) in
+      Hashtbl.replace st.views id
+        (List.fold_left (fun all o -> if List.mem o all then all else o :: all) mine origins)
     end
   in
   let storage_depth = function
@@ -162,7 +193,7 @@ let analyze_function
             | None -> [])
         | _ -> [])
     | Typed_local (id, _, t, _) ->
-        if carries_slice t then Option.value ~default:[] (Hashtbl.find_opt scope.origins id) else []
+        if carries_slice t then Option.value ~default:[] (Hashtbl.find_opt !current.views id) else []
     | Typed_parameter (name, t, _) ->
         if carries_slice t then [ { root = parameter_origin_root name; range = None } ] else []
     | Typed_call (_, arguments, _, _) ->
@@ -178,6 +209,7 @@ let analyze_function
     a.root = b.root
     && match (a.range, b.range) with Some (x, y), Some (u, v) -> x < v && u < y | _ -> true
   in
+  let loop_exits : state ref list ref = ref [] in
   (* Storage being iterated by enclosing [for item in s] loops; the body may not write it. *)
   let iterating : origin list list ref = ref [] in
   let check_iteration_write span written =
@@ -250,16 +282,61 @@ let analyze_function
         Option.iter again s.slice_lower;
         Option.iter again s.slice_upper
     | Typed_if_expression c -> walk_conditional ~final depth c
-    | Typed_loop_expression l -> walk_statements ~final (depth + 1) l.typed_loop_body
+    | Typed_loop_expression l -> walk_loop_statement ~final depth l
     | _ -> ()
   and walk_conditional ~final depth (c : typed_conditional) =
+    let entry = copy_state !current in
+    let outcome = { ranks = Hashtbl.create 16; views = Hashtbl.create 16; dead = true } in
+    let has_else = ref false in
     List.iter
       (fun (b : typed_conditional_branch) ->
-        Option.iter (walk_expression ~final depth) b.typed_branch_condition;
+        current := copy_state entry;
+        (match b.typed_branch_condition with
+        | Some condition -> walk_expression ~final depth condition
+        | None -> has_else := true);
         walk_statements ~final (depth + 1) b.typed_branch_body;
-        Option.iter (walk_expression ~final (depth + 1)) b.typed_branch_result)
-      c.typed_conditional_branches
+        Option.iter (walk_expression ~final (depth + 1)) b.typed_branch_result;
+        join_into outcome !current)
+      c.typed_conditional_branches;
+    if not !has_else then join_into outcome entry;
+    current := outcome
   and walk_statements ~final depth statements = List.iter (walk_statement ~final depth) statements
+  (* A loop body runs from the join of the entry and every way back to its head. The state is
+     iterated to a fixed point without reports, then walked once more to report. *)
+  and walk_loop ~final depth ~head ~infinite body =
+    let entry = copy_state !current in
+    let breaks = { ranks = Hashtbl.create 16; views = Hashtbl.create 16; dead = true } in
+    let observed = ref (copy_state breaks) in
+    let head_state = ref (copy_state entry) in
+    let rec settle limit =
+      current := copy_state !head_state;
+      observed := copy_state breaks;
+      loop_exits := observed :: !loop_exits;
+      head ~final:false;
+      walk_statements ~final:false (depth + 1) body;
+      loop_exits := List.tl !loop_exits;
+      let next = copy_state !head_state in
+      join_into next !current;
+      join_into next !observed;
+      if (not (same_state next !head_state)) && limit > 0 then begin
+        head_state := next;
+        settle (limit - 1)
+      end
+      else head_state := next
+    in
+    settle 8;
+    if final then begin
+      current := copy_state !head_state;
+      observed := copy_state breaks;
+      loop_exits := observed :: !loop_exits;
+      head ~final:true;
+      walk_statements ~final:true (depth + 1) body;
+      loop_exits := List.tl !loop_exits
+    end;
+    let after = copy_state breaks in
+    join_into after !observed;
+    if not infinite then join_into after !head_state;
+    current := after
   and walk_statement ~final depth statement =
     match statement with
     | Typed_block (body, _) -> walk_statements ~final (depth + 1) body
@@ -271,17 +348,16 @@ let analyze_function
               report ~code:"S0076" ~span
                 ~notes:[ "a slice cannot outlive the array it views" ]
                 "this slice refers to storage that ends with the function")
-          value
+          value;
+        !current.dead <- true
     | Typed_expression (e, _) -> walk_expression ~final depth e
     | Typed_define d ->
         Hashtbl.replace scope.depth d.local_id depth;
         Option.iter
           (fun v ->
             walk_expression ~final depth v;
-            if carries_slice d.local_type then begin
-              join_rank d.local_id (region v);
-              join_origins d.local_id (origins_of v)
-            end)
+            if carries_slice d.local_type then
+              set_variable ~replace:true d.local_id (region v) (origins_of v))
           d.local_initializer
     | Typed_assign a ->
         List.iter
@@ -290,7 +366,7 @@ let analyze_function
         walk_expression ~final depth a.target_value;
         if final && !iterating <> [] then
           check_iteration_write a.target_span
-            (match Hashtbl.find_opt scope.origins a.target_id with
+            (match Hashtbl.find_opt !current.views a.target_id with
             | Some origins when a.target_path <> [] -> origins
             | _ -> []);
         if carries_slice (type_of a.target_value) then begin
@@ -304,43 +380,47 @@ let analyze_function
               ~notes:[ "a slice cannot be stored in a variable that outlives its array" ]
               (Printf.sprintf "this slice refers to storage that ends before '%s' does"
                  a.target_name);
-          join_rank a.target_id value_rank;
-          join_origins a.target_id (origins_of a.target_value)
+          set_variable ~replace:(a.target_path = []) a.target_id value_rank
+            (origins_of a.target_value)
         end
     | Typed_if_statement c -> walk_conditional ~final depth c
-    | Typed_loop_statement l ->
-        (match l.typed_loop_kind with
-        | Typed_for_loop f ->
-            Hashtbl.replace scope.depth f.typed_item_id (depth + 1);
-            walk_expression ~final depth f.typed_start_value;
-            walk_expression ~final depth f.typed_end_value
-        | Typed_while_loop c -> walk_expression ~final depth c
-        | Typed_infinite_loop -> ());
-        let viewed =
-          match l.typed_loop_kind with
-          | Typed_for_loop { typed_item_name = "_index"; typed_end_value; _ } -> (
-              match typed_end_value with
-              | Typed_slice_length (e, _) -> origins_of e
-              | Typed_array_length (e, _, _) -> (
-                  match place_root e with
-                  | Some root -> [ { root = root_id root; range = None } ]
-                  | None -> [])
-              | _ -> [])
-          | _ -> []
-        in
-        let saved = !iterating in
-        if viewed <> [] then iterating := viewed :: saved;
-        walk_statements ~final (depth + 1) l.typed_loop_body;
-        iterating := saved
-    | Typed_break b -> Option.iter (walk_expression ~final depth) b.typed_break_value
-    | Typed_continue _ -> ()
+    | Typed_loop_statement l -> walk_loop_statement ~final depth l
+    | Typed_break b ->
+        Option.iter (walk_expression ~final depth) b.typed_break_value;
+        List.iter (fun target -> join_into !target !current) !loop_exits;
+        !current.dead <- true
+    | Typed_continue _ ->
+        List.iter (fun target -> join_into !target !current) !loop_exits;
+        !current.dead <- true
+  and walk_loop_statement ~final depth (l : typed_loop) =
+    let viewed =
+      match l.typed_loop_kind with
+      | Typed_for_loop { typed_item_name = "_index"; typed_end_value; _ } -> (
+          match typed_end_value with
+          | Typed_slice_length (e, _) -> origins_of e
+          | Typed_array_length (e, _, _) -> (
+              match place_root e with
+              | Some root -> [ { root = root_id root; range = None } ]
+              | None -> [])
+          | _ -> [])
+      | _ -> []
+    in
+    let head ~final =
+      match l.typed_loop_kind with
+      | Typed_for_loop f ->
+          Hashtbl.replace scope.depth f.typed_item_id (depth + 1);
+          walk_expression ~final depth f.typed_start_value;
+          walk_expression ~final depth f.typed_end_value
+      | Typed_while_loop c -> walk_expression ~final depth c
+      | Typed_infinite_loop -> ()
+    in
+    let saved = !iterating in
+    if viewed <> [] then iterating := viewed :: saved;
+    walk_loop ~final depth ~head
+      ~infinite:(l.typed_loop_kind = Typed_infinite_loop)
+      l.typed_loop_body;
+    iterating := saved
   in
-  let rec settle limit =
-    scope.changed <- false;
-    walk_statements ~final:false 0 fn.typed_body;
-    if scope.changed && limit > 0 then settle (limit - 1)
-  in
-  settle 8;
   walk_statements ~final:true 0 fn.typed_body
 
 let check (program : typed_program) =
