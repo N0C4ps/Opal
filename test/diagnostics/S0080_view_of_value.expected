@@ -1,0 +1,12 @@
+S0080_view_of_value.op:2:9: warning[W0001]: 'v' is never used
+  --> S0080_view_of_value.op:2:9
+   |
+2 |     val v = view 5
+   |         ^
+S0080_view_of_value.op:2:18: error[S0080]: a view needs a place: a variable, a tuple element, an array element or '.*'
+  --> S0080_view_of_value.op:2:18
+   |
+2 |     val v = view 5
+   |                  ^
+opc: 1 error, 1 warning
+exit: 1

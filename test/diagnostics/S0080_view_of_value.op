@@ -1,0 +1,4 @@
+fn! main(): u8 {
+    val v = view 5
+    return 0
+}

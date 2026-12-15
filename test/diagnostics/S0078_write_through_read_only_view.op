@@ -1,0 +1,9 @@
+fn zerar(v: view i32) {
+    v.* = 0
+}
+
+fn! main(): u8 {
+    var x: i32 = 1
+    zerar(view x)
+    return 0
+}

@@ -1,0 +1,13 @@
+S0078_write_through_read_only_view.op:2:5: error[S0078]: 'v' is a read-only view; the value behind it cannot be assigned
+  --> S0078_write_through_read_only_view.op:2:5
+   |
+2 |     v.* = 0
+   |     ^^^^^^^
+  = note: take a 'mut view' to write through it
+S0078_write_through_read_only_view.op:6:9: warning[W0002]: var 'x' is never reassigned; consider val
+  --> S0078_write_through_read_only_view.op:6:9
+   |
+6 |     var x: i32 = 1
+   |         ^
+opc: 1 error, 1 warning
+exit: 1

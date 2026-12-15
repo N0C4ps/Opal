@@ -105,6 +105,9 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
             slice_type = typ;
             slice_span = s.span;
           }
+    | View_expression v ->
+        Typed_view { view_operand = typed_expression v.operand; view_type = typ; view_span = v.span }
+    | Deref (inner, span) -> Typed_deref (typed_expression inner, typ, span)
     | Array_length (inner, span)
       when match Expression_table.find_opt expression_types inner with
            | Some term -> (
@@ -238,7 +241,8 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     List.map
       (function
         | Step_field index -> Typed_field index
-        | Step_index position -> Typed_element (typed_expression position))
+        | Step_index position -> Typed_element (typed_expression position)
+        | Step_deref -> Typed_deref_step)
       steps
   and typed_statements statements =
     List.concat_map

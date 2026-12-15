@@ -73,6 +73,8 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                 lower = Option.map substitute s.lower;
                 upper = Option.map substitute s.upper;
               }
+        | View_expression v -> View_expression { v with operand = substitute v.operand }
+        | Deref (inner, sp) -> Deref (substitute inner, sp)
         | Tuple_access (value, index, sp) -> (
             match substitute value with
             | Tuple_expression (elements, _) when index < List.length elements ->
@@ -113,6 +115,7 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                   (fold_integer_constant
                      (Binary { left; operator; right = rhs; operator_span = span; span }))
             | _, None -> None)
+        | Step_deref :: _ -> None
         | Step_field index :: rest -> (
             match current with
             | Some (Tuple_expression (elements, tuple_span)) when index < List.length elements ->

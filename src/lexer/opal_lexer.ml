@@ -206,6 +206,7 @@ let lex ~file source =
               "|=";
               "^=";
               "..";
+              ".*";
             ]
           in
           (match List.find_opt starts_with_at three_char with

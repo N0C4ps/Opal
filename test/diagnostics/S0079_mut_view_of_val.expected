@@ -1,0 +1,8 @@
+S0079_mut_view_of_val.op:3:13: error[S0079]: a mutable view needs a 'var', a 'mut' parameter or a place behind a 'mut view'
+  --> S0079_mut_view_of_val.op:3:13
+   |
+3 |     val m = mut view x
+   |             ^^^^^^^^^^
+  = note: 'val' values, constants and read-only views cannot be written
+opc: 1 error, 0 warnings
+exit: 1

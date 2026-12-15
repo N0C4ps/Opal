@@ -106,6 +106,9 @@ let parse (tokens : Opal_token.t list) =
       "char";
       "void";
       "repeat";
+      "view";
+      "move";
+      "defer";
       "true";
       "false";
     ]
@@ -152,6 +155,10 @@ let parse (tokens : Opal_token.t list) =
             fail_at ~code:"P0071" span
               "a tuple type needs at least two elements; write the type itself for one element"
         | types -> Tuple types)
+    | { kind = Word "mut"; _ } when kind () = Word "view" ->
+        ignore (take ());
+        View (true, value_type ())
+    | { kind = Word "view"; _ } -> View (false, value_type ())
     | { kind = Word "mut"; _ } ->
         ignore (expect_symbol "[");
         ignore (expect_symbol "]");
@@ -424,6 +431,9 @@ let parse (tokens : Opal_token.t list) =
         ignore (take ());
         let property = take () in
         parse_postfix (Array_length (expression, cover (expression_span expression) property.span))
+    | Symbol ".*", _ ->
+        let star = take () in
+        parse_postfix (Deref (expression, cover (expression_span expression) star.span))
     | Symbol "[", _ ->
         ignore (take ());
         let range_follows () = match kind () with Symbol (".." | "..=") -> true | _ -> false in
@@ -564,9 +574,14 @@ let parse (tokens : Opal_token.t list) =
         Loop_expression loop
     | { kind = Word "true"; span } -> Boolean (true, span)
     | { kind = Word "false"; span } -> Boolean (false, span)
+    | { kind = Word "view"; span } ->
+        let operand = parse_prefix () in
+        View_expression { operand; mutable_view = false; span = cover span (expression_span operand) }
     | { kind = Word "mut"; span } -> (
         let value = parse_expression 0 in
         match value with
+        | View_expression view ->
+            View_expression { view with mutable_view = true; span = cover span view.span }
         | Slice_expression view ->
             (* [mut array[a..b]] is a writable view, not a place passed by reference. *)
             Slice_expression { view with mutable_view = true; span = cover span view.span }
@@ -689,6 +704,8 @@ let parse (tokens : Opal_token.t list) =
     | Float_constant (_, _, s) ->
         s
     | Slice_expression { span; _ } -> span
+    | View_expression { span; _ } -> span
+    | Deref (_, s) -> s
     | If_expression conditional -> conditional.conditional_span
     | Loop_expression loop -> loop.loop_span
     | Convert (_, _, _, span) -> span
@@ -718,7 +735,8 @@ let parse (tokens : Opal_token.t list) =
         | Grouped (inner, _) -> validate_regions inner
         | Call (_, arguments, _) -> List.iter validate_regions arguments
         | Tuple_expression (elements, _) -> List.iter validate_regions elements
-        | Tuple_access (inner, _, _) | Array_length (inner, _) -> collect inner
+        | Tuple_access (inner, _, _) | Array_length (inner, _) | Deref (inner, _) -> collect inner
+        | View_expression { operand; _ } -> collect operand
         | Array_expression (elements, _) -> List.iter validate_regions elements
         | Array_repeat (value, count, _) ->
             validate_regions value;
@@ -1020,12 +1038,13 @@ let parse (tokens : Opal_token.t list) =
         in
         let rec rooted_place = function
           | Name (name, _) -> name <> "_"
-          | Tuple_access (inner, _, _) | Index (inner, _, _) -> rooted_place inner
+          | Tuple_access (inner, _, _) | Index (inner, _, _) | Deref (inner, _) ->
+              rooted_place inner
           | _ -> false
         in
         let rec target_of = function
           | Name ("_", span) -> Target_discard span
-          | (Name _ | Tuple_access _ | Index _) as place when rooted_place place ->
+          | (Name _ | Tuple_access _ | Index _ | Deref _) as place when rooted_place place ->
               Target_place place
           | Tuple_expression (elements, span) -> Target_tuple (List.map target_of elements, span)
           | other ->
@@ -1047,7 +1066,7 @@ let parse (tokens : Opal_token.t list) =
                 assignment_value = rhs;
                 assignment_span = cover name_span (expression_span rhs);
               }
-        | (Tuple_access _ | Index _) when assignment_follows () && rooted_place value ->
+        | (Tuple_access _ | Index _ | Deref _) when assignment_follows () && rooted_place value ->
             let operator = take_operator () in
             let rhs = expression () in
             if kind () = Symbol "=" then
@@ -1173,7 +1192,8 @@ let parse (tokens : Opal_token.t list) =
               let item_span = item_token.span in
               let rec is_place = function
                 | Name _ -> true
-                | Tuple_access (inner, _, _) | Index (inner, _, _) -> is_place inner
+                | Tuple_access (inner, _, _) | Index (inner, _, _) | Deref (inner, _) ->
+                    is_place inner
                 | _ -> false
               in
               let array_reference =

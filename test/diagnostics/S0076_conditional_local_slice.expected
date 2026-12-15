@@ -1,14 +1,14 @@
-S0076_conditional_local_slice.op:5:5: error[S0076]: this slice refers to storage that ends with the function
+S0076_conditional_local_slice.op:5:5: error[S0076]: this slice or view refers to storage that ends with the function
   --> S0076_conditional_local_slice.op:5:5
    |
 5 |     return s
    |     ^^^^^^^^
-  = note: a slice cannot outlive the array it views
-S0076_conditional_local_slice.op:11:5: error[S0076]: this slice refers to storage that ends with the function
+  = note: a slice or view cannot outlive the storage it refers to
+S0076_conditional_local_slice.op:11:5: error[S0076]: this slice or view refers to storage that ends with the function
    --> S0076_conditional_local_slice.op:11:5
     |
 11 |     return s
     |     ^^^^^^^^
-  = note: a slice cannot outlive the array it views
+  = note: a slice or view cannot outlive the storage it refers to
 opc: 2 errors, 0 warnings
 exit: 1

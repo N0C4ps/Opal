@@ -14,6 +14,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Slice (_, element) ->
         (* Mutability is enforced by the semantic pass; the IR sees one slice type. *)
         Opal_ir.Slice (false, value_type element)
+    | Opal_ast.View (_, target) -> Opal_ir.View (false, value_type target)
     | Opal_ast.Array_pending _ -> invalid_arg "an unresolved array length reached lowering"
   in
   let permission = function
@@ -130,6 +131,11 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
             typ = value_type view.slice_type;
             span = view.slice_span;
           }
+    | Opal_ast.Typed_view v ->
+        Opal_ir.View_make
+          { place = expression v.view_operand; typ = value_type v.view_type; span = v.view_span }
+    | Opal_ast.Typed_deref (view, typ, span) ->
+        Opal_ir.Deref { view = expression view; typ = value_type typ; span }
     | Opal_ast.Typed_slice_length (slice, span) ->
         Opal_ir.Slice_length { slice = expression slice; span }
     | Opal_ast.Typed_array_length (array, length, span) ->
@@ -212,7 +218,8 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
               List.map
                 (function
                   | Opal_ast.Typed_field index -> Opal_ir.Path_field index
-                  | Opal_ast.Typed_element index -> Opal_ir.Path_index (expression index))
+                  | Opal_ast.Typed_element index -> Opal_ir.Path_index (expression index)
+                  | Opal_ast.Typed_deref_step -> Opal_ir.Path_deref)
                 a.target_path;
             name = a.target_name;
             operator;

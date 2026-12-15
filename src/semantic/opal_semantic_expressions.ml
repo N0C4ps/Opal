@@ -251,6 +251,53 @@ let install (ctx : Opal_semantic_context.t) =
                 ~notes:[ "constants, 'val' arrays and read-only slices cannot be written" ]
           end;
           Opal_types.Slice_term (mutable_view, element)
+      | View_expression { operand; mutable_view; span } ->
+          let actual = expression caller environment operand in
+          (match Opal_semantic_syntax.place_path operand with
+          | Some (root, root_span, path) -> (
+              match Hashtbl.find_opt environment root with
+              | Some binding ->
+                  binding.used <- true;
+                  if mutable_view then begin
+                    let access =
+                      Opal_types.place_access
+                        ~root_mutable:(binding.local_kind = Mutable)
+                        binding.local_type path
+                    in
+                    if binding.local_kind = Constant then
+                      report ~code:"S0079" ~span
+                        "a constant lives in read-only memory and cannot be viewed as 'mut'"
+                    else if not access.writable then
+                      report ~code:"S0079" ~span
+                        "a mutable view needs a 'var', a 'mut' parameter or a place behind a \
+                         'mut view'"
+                        ~notes:[ "'val' values, constants and read-only views cannot be written" ]
+                    else if not access.indirect then binding.assigned <- true
+                  end
+              | None ->
+                  if not (Hashtbl.mem global_constants root) then
+                    report ~code:"V0005" ~span:root_span
+                      (Printf.sprintf "unknown name '%s'" root);
+                  if mutable_view then
+                    report ~code:"S0079" ~span
+                      "a constant lives in read-only memory and cannot be viewed as 'mut'")
+          | None ->
+              report ~code:"S0080" ~span:(expression_span operand)
+                "a view needs a place: a variable, a tuple element, an array element or '.*'");
+          Opal_types.View_term (mutable_view, actual)
+      | Deref (operand, span) -> (
+          let actual = expression caller environment operand in
+          match Opal_types.view_parts actual with
+          | Some (_, target) -> target
+          | None ->
+              (match Opal_types.resolve actual with
+              | Some typ ->
+                  report ~code:"S0081" ~span
+                    (Printf.sprintf "'.*' needs a view, but the value has type %s"
+                       (Opal_integer.type_to_string typ))
+              | None ->
+                  report ~code:"S0055" ~span "cannot dereference a value whose type is not known yet");
+              Opal_types.Variable (fresh ()))
       | Convert (policy, operand, target_type, span) ->
           let source_type = expression caller environment operand in
           conversions := (policy, source_type, operand, target_type, span) :: !conversions;
@@ -504,14 +551,18 @@ let install (ctx : Opal_semantic_context.t) =
                       | Some (local_name, local_span, path) -> (
                           match Hashtbl.find_opt environment local_name with
                           | Some binding
-                            when binding.local_kind = Mutable
-                                 || path <> []
-                                    &&
-                                    match Opal_types.slice_parts binding.local_type with
-                                    | Some (true, _) -> true
-                                    | _ -> false ->
+                            when (Opal_types.place_access
+                                    ~root_mutable:(binding.local_kind = Mutable)
+                                    binding.local_type path)
+                                   .writable ->
                               mutable_places :=
                                 (i, local_name, local_span, binding, path) :: !mutable_places
+                          | Some binding
+                            when List.mem Step_deref path ->
+                              ignore binding;
+                              report ~code:"S0078" ~span:local_span
+                                "a 'mut' argument cannot write through a read-only view"
+                                ~notes:[ "take a 'mut view' to write through it" ]
                           | Some _ ->
                               report ~code:"S0042" ~span:local_span
                                 "a 'mut' argument must be a mutable var"
@@ -537,7 +588,9 @@ let install (ctx : Opal_semantic_context.t) =
                   | Convert (_, value, _, _)
                   | Mut_argument (value, _) ->
                       referenced_locals value
-                  | Tuple_access (value, _, _) | Array_length (value, _) -> referenced_locals value
+                  | Tuple_access (value, _, _) | Array_length (value, _) | Deref (value, _) ->
+                      referenced_locals value
+                  | View_expression v -> referenced_locals v.operand
                   | Slice_expression s ->
                       referenced_locals s.base
                       @ Option.fold ~none:[] ~some:referenced_locals s.lower
@@ -612,7 +665,7 @@ let install (ctx : Opal_semantic_context.t) =
                 (fun position (_, _, local_span, _, path) ->
                   let read =
                     List.concat_map
-                      (function Step_index e -> referenced_locals e | Step_field _ -> [])
+                      (function Step_index e -> referenced_locals e | Step_field _ | Step_deref -> [])
                       path
                   in
                   List.iteri
@@ -650,9 +703,11 @@ let install (ctx : Opal_semantic_context.t) =
                     arguments)
                 places;
               List.iter
-                (fun (_, name, span, binding, _) ->
-                  binding.assigned <- true;
-                  emit_flow (Opal_flow.Write { id = binding.local_id; name; span }))
+                (fun (_, name, span, binding, path) ->
+                  if not (List.mem Step_deref path) then begin
+                    binding.assigned <- true;
+                    emit_flow (Opal_flow.Write { id = binding.local_id; name; span })
+                  end)
                 places;
               if
                 caller.declaration.permission = Pure

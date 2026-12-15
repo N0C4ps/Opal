@@ -1,0 +1,8 @@
+S0076_return_view_of_local.op:3:5: error[S0076]: this slice or view refers to storage that ends with the function
+  --> S0076_return_view_of_local.op:3:5
+   |
+3 |     return view x
+   |     ^^^^^^^^^^^^^
+  = note: a slice or view cannot outlive the storage it refers to
+opc: 1 error, 0 warnings
+exit: 1

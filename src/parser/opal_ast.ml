@@ -64,6 +64,7 @@ type value_type =
   | Array of int * value_type
   (* [[]T] when false, [mut []T] when true: a view of contiguous elements. *)
   | Slice of bool * value_type
+  | View of bool * value_type
   (* [[N]T] whose length still has to be resolved to a number. *)
   | Array_pending of length_expression * value_type
 
@@ -103,6 +104,8 @@ type expression =
   | Array_repeat of expression * expression * Opal_span.t
   | Index of expression * expression * Opal_span.t
   | Array_length of expression * Opal_span.t
+  | View_expression of { operand : expression; mutable_view : bool; span : Opal_span.t }
+  | Deref of expression * Opal_span.t
   | Slice_expression of {
       base : expression;
       lower : expression option;
@@ -151,7 +154,7 @@ and loop = {
 }
 
 (* One step from a name to the element an assignment or [mut] argument designates. *)
-and step = Step_field of int | Step_index of expression
+and step = Step_field of int | Step_index of expression | Step_deref
 
 (* Destructuring patterns for [val]/[var] definitions. *)
 and pattern =
@@ -252,9 +255,11 @@ type typed_expression =
       slice_span : Opal_span.t;
     }
   | Typed_slice_length of typed_expression * Opal_span.t
+  | Typed_view of { view_operand : typed_expression; view_type : value_type; view_span : Opal_span.t }
+  | Typed_deref of typed_expression * value_type * Opal_span.t
 
 (* One step of a typed place: a tuple field or an array element. *)
-and typed_step = Typed_field of int | Typed_element of typed_expression
+and typed_step = Typed_field of int | Typed_element of typed_expression | Typed_deref_step
 and typed_call_argument = { typed_argument_mutable : bool; typed_argument_value : typed_expression }
 
 and typed_conditional_branch = {

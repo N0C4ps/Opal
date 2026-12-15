@@ -1,0 +1,8 @@
+fn escapa(): view i32 {
+    val x: i32 = 1
+    return view x
+}
+
+fn! main(): u8 {
+    return 0
+}

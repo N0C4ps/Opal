@@ -284,4 +284,6 @@ let rec type_to_string = function
   | Opal_ast.Array (length, element) -> "[" ^ string_of_int length ^ "]" ^ type_to_string element
   | Opal_ast.Slice (mutable_view, element) ->
       (if mutable_view then "mut []" else "[]") ^ type_to_string element
+  | Opal_ast.View (mutable_view, target) ->
+      (if mutable_view then "mut view " else "view ") ^ type_to_string target
   | Opal_ast.Array_pending (_, element) -> "[?]" ^ type_to_string element

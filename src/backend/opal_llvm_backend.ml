@@ -163,6 +163,13 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
       let dst = State.fresh st in
       extract_value st.out ~dst value 1;
       Some (operand (llvm_type target Opal_ir.Usize) dst)
+  | Opal_ir.View_make { place; typ; _ } ->
+      let target_type = match typ with Opal_ir.View (_, inner) -> inner | other -> other in
+      let pointer = view_address st place target_type in
+      Some (operand "ptr" pointer)
+  | Opal_ir.Deref { view; typ; _ } -> (
+      let pointer = value_of (expression st view) in
+      if typ = Opal_ir.Void then None else Some (load_value st typ pointer.name))
   | Opal_ir.Conditional c -> conditional st c
   | Opal_ir.Loop_expression l -> loop st l
 
@@ -314,6 +321,7 @@ and value_equality st typ (lhs : operand) (rhs : operand) : operand =
 and is_place = function
   | Opal_ir.Local_variable _ -> true
   | Opal_ir.Tuple_element { tuple; _ } -> is_place tuple
+  | Opal_ir.Deref _ -> true
   | Opal_ir.Array_index { array; _ } ->
       (match Opal_ir.expression_type array with Opal_ir.Slice _ -> true | _ -> false)
       || is_place array
@@ -351,7 +359,68 @@ and place_pointer st (e : Opal_ir.expression) : string option =
           Some dst
       | _ -> None)
   | Opal_ir.Array_index _ -> indexed_pointer st e
+  | Opal_ir.Deref { view; typ; _ } ->
+      let pointer = value_of (expression st view) in
+      if typ = Opal_ir.Void then None else Some pointer.name
   | _ -> None
+
+(* The address a view of [place] holds. A void or empty target has no storage, so the view
+   holds a dangling, aligned, non-null address. A constant is data in the program. *)
+and view_address st (place : Opal_ir.expression) target_type : string =
+  let dangling () =
+    Printf.sprintf "inttoptr (i%d %d to ptr)" (Opal_target.pointer_bits st.target)
+      (alignment st.target target_type)
+  in
+  if target_type = Opal_ir.Void then begin
+    ignore (if is_place place then place_pointer st place else None);
+    dangling ()
+  end
+  else if is_place place then
+    match place_pointer st place with Some pointer -> pointer | None -> dangling ()
+  else
+    match constant_global st place with
+    | Some name -> name
+    | None -> Option.value ~default:(dangling ()) (aggregate_address st place)
+
+(* A private global holding the constant [e] (scalars and tuples and arrays of them). *)
+and constant_global st (e : Opal_ir.expression) : string option =
+  let rec constant (e : Opal_ir.expression) : string option =
+    match e with
+    | Opal_ir.Integer_constant _ | Opal_ir.Float_constant _ | Opal_ir.Boolean_constant _
+    | Opal_ir.Character_constant _ ->
+        let v = value_of (expression st e) in
+        Some (v.ty ^ " " ^ v.name)
+    | Opal_ir.Array_construct { elements; typ; _ } ->
+        let items = List.map constant elements in
+        if List.exists Option.is_none items then None
+        else
+          Some
+            (Printf.sprintf "%s [%s]" (llvm_type st.target typ)
+               (String.concat ", " (List.map Option.get items)))
+    | Opal_ir.Tuple_construct { elements; typ; _ } ->
+        let items =
+          List.filter_map
+            (fun e -> if Opal_ir.expression_type e = Opal_ir.Void then None else Some (constant e))
+            elements
+        in
+        if List.exists Option.is_none items then None
+        else
+          Some
+            (Printf.sprintf "%s { %s }" (llvm_type st.target typ)
+               (String.concat ", " (List.map Option.get items)))
+    | _ -> None
+  in
+  match constant e with
+  | Some text ->
+      let typ = Opal_ir.expression_type e in
+      let name = Printf.sprintf "@opal.const.%d" st.global_count in
+      st.global_count <- st.global_count + 1;
+      let prefix = llvm_type st.target typ ^ " " in
+      let initializer_ = String.sub text (String.length prefix) (String.length text - String.length prefix) in
+      Printf.bprintf st.globals "%s = private unnamed_addr constant %s %s, align %d\n" name
+        (llvm_type st.target typ) initializer_ (alignment st.target typ);
+      Some name
+  | None -> None
 
 (* [array[index]]: the array, then the index, then the bounds check, then the element address. *)
 and indexed_pointer st (e : Opal_ir.expression) : string option =
@@ -521,9 +590,15 @@ and element_of st ~base ~array_type (position : operand) : string option =
   | _ -> None
 
 (* The address of the element a path reaches inside a local; the index operands ran first. *)
-and path_address st id (steps : [ `Field of int | `Index of operand ] list) =
+and path_address st id (steps : [ `Field of int | `Index of operand | `Deref ] list) =
   let rec walk pointer typ = function
     | [] -> Some pointer
+    | `Deref :: rest -> (
+        match typ with
+        | Opal_ir.View (_, target) ->
+            let loaded = load_value st typ pointer in
+            if target = Opal_ir.Void then None else walk loaded.name target rest
+        | _ -> None)
     | `Field index :: rest -> (
         let elements = tuple_elements typ in
         match field_index elements index with
@@ -555,7 +630,8 @@ and prepare_path st (path : Opal_ir.path_step list) =
   List.map
     (function
       | Opal_ir.Path_field index -> `Field index
-      | Opal_ir.Path_index position -> `Index (value_of (expression st position)))
+      | Opal_ir.Path_index position -> `Index (value_of (expression st position))
+      | Opal_ir.Path_deref -> `Deref)
     path
 
 (* Builds the array [e] directly in the storage at [dest]. Other expressions are copied. *)
@@ -1034,7 +1110,7 @@ let emit_function (st : State.t) (fn : Opal_ir.function_) =
   List.iter
     (fun (parameter : Opal_ir.parameter) ->
       match parameter.typ with
-      | Opal_ir.Slice _ when not parameter.mutable_parameter ->
+      | (Opal_ir.Slice _ | Opal_ir.View _) when not parameter.mutable_parameter ->
           let slot = local_slot parameter.local_id in
           Hashtbl.replace st.local_slots parameter.local_id slot;
           Hashtbl.replace st.local_types parameter.local_id parameter.typ;
@@ -1069,7 +1145,8 @@ let uses_array_index module_ =
     ~expression:(function Opal_ir.Array_index _ | Opal_ir.Slice_make _ -> true | _ -> false)
     ~statement:(function
       | Opal_ir.Assign_local { path; _ } ->
-          List.exists (function Opal_ir.Path_index _ -> true | Opal_ir.Path_field _ -> false) path
+          List.exists (function Opal_ir.Path_index _ -> true | Opal_ir.Path_field _ | Opal_ir.Path_deref -> false)
+            path
       | _ -> false)
     module_
 

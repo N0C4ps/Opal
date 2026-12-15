@@ -19,7 +19,7 @@ let expression_span = function
   | Array_repeat (_, _, span)
   | Index (_, _, span)
   | Array_length (_, span)
-  | Slice_expression { span; _ } ->
+  | Slice_expression { span; _ } | View_expression { span; _ } | Deref (_, span) ->
       span
   | If_expression conditional -> conditional.conditional_span
   | Loop_expression loop -> loop.loop_span
@@ -50,6 +50,8 @@ let rec place_path = function
       Option.map
         (fun (name, span, path) -> (name, span, path @ [ Step_index position ]))
         (place_path inner)
+  | Deref (inner, _) ->
+      Option.map (fun (name, span, path) -> (name, span, path @ [ Step_deref ])) (place_path inner)
   | _ -> None
 
 let rec constant_index = function
@@ -131,6 +133,8 @@ and expression_writes name expression =
   | Convert (_, inner, _, _)
   | Mut_argument (inner, _)
   | Tuple_access (inner, _, _)
+  | Deref (inner, _)
+  | View_expression { operand = inner; _ }
   | Array_length (inner, _) ->
       again inner
   | Binary node -> again node.left || again node.right
@@ -177,7 +181,7 @@ and conditional_uses_views conditional =
 and expression_uses_views expression =
   let again = expression_uses_views in
   match expression with
-  | Mut_argument _ | Slice_expression _ -> true
+  | Mut_argument _ | Slice_expression _ | View_expression _ | Deref _ -> true
   | Call (_, arguments, _) -> List.exists again arguments
   | Grouped (inner, _)
   | Unary_negate (inner, _)

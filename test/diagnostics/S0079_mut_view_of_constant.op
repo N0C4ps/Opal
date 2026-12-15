@@ -1,0 +1,7 @@
+const LIMITE: i32 = 4
+
+fn! main(): u8 {
+    val m = mut view LIMITE
+    m.* = 2
+    return 0
+}

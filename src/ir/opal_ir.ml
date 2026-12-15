@@ -12,6 +12,7 @@ type value_type =
   | Tuple of value_type list
   | Array of int * value_type
   | Slice of bool * value_type
+  | View of bool * value_type
 
 type effect_permission = Pure | General_effects
 type unary_operator = Bitwise_not | Logical_not
@@ -103,6 +104,8 @@ type expression =
       span : Opal_span.t;
     }
   | Slice_length of { slice : expression; span : Opal_span.t }
+  | View_make of { place : expression; typ : value_type; span : Opal_span.t }
+  | Deref of { view : expression; typ : value_type; span : Opal_span.t }
 
 and conditional_branch = {
   condition : expression option;
@@ -168,7 +171,7 @@ and statement =
   | Continue of { target_id : int; span : Opal_span.t }
 
 (* One step from a local to the element an assignment writes: a tuple field or an array element. *)
-and path_step = Path_field of int | Path_index of expression
+and path_step = Path_field of int | Path_index of expression | Path_deref
 and call_argument = { mutable_argument : bool; value : expression }
 
 type parameter = {
@@ -212,6 +215,8 @@ let expression_type = function
   | Array_repeat { typ; _ }
   | Array_index { typ; _ }
   | Slice_make { typ; _ }
+  | View_make { typ; _ }
+  | Deref { typ; _ }
   | Binary { typ; _ } ->
       typ
   | Debug_print _ -> Void
@@ -237,6 +242,8 @@ let rec value_type_name = function
   | Array (length, element) -> "[" ^ string_of_int length ^ "]" ^ value_type_name element
   | Slice (mutable_view, element) ->
       (if mutable_view then "mut []" else "[]") ^ value_type_name element
+  | View (mutable_view, target) ->
+      (if mutable_view then "mut view " else "view ") ^ value_type_name target
 
 let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
   let errors = ref [] in
@@ -254,6 +261,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
     | Tuple elements -> List.length elements >= 2 && List.for_all valid_type elements
     | Array (length, element) -> length >= 0 && valid_type element
     | Slice (_, element) -> valid_type element
+    | View (_, target) -> valid_type target
     | typ -> valid_integer typ || valid_float typ || typ = Bool || typ = Char
   in
   let rec supports_equality = function
@@ -269,12 +277,14 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         if index >= 0 && index < List.length elements then element_at (List.nth elements index) rest
         else None
     | (Array (_, element) | Slice (_, element)), Path_index _ :: rest -> element_at element rest
+    | View (_, target), Path_deref :: rest -> element_at target rest
     | _ -> None
   in
   let rec place_root = function
     | Local_variable _ -> true
     | Tuple_element { tuple; _ } -> place_root tuple
     | Array_index { array; _ } -> place_root array
+    | Deref _ -> true
     | _ -> false
   in
   let numeric_width = function
@@ -580,6 +590,17 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         match expression_type slice with
         | Slice _ -> ()
         | _ -> error "slice length of a non-slice value")
+    | View_make { place; typ; _ } -> (
+        verify_expr fn parameters locals place;
+        match typ with
+        | View (_, target) ->
+            if expression_type place <> target then error "view target type mismatch"
+        | _ -> error "view creation must produce a view type")
+    | Deref { view; typ; _ } -> (
+        verify_expr fn parameters locals view;
+        match expression_type view with
+        | View (_, target) -> if target <> typ then error "dereference type mismatch"
+        | _ -> error "dereference of a non-view value")
     | Array_length { array; length; _ } -> (
         verify_expr fn parameters locals array;
         match expression_type array with
@@ -701,7 +722,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
               Option.iter (verify_expr fn parameters locals) (Some value);
               List.iter
                 (function
-                  | Path_field _ -> ()
+                  | Path_field _ | Path_deref -> ()
                   | Path_index index ->
                       verify_expr fn parameters locals index;
                       if expression_type index <> Usize then error "array index is not usize")
@@ -713,7 +734,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
                     error (Printf.sprintf "IR element assignment type mismatch for local '%s'" name);
                   if
                     local.local_kind <> Opal_ast.Mutable
-                    && match local.local_type with Slice _ -> false | _ -> true
+                    && match local.local_type with Slice _ | View _ -> false | _ -> true
                   then error (Printf.sprintf "IR element assignment requires var '%s'" name);
                   if not local.local_initialized then
                     error (Printf.sprintf "IR element assignment to uninitialized local '%s'" name);
@@ -892,7 +913,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
             error ("duplicate IR parameter '" ^ parameter.name ^ "'");
           Hashtbl.replace parameters parameter.name parameter.typ;
           (match parameter.typ with
-          | Slice _ when not parameter.mutable_parameter ->
+          | (Slice _ | View _) when not parameter.mutable_parameter ->
               (* Elements of a mutable slice parameter are written through a slot. *)
               Hashtbl.replace locals parameter.local_id
                 {
@@ -932,3 +953,5 @@ let rec string_of_primitive_type = function
   | Array (length, element) -> "[" ^ string_of_int length ^ "]" ^ string_of_primitive_type element
   | Slice (mutable_view, element) ->
       (if mutable_view then "mut []" else "[]") ^ string_of_primitive_type element
+  | View (mutable_view, target) ->
+      (if mutable_view then "mut view " else "view ") ^ string_of_primitive_type target

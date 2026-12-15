@@ -1,0 +1,10 @@
+fn zerar(mut n: i32) {
+    n = 0
+}
+
+fn! main(): u8 {
+    var x: i32 = 1
+    val r = view x
+    zerar(mut r.*)
+    return 0
+}

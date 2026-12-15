@@ -12,6 +12,7 @@ and term =
   | Tuple_term of term list
   | Array_term of int * term
   | Slice_term of bool * term
+  | View_term of bool * term
 
 type solver = { mutable next_id : int }
 
@@ -39,6 +40,7 @@ let rec normalize = function
   | Primitive (Opal_ast.Array (length, element)) ->
       Array_term (length, normalize (Primitive element))
   | Primitive (Opal_ast.Slice (m, element)) -> Slice_term (m, normalize (Primitive element))
+  | Primitive (Opal_ast.View (m, target)) -> View_term (m, normalize (Primitive target))
   | term -> term
 
 let rec resolve term =
@@ -52,6 +54,7 @@ let rec resolve term =
   | Array_term (length, element) ->
       Option.map (fun element -> Opal_ast.Array (length, element)) (resolve element)
   | Slice_term (m, element) -> Option.map (fun e -> Opal_ast.Slice (m, e)) (resolve element)
+  | View_term (m, target) -> Option.map (fun e -> Opal_ast.View (m, e)) (resolve target)
   | Variable v -> Option.bind (root v).binding resolve
 
 (* The best known type for diagnostics: unresolved leaves are shown as the default [i32]. *)
@@ -61,6 +64,7 @@ let rec approximate term =
   | Tuple_term elements -> Opal_ast.Tuple (List.map approximate elements)
   | Array_term (length, element) -> Opal_ast.Array (length, approximate element)
   | Slice_term (m, element) -> Opal_ast.Slice (m, approximate element)
+  | View_term (m, target) -> Opal_ast.View (m, approximate target)
   | Variable v -> (
       match (root v).binding with Some bound -> approximate bound | None -> Opal_ast.Signed 32)
 
@@ -85,6 +89,13 @@ let rec slice_parts term =
   | Variable v -> Option.bind (root v).binding slice_parts
   | _ -> None
 
+(* The mutability and target type of a term that is a view. *)
+let rec view_parts term =
+  match normalize term with
+  | View_term (m, target) -> Some (m, target)
+  | Variable v -> Option.bind (root v).binding view_parts
+  | _ -> None
+
 let rec unify left right =
   match (normalize left, normalize right) with
   | Primitive a, Primitive b -> if a = b then None else Some (a, b)
@@ -98,6 +109,8 @@ let rec unify left right =
       if a <> b then Some (approximate left, approximate right) else unify x y
   | Slice_term (a, x), Slice_term (b, y) ->
       (* [mut []T] converts to [[]T] (left is the actual, right the expected); never back. *)
+      if a = b || a then unify x y else Some (approximate left, approximate right)
+  | View_term (a, x), View_term (b, y) ->
       if a = b || a then unify x y else Some (approximate left, approximate right)
   | Variable v, other -> unify_variable v other ~flipped:false
   | other, Variable v -> unify_variable v other ~flipped:true
@@ -126,3 +139,32 @@ and unify_variable v other ~flipped =
       None
   | _, Some bound ->
       if flipped then Option.map (fun (a, b) -> (b, a)) (unify other bound) else unify bound other
+
+(* What a write through [path] starting at a root of type [root] needs. [indirect] means the
+   write lands in storage other than the root variable (behind a view or a slice); [writable]
+   whether that storage may be written, and [via] the last indirection taken. *)
+type place_access = { writable : bool; indirect : bool; via : [ `Direct | `Slice | `View ] }
+
+let place_access ~root_mutable root path =
+  let rec walk term path access =
+    match path with
+    | [] -> access
+    | step :: rest -> (
+        match step with
+        | Opal_ast.Step_deref -> (
+            match view_parts term with
+            | Some (m, target) ->
+                walk target rest { writable = m; indirect = true; via = `View }
+            | None -> access)
+        | Opal_ast.Step_field index -> (
+            match tuple_elements term with
+            | Some elements when index < List.length elements ->
+                walk (List.nth elements index) rest access
+            | _ -> access)
+        | Opal_ast.Step_index _ -> (
+            match (slice_parts term, array_parts term) with
+            | Some (m, element), _ -> walk element rest { writable = m; indirect = true; via = `Slice }
+            | None, Some (_, element) -> walk element rest access
+            | None, None -> access))
+  in
+  walk root path { writable = root_mutable; indirect = false; via = `Direct }

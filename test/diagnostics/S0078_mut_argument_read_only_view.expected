@@ -1,0 +1,13 @@
+S0078_mut_argument_read_only_view.op:6:9: warning[W0002]: var 'x' is never reassigned; consider val
+  --> S0078_mut_argument_read_only_view.op:6:9
+   |
+6 |     var x: i32 = 1
+   |         ^
+S0078_mut_argument_read_only_view.op:8:15: error[S0078]: a 'mut' argument cannot write through a read-only view
+  --> S0078_mut_argument_read_only_view.op:8:15
+   |
+8 |     zerar(mut r.*)
+   |               ^
+  = note: take a 'mut view' to write through it
+opc: 1 error, 1 warning
+exit: 1

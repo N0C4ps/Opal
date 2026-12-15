@@ -1,0 +1,5 @@
+fn! main(): u8 {
+    val x: i32 = 1
+    val y = x.*
+    return 0
+}

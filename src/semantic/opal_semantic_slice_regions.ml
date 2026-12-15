@@ -12,7 +12,7 @@ let caller_region = 1
 let local_region depth = 2 + depth
 
 let rec carries_slice = function
-  | Slice _ -> true
+  | Slice _ | View _ -> true
   | Tuple elements -> List.exists carries_slice elements
   | Array (_, element) -> carries_slice element
   | _ -> false
@@ -35,6 +35,8 @@ let type_of = function
   | Typed_index (_, _, t, _) ->
       t
   | Typed_slice { slice_type; _ } -> slice_type
+  | Typed_view { view_type; _ } -> view_type
+  | Typed_deref (_, t, _) -> t
   | Typed_if_expression c -> c.typed_conditional_type
   | Typed_loop_expression l -> l.typed_loop_result_type
   | Typed_boolean _ -> Bool
@@ -63,7 +65,10 @@ let constant_value = function
 let rec place_root = function
   | Typed_local (id, _, _, _) -> Some (`Local id)
   | Typed_parameter (name, _, _) -> Some (`Parameter name)
-  | Typed_tuple_element (inner, _, _, _) | Typed_index (inner, _, _, _) -> place_root inner
+  | Typed_tuple_element (inner, _, _, _)
+  | Typed_index (inner, _, _, _)
+  | Typed_deref (inner, _, _) ->
+      place_root inner
   | _ -> None
 
 let analyze_function
@@ -130,23 +135,29 @@ let analyze_function
         (List.fold_left (fun all o -> if List.mem o all then all else o :: all) mine origins)
     end
   in
-  let storage_depth = function
-    | `Local id -> Option.value ~default:0 (Hashtbl.find_opt scope.depth id)
-    | `Parameter _ -> 0
-  in
   let parameter_origin_root name =
     match Hashtbl.find_opt parameter_ids name with Some id -> id | None -> -1
   in
   let root_id = function `Local id -> id | `Parameter name -> parameter_origin_root name in
-  let rec region expr =
+  (* The region of the storage a place names: a variable's own scope, the caller for a [mut]
+     parameter, or whatever a slice or view along the way points into. *)
+  let rec place_region place =
+    match place with
+    | Typed_local (id, _, _, _) ->
+        if Hashtbl.mem mutable_parameters id then caller_region
+        else local_region (Option.value ~default:0 (Hashtbl.find_opt scope.depth id))
+    | Typed_parameter _ -> local_region 0
+    | Typed_tuple_element (inner, _, _, _) -> place_region inner
+    | Typed_index (inner, _, _, _) -> (
+        match type_of inner with Slice _ -> region inner | _ -> place_region inner)
+    | Typed_deref (inner, _, _) -> region inner
+    | _ -> static_region
+  and region expr =
     match expr with
     | Typed_slice { slice_base; _ } -> (
-        match type_of slice_base with
-        | Slice _ -> region slice_base
-        | _ -> (
-            match place_root slice_base with
-            | Some root -> local_region (storage_depth root)
-            | None -> static_region))
+        match type_of slice_base with Slice _ -> region slice_base | _ -> place_region slice_base)
+    | Typed_view { view_operand; _ } -> place_region view_operand
+    | Typed_deref (inner, _, _) -> region inner
     | Typed_local (id, _, t, _) -> if carries_slice t then rank_of_variable id else static_region
     | Typed_parameter (name, t, _) ->
         if carries_slice t then
@@ -190,6 +201,11 @@ let analyze_function
                 [ { root = root_id root; range } ]
             | None -> [])
         | _ -> [])
+    | Typed_view { view_operand; _ } -> (
+        match place_root view_operand with
+        | Some root -> [ { root = root_id root; range = None } ]
+        | None -> [])
+    | Typed_deref (inner, _, _) -> origins_of inner
     | Typed_local (id, _, t, _) ->
         if carries_slice t then Option.value ~default:[] (Hashtbl.find_opt !current.views id)
         else []
@@ -265,7 +281,9 @@ let analyze_function
     | Typed_tuple_element (e, _, _, _)
     | Typed_array_repeat (e, _, _, _)
     | Typed_array_length (e, _, _)
-    | Typed_slice_length (e, _) ->
+    | Typed_slice_length (e, _)
+    | Typed_deref (e, _, _)
+    | Typed_view { view_operand = e; _ } ->
         again e
     | Typed_binary (a, _, b, _, _) | Typed_index (a, b, _, _) ->
         again a;
@@ -341,8 +359,8 @@ let analyze_function
             walk_expression ~final depth v;
             if final && carries_slice (type_of v) && region v > caller_region then
               report ~code:"S0076" ~span
-                ~notes:[ "a slice cannot outlive the array it views" ]
-                "this slice refers to storage that ends with the function")
+                ~notes:[ "a slice or view cannot outlive the storage it refers to" ]
+                "this slice or view refers to storage that ends with the function")
           value;
         !current.dead <- true
     | Typed_expression (e, _) -> walk_expression ~final depth e
@@ -356,7 +374,9 @@ let analyze_function
           d.local_initializer
     | Typed_assign a ->
         List.iter
-          (function Typed_element e -> walk_expression ~final depth e | Typed_field _ -> ())
+          (function
+            | Typed_element e -> walk_expression ~final depth e
+            | Typed_field _ | Typed_deref_step -> ())
           a.target_path;
         walk_expression ~final depth a.target_value;
         if final && !iterating <> [] then

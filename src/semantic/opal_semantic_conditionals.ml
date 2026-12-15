@@ -49,7 +49,7 @@ let install (ctx : Opal_semantic_context.t) =
       | Some Bool -> Some `Bool
       | Some Char -> Some `Char
       | Some Void -> Some `Void
-      | Some (Tuple _ | Array _ | Slice _ | Array_pending _) -> None
+      | Some (Tuple _ | Array _ | Slice _ | View _ | Array_pending _) -> None
       | None -> None
     in
     let rec floating_constant expression =
@@ -367,6 +367,9 @@ let install (ctx : Opal_semantic_context.t) =
               ^ Option.fold ~none:"" ~some:expr_key v.upper
               ^ (if v.mutable_view then ",mut" else "")
               ^ ")"
+          | View_expression v ->
+              (if v.mutable_view then "mutview(" else "view(") ^ expr_key v.operand ^ ")"
+          | Deref (e, _) -> "deref(" ^ expr_key e ^ ")"
           | Grouped (e, _) -> "group(" ^ expr_key e ^ ")"
           | Unary_negate (e, _) -> "neg(" ^ expr_key e ^ ")"
           | Unary (op, e, _) ->

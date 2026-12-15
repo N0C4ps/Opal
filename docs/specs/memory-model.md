@@ -279,12 +279,12 @@ fn! processar_lote(tamanho: usize, abortar: bool): u8 {
 
 ## Estado da implementação
 
-Já existe no compilador (v0.07): slices `[]T` e `mut []T`, ranges, indexação com limites, regiões de slices sensíveis ao fluxo (`S0076`), sobreposição de `mut` (`S0043`, `S0075`), escrita em iteração (`S0068`, `S0077`), tuplas e arrays por valor, análise de inicialização definitiva. **Todo o resto desta spec é novo.**
+Já existe no compilador (v0.07): slices `[]T` e `mut []T`, ranges, indexação com limites, regiões de slices sensíveis ao fluxo (`S0076`), sobreposição de `mut` (`S0043`, `S0075`), escrita em iteração (`S0068`, `S0077`), tuplas e arrays por valor, análise de inicialização definitiva. **Etapa A (views) implementada:** `view T`, `mut view T`, `view lugar`, `mut view lugar`, `.*` como leitura e como lugar (`=`, `+=`, `.N`, `[i]`, `mut v.*`), diagnósticos `S0078` a `S0081`, região de views no verificador de regiões (parâmetro `mut` pertence ao chamador e pode ser devolvido), `view` de constante vira dado do programa. **Todo o resto desta spec é novo.**
 
 Itens de implementação pendentes:
 
-1. Lexer e parser: token `.*`, palavras `view`, `move`, `defer`, `in` no tipo de retorno.
-2. `view T` e `mut view T`: tipos, `.*` como passo de lugar, regras de sobreposição para desreferência.
+1. ~~Lexer e parser: token `.*`, palavra `view`~~ (feito). Faltam `move`, `defer` e `in` no tipo de retorno.
+2. ~~`view T` e `mut view T`: tipos e `.*`~~ (feito). Faltam as regras de sobreposição, que dependem do item 3.
 3. Exclusividade lexical de `mut view` e `mut []T` (hoje não imposta nos slices) e análise de vivacidade com ponto fixo em laços.
 4. Verificador de linearidade e afinidade para `move`: o primeiro do compilador. Cobre estado por variável, fluxo em `if` e laços, desestruturação.
 5. `defer`: duplicar a limpeza em cada saída de escopo no IR, com a ordem de 6.4.

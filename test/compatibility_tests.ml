@@ -123,10 +123,18 @@ let source_for path expected =
         == 17 and rest.len == 4 and cursor[0] == 3 and v[3] == 14 and whole[2..2].len == 0 and \
         whole[..2] == v[..2] and table_tail()[1] == 6 and table_tail().len == 2 and \
         grid_tail()[1][0] == 5 and flow_pick(whole)[0] == 0 }\n\
+        fn bump_view(v: mut view i32) { v.* += 1 }\n\
+        fn read_view(v: view i32): i32 { return v.* }\n\
+        fn cell(mut t: (i32, u8)): mut view i32 { return mut view t.0 }\n\
+        const VIEW_K: i32 = 7\n\
+        fn view_probe(): bool { var x: i32 = 1 var pair: (i32, u8) = (2, 3) var grid: [2]u8 = \
+        [4, 5] val m = mut view x bump_view(m) m.* += 10 val c = cell(mut pair) c.* = 20 val g = \
+        mut view grid g.*[1] = 9 val k = view VIEW_K return read_view(view x) == 12 and pair.0 == \
+        20 and grid[1] == 9 and k.* == 7 }\n\
         const LOOP_CHECK: bool = loop_sum() == 43\n\
         fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
         true } break give false } if found and conversion_probe() and arithmetic_probe() and \
-        tuple_probe() and array_probe() and slice_probe() and nested_probe() { var output: u8 = 0 \
+        tuple_probe() and array_probe() and slice_probe() and view_probe() and nested_probe() { var output: u8 = 0 \
         while output < %d { output += 1 } return output } return 1 }\n"
        expected)
 

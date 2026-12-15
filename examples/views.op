@@ -1,0 +1,40 @@
+// Views: `view T` reads a place without copying it; `mut view T` also lets the callee write it.
+// `.*` follows a view to the value behind it, both to read and to write.
+const LIMIT: i32 = 100
+
+fn read(value: view i32): i32 {
+    return value.*
+}
+
+fn add(target: mut view i32, amount: i32) {
+    target.* += amount
+}
+
+// A view derived from a `mut` parameter belongs to the caller, so it can be returned.
+fn left(mut pair: (i32, i32)): mut view i32 {
+    return mut view pair.0
+}
+
+fn! main(): u8 {
+    var counter: i32 = 1
+    var pair: (i32, i32) = (10, 20)
+    var cells: [3]u8 = [1, 2, 3]
+
+    val handle = mut view counter
+    add(handle, 4)
+    handle.* *= 2
+
+    val first = left(mut pair)
+    first.* = 7
+
+    val all = mut view cells
+    all.*[2] = 9
+
+    val limit = view LIMIT
+    var checks: u8 = 0
+    if read(view counter) == 10 { checks += 1 }
+    if pair.0 == 7 { checks += 1 }
+    if cells[2] == 9 { checks += 1 }
+    if limit.* == 100 { checks += 1 }
+    return checks
+}
