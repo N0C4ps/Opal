@@ -219,47 +219,48 @@ and value_equality st typ (lhs : operand) (rhs : operand) : operand =
       let before = st.current_block in
       let same_length = State.fresh st in
       compare_integers st.out ~dst:same_length "eq" ty left_length.name right_length.name;
-      if element = Opal_ir.Void then operand "i1" same_length else begin
-      let head = State.fresh_block st "opal.seq.head." in
-      let body = State.fresh_block st "opal.seq.body." in
-      let step = State.fresh_block st "opal.seq.step." in
-      let same_exit = State.fresh_block st "opal.seq.same." in
-      let differ = State.fresh_block st "opal.seq.diff." in
-      let merge = State.fresh_block st "opal.seq.merge." in
-      let loop_start = head in
-      conditional_branch st.out same_length loop_start differ;
-      label st.out head;
-      st.current_block <- head;
-      let position = State.fresh st and next = State.fresh st in
-      phi st.out ~dst:position ty [ ("0", before); (next, step) ];
-      let more = State.fresh st in
-      compare_integers st.out ~dst:more "ult" ty position left_length.name;
-      conditional_branch st.out more body same_exit;
-      label st.out body;
-      st.current_block <- body;
-      let load_element pointer =
-        let slot = State.fresh st in
-        instruction st.out "%s = getelementptr %s, ptr %s, %s %s" slot
-          (llvm_type st.target element) pointer ty position;
-        load_value st element slot
-      in
-      let left = load_element left_pointer in
-      let right = load_element right_pointer in
-      let same = value_equality st element left right in
-      conditional_branch st.out same.name step differ;
-      label st.out step;
-      st.current_block <- step;
-      instruction st.out "%s = add %s %s, 1" next ty position;
-      branch st.out head;
-      label st.out same_exit;
-      branch st.out merge;
-      label st.out differ;
-      branch st.out merge;
-      label st.out merge;
-      st.current_block <- merge;
-      let dst = State.fresh st in
-      phi st.out ~dst "i1" [ ("true", same_exit); ("false", differ) ];
-      operand "i1" dst
+      if element = Opal_ir.Void then operand "i1" same_length
+      else begin
+        let head = State.fresh_block st "opal.seq.head." in
+        let body = State.fresh_block st "opal.seq.body." in
+        let step = State.fresh_block st "opal.seq.step." in
+        let same_exit = State.fresh_block st "opal.seq.same." in
+        let differ = State.fresh_block st "opal.seq.diff." in
+        let merge = State.fresh_block st "opal.seq.merge." in
+        let loop_start = head in
+        conditional_branch st.out same_length loop_start differ;
+        label st.out head;
+        st.current_block <- head;
+        let position = State.fresh st and next = State.fresh st in
+        phi st.out ~dst:position ty [ ("0", before); (next, step) ];
+        let more = State.fresh st in
+        compare_integers st.out ~dst:more "ult" ty position left_length.name;
+        conditional_branch st.out more body same_exit;
+        label st.out body;
+        st.current_block <- body;
+        let load_element pointer =
+          let slot = State.fresh st in
+          instruction st.out "%s = getelementptr %s, ptr %s, %s %s" slot
+            (llvm_type st.target element) pointer ty position;
+          load_value st element slot
+        in
+        let left = load_element left_pointer in
+        let right = load_element right_pointer in
+        let same = value_equality st element left right in
+        conditional_branch st.out same.name step differ;
+        label st.out step;
+        st.current_block <- step;
+        instruction st.out "%s = add %s %s, 1" next ty position;
+        branch st.out head;
+        label st.out same_exit;
+        branch st.out merge;
+        label st.out differ;
+        branch st.out merge;
+        label st.out merge;
+        st.current_block <- merge;
+        let dst = State.fresh st in
+        phi st.out ~dst "i1" [ ("true", same_exit); ("false", differ) ];
+        operand "i1" dst
       end
   | Opal_ir.Array (length, element) ->
       if length = 0 || element = Opal_ir.Void then operand "i1" "true"
@@ -373,17 +374,15 @@ and static_address (st : State.t) (base : Opal_ir.expression) : string option =
     when elements <> []
          && List.for_all
               (function
-                | Opal_ir.Integer_constant _ | Opal_ir.Float_constant _
-                | Opal_ir.Boolean_constant _ | Opal_ir.Character_constant _ ->
+                | Opal_ir.Integer_constant _ | Opal_ir.Float_constant _ | Opal_ir.Boolean_constant _
+                | Opal_ir.Character_constant _ ->
                     true
                 | _ -> false)
               elements
          && element <> Opal_ir.Void ->
       let element_type = llvm_type st.target element in
       let items =
-        List.map
-          (fun e -> element_type ^ " " ^ (value_of (expression st e)).name)
-          elements
+        List.map (fun e -> element_type ^ " " ^ (value_of (expression st e)).name) elements
       in
       let name = Printf.sprintf "@opal.const.%d" st.global_count in
       st.global_count <- st.global_count + 1;
@@ -437,12 +436,12 @@ and slice_make st ~base ~lower ~upper ~inclusive ~typ : operand =
     match upper with
     | None -> length
     | Some hi ->
-        (if inclusive then
-           check "uge" hi length
-             (match (constant hi, constant length) with Some h, Some l -> h < l | _ -> false)
-         else
-           check "ugt" hi length
-             (match (constant hi, constant length) with Some h, Some l -> h <= l | _ -> false));
+        if inclusive then
+          check "uge" hi length
+            (match (constant hi, constant length) with Some h, Some l -> h < l | _ -> false)
+        else
+          check "ugt" hi length
+            (match (constant hi, constant length) with Some h, Some l -> h <= l | _ -> false);
         hi
   in
   let start = Option.value ~default:"0" lower in
@@ -1043,9 +1042,7 @@ let uses_for_loop module_ =
 
 let uses_array_index module_ =
   Opal_ir_walk.exists_in_module
-    ~expression:(function
-      | Opal_ir.Array_index _ | Opal_ir.Slice_make _ -> true
-      | _ -> false)
+    ~expression:(function Opal_ir.Array_index _ | Opal_ir.Slice_make _ -> true | _ -> false)
     ~statement:(function
       | Opal_ir.Assign_local { path; _ } ->
           List.exists (function Opal_ir.Path_index _ -> true | Opal_ir.Path_field _ -> false) path

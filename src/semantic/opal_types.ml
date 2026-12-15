@@ -106,24 +106,23 @@ let rec unify left right =
 (* A variable against another term; [flipped] keeps the actual/expected order for the slice
    coercion when the variable is the expected side. *)
 and unify_variable v other ~flipped =
-      let r = root v in
-      (match (other, r.binding) with
-      | Variable w, _ when root w == r -> None
-      | Variable w, _ -> (
-          let rw = root w in
-          let winner, loser = if r.rank < rw.rank then (rw, r) else (r, rw) in
-          let loser_binding = loser.binding in
-          loser.parent <- Some winner;
-          if winner.rank = loser.rank then winner.rank <- winner.rank + 1;
-          match (winner.binding, loser_binding) with
-          | None, binding ->
-              winner.binding <- binding;
-              None
-          | Some _, None -> None
-          | Some a, Some b -> unify a b)
-      | _, None ->
-          r.binding <- Some other;
+  let r = root v in
+  match (other, r.binding) with
+  | Variable w, _ when root w == r -> None
+  | Variable w, _ -> (
+      let rw = root w in
+      let winner, loser = if r.rank < rw.rank then (rw, r) else (r, rw) in
+      let loser_binding = loser.binding in
+      loser.parent <- Some winner;
+      if winner.rank = loser.rank then winner.rank <- winner.rank + 1;
+      match (winner.binding, loser_binding) with
+      | None, binding ->
+          winner.binding <- binding;
           None
-      | _, Some bound -> if flipped then Option.map (fun (a, b) -> (b, a)) (unify other bound)
-        else unify bound other
-)
+      | Some _, None -> None
+      | Some a, Some b -> unify a b)
+  | _, None ->
+      r.binding <- Some other;
+      None
+  | _, Some bound ->
+      if flipped then Option.map (fun (a, b) -> (b, a)) (unify other bound) else unify bound other

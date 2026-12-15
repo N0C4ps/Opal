@@ -424,7 +424,7 @@ let parse (tokens : Opal_token.t list) =
         ignore (take ());
         let property = take () in
         parse_postfix (Array_length (expression, cover (expression_span expression) property.span))
-    | Symbol "[", _ -> (
+    | Symbol "[", _ ->
         ignore (take ());
         let range_follows () = match kind () with Symbol (".." | "..=") -> true | _ -> false in
         let finish_slice lower =
@@ -449,7 +449,7 @@ let parse (tokens : Opal_token.t list) =
           else
             let close = expect_symbol "]" in
             parse_postfix
-              (Index (expression, position, cover (expression_span expression) close.span)))
+              (Index (expression, position, cover (expression_span expression) close.span))
     | _ -> expression
   and parse_primary () =
     match take () with

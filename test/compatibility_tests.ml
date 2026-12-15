@@ -114,17 +114,16 @@ let source_for path expected =
         fn tail(d: []i32): []i32 { return d[1..] }\n\
         const SLICE_TABLE: []u8 = [4, 5, 6][..]\n\
         fn table_tail(): []u8 { return SLICE_TABLE[1..] }\n\
-        fn slice_probe(): bool { var v: [5]i32 = [1, 2, 3, 4, 5] val whole = v[..] \
-        val mid = whole[1..=3] zero(mut v[..2]) val rest = tail(whole) var cursor = whole \
-        cursor = cursor[2..] val edit = mut v[3..] edit[0] += 10 return total(whole) == 22 and \
-        total(mid) == 17 and rest.len == 4 and cursor[0] == 3 and v[3] == 14 and \
-        whole[2..2].len == 0 and whole[..2] == v[..2] and table_tail()[1] == 6 and \
-        table_tail().len == 2 }\n\
+        fn slice_probe(): bool { var v: [5]i32 = [1, 2, 3, 4, 5] val whole = v[..] val mid = \
+        whole[1..=3] zero(mut v[..2]) val rest = tail(whole) var cursor = whole cursor = \
+        cursor[2..] val edit = mut v[3..] edit[0] += 10 return total(whole) == 22 and total(mid) \
+        == 17 and rest.len == 4 and cursor[0] == 3 and v[3] == 14 and whole[2..2].len == 0 and \
+        whole[..2] == v[..2] and table_tail()[1] == 6 and table_tail().len == 2 }\n\
         const LOOP_CHECK: bool = loop_sum() == 43\n\
         fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
         true } break give false } if found and conversion_probe() and arithmetic_probe() and \
-        tuple_probe() and array_probe() and slice_probe() and nested_probe() { var output: u8 = 0 while output < %d \
-        { output += 1 } return output } return 1 }\n"
+        tuple_probe() and array_probe() and slice_probe() and nested_probe() { var output: u8 = 0 \
+        while output < %d { output += 1 } return output } return 1 }\n"
        expected)
 
 let test_binaries opc root source target inspect =

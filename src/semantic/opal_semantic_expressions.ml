@@ -212,7 +212,7 @@ let install (ctx : Opal_semantic_context.t) =
                 (None, Opal_types.Variable (fresh ()), false)
           in
           (match (constant lower_value, constant upper_value) with
-          | Some a, Some b when (if inclusive then a > b else a > b) ->
+          | Some a, Some b when if inclusive then a > b else a > b ->
               report ~code:"S0072" ~span
                 (Printf.sprintf "the slice start %d is greater than its end %d" a b)
           | _ -> ());

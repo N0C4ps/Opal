@@ -64,9 +64,16 @@ let rec place_root = function
   | Typed_tuple_element (inner, _, _, _) | Typed_index (inner, _, _, _) -> place_root inner
   | _ -> None
 
-let analyze_function ~(report : code:string -> span:Opal_span.t -> notes:string list -> string -> unit) (fn : typed_function_decl) =
+let analyze_function
+    ~(report : code:string -> span:Opal_span.t -> notes:string list -> string -> unit)
+    (fn : typed_function_decl) =
   let scope =
-    { rank = Hashtbl.create 16; origins = Hashtbl.create 16; depth = Hashtbl.create 16; changed = false }
+    {
+      rank = Hashtbl.create 16;
+      origins = Hashtbl.create 16;
+      depth = Hashtbl.create 16;
+      changed = false;
+    }
   in
   let parameter_ids = Hashtbl.create 8 in
   let mutable_parameters = Hashtbl.create 8 in
@@ -75,8 +82,7 @@ let analyze_function ~(report : code:string -> span:Opal_span.t -> notes:string 
       Hashtbl.replace parameter_ids p.typed_name p.typed_local_id;
       Hashtbl.replace scope.depth p.typed_local_id 0;
       if p.typed_mutable then Hashtbl.replace mutable_parameters p.typed_local_id ();
-      if carries_slice p.typed_type then
-        Hashtbl.replace scope.rank p.typed_local_id caller_region)
+      if carries_slice p.typed_type then Hashtbl.replace scope.rank p.typed_local_id caller_region)
     fn.typed_parameters;
   let rank_of_variable id = Option.value ~default:static_region (Hashtbl.find_opt scope.rank id) in
   let join_rank id rank =
@@ -87,7 +93,9 @@ let analyze_function ~(report : code:string -> span:Opal_span.t -> notes:string 
   in
   let join_origins id origins =
     let current = Option.value ~default:[] (Hashtbl.find_opt scope.origins id) in
-    let merged = List.fold_left (fun all o -> if List.mem o all then all else o :: all) current origins in
+    let merged =
+      List.fold_left (fun all o -> if List.mem o all then all else o :: all) current origins
+    in
     if List.length merged <> List.length current then begin
       Hashtbl.replace scope.origins id merged;
       scope.changed <- true
@@ -158,8 +166,11 @@ let analyze_function ~(report : code:string -> span:Opal_span.t -> notes:string 
     | Typed_parameter (name, t, _) ->
         if carries_slice t then [ { root = parameter_origin_root name; range = None } ] else []
     | Typed_call (_, arguments, _, _) ->
-        List.concat_map (fun (a : typed_call_argument) -> origins_of a.typed_argument_value) arguments
-    | Typed_tuple (elements, _, _) | Typed_array (elements, _, _) -> List.concat_map origins_of elements
+        List.concat_map
+          (fun (a : typed_call_argument) -> origins_of a.typed_argument_value)
+          arguments
+    | Typed_tuple (elements, _, _) | Typed_array (elements, _, _) ->
+        List.concat_map origins_of elements
     | Typed_convert (_, inner, _, _) -> origins_of inner
     | _ -> []
   in
@@ -223,8 +234,7 @@ let analyze_function ~(report : code:string -> span:Opal_span.t -> notes:string 
         walk_statements ~final (depth + 1) b.typed_branch_body;
         Option.iter (walk_expression ~final (depth + 1)) b.typed_branch_result)
       c.typed_conditional_branches
-  and walk_statements ~final depth statements =
-    List.iter (walk_statement ~final depth) statements
+  and walk_statements ~final depth statements = List.iter (walk_statement ~final depth) statements
   and walk_statement ~final depth statement =
     match statement with
     | Typed_block (body, _) -> walk_statements ~final (depth + 1) body
@@ -257,13 +267,13 @@ let analyze_function ~(report : code:string -> span:Opal_span.t -> notes:string 
           let value_rank = region a.target_value in
           let cap =
             if Hashtbl.mem mutable_parameters a.target_id then caller_region
-            else
-              local_region (Option.value ~default:0 (Hashtbl.find_opt scope.depth a.target_id))
+            else local_region (Option.value ~default:0 (Hashtbl.find_opt scope.depth a.target_id))
           in
           if final && value_rank > cap then
             report ~code:"S0076" ~span:a.target_span
               ~notes:[ "a slice cannot be stored in a variable that outlives its array" ]
-              (Printf.sprintf "this slice refers to storage that ends before '%s' does" a.target_name);
+              (Printf.sprintf "this slice refers to storage that ends before '%s' does"
+                 a.target_name);
           join_rank a.target_id value_rank;
           join_origins a.target_id (origins_of a.target_value)
         end

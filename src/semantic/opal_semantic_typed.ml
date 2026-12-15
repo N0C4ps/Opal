@@ -105,9 +105,11 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
             slice_type = typ;
             slice_span = s.span;
           }
-    | Array_length (inner, span) when (match Expression_table.find_opt expression_types inner with
-          | Some term -> ( match Opal_types.resolve term with Some (Slice _) -> true | _ -> false)
-          | None -> false) ->
+    | Array_length (inner, span)
+      when match Expression_table.find_opt expression_types inner with
+           | Some term -> (
+               match Opal_types.resolve term with Some (Slice _) -> true | _ -> false)
+           | None -> false ->
         Typed_slice_length (typed_expression inner, span)
     | Array_length (inner, span) ->
         let length =
