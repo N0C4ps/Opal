@@ -27,12 +27,13 @@ let rec iter_expression ~expression ~statement e =
       Option.iter again upper
   | Slice_length { slice; _ } -> again slice
   | View_make { place; _ } -> again place
-  | Region_op { arguments; _ } | Hardware_op { arguments; _ } ->
+  | Region_op { arguments; _ } | Hardware_op { arguments; _ } | String_op { arguments; _ } ->
       List.iter (fun (a : call_argument) -> again a.value) arguments
   | Deref { view; _ } -> again view
   | Conditional c -> iter_conditional ~expression ~statement c
   | Loop_expression l -> iter_loop ~expression ~statement l
-  | Integer_constant _ | Float_constant _ | Boolean_constant _ | Character_constant _ | Parameter _
+  | Integer_constant _ | Float_constant _ | Boolean_constant _ | Character_constant _
+  | String_constant _ | Parameter _
   | Local_variable _ | Debug_read_i32 _ ->
       ()
 

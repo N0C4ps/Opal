@@ -1,0 +1,5 @@
+fn! main(): u8 {
+    val text = "abc"
+    val first = text[0]
+    return 0
+}

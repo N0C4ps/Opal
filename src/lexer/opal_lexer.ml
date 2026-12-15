@@ -158,6 +158,42 @@ let lex ~file source =
       | '\'' ->
           scan_character ();
           loop ()
+      | '"' when !i + 2 < n && source.[!i + 1] = '"' && source.[!i + 2] = '"' ->
+          (* A raw string: no escapes, and the newline right after the opening quotes is dropped.
+             Its backslashes are doubled so the common decoder reads them back literally. *)
+          let start = position () in
+          for _ = 1 to 3 do
+            ignore (advance ())
+          done;
+          if !i < n && source.[!i] = '\n' then ignore (advance ())
+          else if !i + 1 < n && source.[!i] = '\r' && source.[!i + 1] = '\n' then begin
+            ignore (advance ());
+            ignore (advance ())
+          end;
+          let value = Buffer.create 64 in
+          let rec read_raw () =
+            if !i >= n then
+              diagnostics :=
+                Opal_diagnostic.error
+                  ~span:{ Opal_span.file; start_pos = start; end_pos = position () }
+                  "unterminated raw string"
+                :: !diagnostics
+            else if !i + 2 < n + 0 && source.[!i] = '"' && source.[!i + 1] = '"' && source.[!i + 2] = '"'
+            then begin
+              for _ = 1 to 3 do
+                ignore (advance ())
+              done;
+              emit start (Quoted (Buffer.contents value))
+            end
+            else begin
+              (match advance () with
+              | '\\' -> Buffer.add_string value "\\\\"
+              | c -> Buffer.add_char value c);
+              read_raw ()
+            end
+          in
+          read_raw ();
+          loop ()
       | '"' ->
           let start = position () in
           ignore (advance ());

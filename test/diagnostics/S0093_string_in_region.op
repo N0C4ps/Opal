@@ -1,0 +1,7 @@
+fn! main(): u8 {
+    var memory: [64]u8 = [0 repeat 64]
+    var reg = new_region_from_buffer(mut memory[..])
+    val cell = alloc(mut reg, "abc")
+    free_region(move reg)
+    return 0
+}

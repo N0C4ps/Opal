@@ -1,0 +1,13 @@
+S0105_string_index.op:3:9: warning[W0001]: 'first' is never used
+  --> S0105_string_index.op:3:9
+   |
+3 |     val first = text[0]
+   |         ^^^^^
+S0105_string_index.op:3:17: error[S0105]: a str cannot be indexed
+  --> S0105_string_index.op:3:17
+   |
+3 |     val first = text[0]
+   |                 ^^^^^^^
+  = note: use s.bytes[i] for a byte, or 'for c in s' to walk the characters
+opc: 1 error, 1 warning
+exit: 1

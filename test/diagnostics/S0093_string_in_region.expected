@@ -1,0 +1,13 @@
+S0093_string_in_region.op:4:9: warning[W0001]: 'cell' is never used
+  --> S0093_string_in_region.op:4:9
+   |
+4 |     val cell = alloc(mut reg, "abc")
+   |         ^^^^
+S0093_string_in_region.op:4:16: error[S0093]: a value of type str cannot be allocated in a region
+  --> S0093_string_in_region.op:4:16
+   |
+4 |     val cell = alloc(mut reg, "abc")
+   |                ^^^^^^^^^^^^^^^^^^^^^
+  = note: a region holds plain data only: numbers, tuples and arrays of them; a view, a slice or a Region could outlive what it points to
+opc: 1 error, 1 warning
+exit: 1

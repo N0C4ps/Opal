@@ -59,7 +59,8 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     | Float literal -> Typed_float (literal, typ)
     | Boolean (value, span) -> Typed_boolean (value, span)
     | Character (scalar, span) -> Typed_character (scalar, span)
-    | Format_string (_, span) -> Typed_integer ({ negative = false; digits = "0"; span }, Void)
+    | Format_string (raw, span) ->
+        Typed_string (Result.value (Opal_string_literal.decode raw) ~default:"", span)
     | Unary_negate (operand, span) -> (
         match operand with
         | Integer literal -> Typed_integer ({ literal with negative = not literal.negative }, typ)
@@ -93,6 +94,19 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     | Array_repeat (value, _, span) ->
         let count = match typ with Array (length, _) -> length | _ -> 0 in
         Typed_array_repeat (typed_expression value, count, typ, span)
+    | Index (array, position, span)
+      when match Expression_table.find_opt expression_types array with
+           | Some term -> Opal_types.resolve term = Some Str
+           | None -> false ->
+        (* The hidden element read of [for c in s]: the character that starts at [position]. *)
+        Typed_call
+          ( "opal.str.char_at",
+            [
+              { typed_argument_mutable = false; typed_argument_value = typed_expression array };
+              { typed_argument_mutable = false; typed_argument_value = typed_expression position };
+            ],
+            Char,
+            span )
     | Index (array, position, span) ->
         Typed_index (typed_expression array, typed_expression position, typ, span)
     | Slice_expression s ->
@@ -113,7 +127,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     | Array_length (inner, span)
       when match Expression_table.find_opt expression_types inner with
            | Some term -> (
-               match Opal_types.resolve term with Some (Slice _) -> true | _ -> false)
+               match Opal_types.resolve term with Some (Slice _ | Str) -> true | _ -> false)
            | None -> false ->
         Typed_slice_length (typed_expression inner, span)
     | Array_length (inner, span) ->
@@ -233,7 +247,47 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
       typed_loop_id = metadata.semantic_loop_id;
       typed_loop_label = loop.loop_label;
       typed_loop_kind = typed_kind;
-      typed_loop_body = typed_statements loop.loop_body;
+      typed_loop_body =
+        (let body = typed_statements loop.loop_body in
+         match (loop.loop_kind, typed_kind) with
+         | ( For_loop { item_name = "_index"; end_value = Array_length (inner, _); item_span; _ },
+             Typed_for_loop { typed_item_id; typed_item_type; _ } )
+           when match Expression_table.find_opt expression_types inner with
+                | Some term -> Opal_types.resolve term = Some Str
+                | None -> false ->
+             (* Only the first byte of each character runs the body. *)
+             let guard =
+               Typed_call
+                 ( "opal.str.boundary",
+                   [
+                     { typed_argument_mutable = false; typed_argument_value = typed_expression inner };
+                     {
+                       typed_argument_mutable = false;
+                       typed_argument_value =
+                         Typed_local (typed_item_id, "_index", typed_item_type, item_span);
+                     };
+                   ],
+                   Bool,
+                   item_span )
+             in
+             [
+               Typed_if_statement
+                 {
+                   typed_conditional_branches =
+                     [
+                       {
+                         typed_branch_condition = Some guard;
+                         typed_branch_body = body;
+                         typed_branch_result = None;
+                         typed_branch_span = loop.loop_span;
+                       };
+                     ];
+                   typed_conditional_type = Void;
+                   typed_conditional_is_expression = false;
+                   typed_conditional_span = loop.loop_span;
+                 };
+             ]
+         | _ -> body);
       typed_loop_span = loop.loop_span;
       typed_loop_is_expression = metadata.semantic_is_expression;
       typed_loop_result_type =

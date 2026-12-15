@@ -6,7 +6,7 @@ open Opal_semantic_context
 let rec supports_equality = function
   | Opal_ast.Tuple elements -> List.for_all supports_equality elements
   | Opal_ast.Array (_, element) | Opal_ast.Slice (_, element) -> supports_equality element
-  | Opal_ast.Void -> true
+  | Opal_ast.Void | Opal_ast.Str -> true
   | typ ->
       Opal_semantic_type_rules.(is_integer typ || is_float typ)
       || typ = Opal_ast.Bool || typ = Opal_ast.Char
@@ -31,7 +31,7 @@ let check_operators (ctx : Opal_semantic_context.t) =
             | Bitwise_and | Bitwise_xor | Bitwise_or -> is_integer l
             | Equal | Not_equal -> supports_equality l
             | Less_than | Less_equal | Greater_than | Greater_equal ->
-                is_integer l || is_float l || l = Char
+                is_integer l || is_float l || l = Char || l = Str
             | Logical_and | Logical_or -> l = Bool
           in
           if not valid then

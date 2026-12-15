@@ -24,7 +24,7 @@ and max_category a b =
 
 (* Data that may live in a region: no view, slice or region inside. *)
 let rec plain = function
-  | View _ | Slice _ | Region -> false
+  | View _ | Slice _ | Str | Region -> false
   | Tuple elements -> List.for_all plain elements
   | Array (_, element) -> plain element
   | _ -> true
@@ -54,6 +54,7 @@ let rec type_of = function
   | Typed_loop_expression l -> l.typed_loop_result_type
   | Typed_boolean _ -> Bool
   | Typed_character _ -> Char
+  | Typed_string _ -> Str
   | Typed_array_length _ | Typed_slice_length _ -> Usize
   | Typed_debug_print _ -> Void
   | Typed_debug_read_i32 _ -> Signed 32
@@ -271,7 +272,8 @@ let analyze_function ~(target : Opal_target.t) ~(category : value_type -> catego
         Option.iter value s.slice_upper
     | Typed_if_expression c -> walk_conditional ~consume c
     | Typed_loop_expression l -> walk_loop l
-    | Typed_integer _ | Typed_float _ | Typed_boolean _ | Typed_character _ | Typed_float_constant _
+    | Typed_integer _ | Typed_float _ | Typed_boolean _ | Typed_character _ | Typed_string _
+    | Typed_float_constant _
     | Typed_debug_read_i32 _ ->
         ()
   and walk_conditional ~consume (c : typed_conditional) =

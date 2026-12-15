@@ -1,0 +1,38 @@
+// Strings: a read-only UTF-8 view, literals in .rodata, byte slicing and character iteration.
+const PREFIXO: str = "opal "
+const VERSAO: str = "0.1"
+const BANNER: str = const_str_concat(PREFIXO, VERSAO)
+
+const RAW: str = """
+linha com \n e "aspas"
+"""
+
+fn! saudacao(mut reg: Region, nome: str): str in reg {
+    val com_virgula = str_concat(mut reg, "oi, ", nome)
+    return str_concat(mut reg, com_virgula, "!")
+}
+
+fn! main(): u8 {
+    var pontos: u32 = 0
+    for c in "aé€😀" {
+        pontos += 1
+        if c == '€' {
+            pontos += 10
+        }
+    }
+    var soma: u32 = 0
+    for b in "hi".bytes {
+        soma += b to u32
+    }
+    var memoria: [64]u8 = [0 repeat 64]
+    var reg = new_region_from_buffer(mut memoria[..])
+    val texto = saudacao(mut reg, "mundo")
+    val parte = texto[4..9]
+    val certo = texto == "oi, mundo!" and parte == "mundo" and "ab" < "b"
+    val tamanhos = BANNER.len + RAW.len + "é".len
+    free_region(move reg)
+    if certo and pontos == 14 and soma == 209 and tamanhos == 33 {
+        return 42
+    }
+    return 1
+}

@@ -42,7 +42,7 @@ let check (ctx : Opal_semantic_context.t) =
               report ~code:"S0094" ~span
                 (Printf.sprintf "'in %s' needs a parameter of type Region or view Region" name));
           match f.return_type with
-          | Some (View _ | Slice _) -> ()
+          | Some (View _ | Slice _ | Str) -> ()
           | _ ->
               report ~code:"S0094" ~span
                 ~notes:[ "'in' binds a returned view or slice to a region" ]

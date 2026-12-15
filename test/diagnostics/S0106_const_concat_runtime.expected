@@ -1,0 +1,8 @@
+S0106_const_concat_runtime.op:2:12: error[S0106]: const_str_concat joins only string literals and constants
+  --> S0106_const_concat_runtime.op:2:12
+   |
+2 |     return const_str_concat(a, "x")
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^
+  = note: use str_concat(mut reg, a, b) to join texts known only at run time
+opc: 1 error, 0 warnings
+exit: 1

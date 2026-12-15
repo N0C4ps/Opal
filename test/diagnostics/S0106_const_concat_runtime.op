@@ -1,0 +1,7 @@
+fn! join(a: str): str {
+    return const_str_concat(a, "x")
+}
+
+fn! main(): u8 {
+    return join("a").len wrap to u8
+}

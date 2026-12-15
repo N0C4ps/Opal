@@ -22,6 +22,96 @@ let target_preamble = function
   | Opal_target.Armv7_qemu_virt -> "target triple = \"armv7a-none-eabi\"\n"
   | Opal_target.Aarch64_qemu_virt -> "target triple = \"aarch64-unknown-none-elf\"\n"
 
+(* Byte-wise lexicographic comparison of two texts: -1, 0 or 1. *)
+let str_compare ~bits =
+  Printf.sprintf
+    "define internal i32 @opal.str.compare(ptr %%a, i%d %%alen, ptr %%b, i%d %%blen) {\n\
+     entry:\n\
+    \  %%shorter = icmp ult i%d %%alen, %%blen\n\
+    \  %%min = select i1 %%shorter, i%d %%alen, i%d %%blen\n\
+    \  br label %%head\n\
+     head:\n\
+    \  %%i = phi i%d [ 0, %%entry ], [ %%next, %%step ]\n\
+    \  %%more = icmp ult i%d %%i, %%min\n\
+    \  br i1 %%more, label %%body, label %%tail\n\
+     body:\n\
+    \  %%pa = getelementptr i8, ptr %%a, i%d %%i\n\
+    \  %%pb = getelementptr i8, ptr %%b, i%d %%i\n\
+    \  %%ca = load i8, ptr %%pa\n\
+    \  %%cb = load i8, ptr %%pb\n\
+    \  %%differ = icmp ne i8 %%ca, %%cb\n\
+    \  br i1 %%differ, label %%decide, label %%step\n\
+     step:\n\
+    \  %%next = add i%d %%i, 1\n\
+    \  br label %%head\n\
+     decide:\n\
+    \  %%below = icmp ult i8 %%ca, %%cb\n\
+    \  %%order = select i1 %%below, i32 -1, i32 1\n\
+    \  ret i32 %%order\n\
+     tail:\n\
+    \  %%less = icmp ult i%d %%alen, %%blen\n\
+    \  %%greater = icmp ugt i%d %%alen, %%blen\n\
+    \  %%first = select i1 %%less, i32 -1, i32 0\n\
+    \  %%last = select i1 %%greater, i32 1, i32 %%first\n\
+    \  ret i32 %%last\n\
+     }\n"
+    bits bits bits bits bits bits bits bits bits bits bits bits
+
+(* Decodes the scalar that starts at byte [i] of a valid UTF-8 text. *)
+let str_char_at =
+  "define internal i32 @opal.str.char_at(ptr %s, i64 %i) {\n\
+   entry:\n\
+  \  %p0 = getelementptr i8, ptr %s, i64 %i\n\
+  \  %b0 = load i8, ptr %p0\n\
+  \  %c0 = zext i8 %b0 to i32\n\
+  \  %ascii = icmp ult i32 %c0, 128\n\
+  \  br i1 %ascii, label %one, label %multi\n\
+   one:\n\
+  \  ret i32 %c0\n\
+   multi:\n\
+  \  %j1 = add i64 %i, 1\n\
+  \  %p1 = getelementptr i8, ptr %s, i64 %j1\n\
+  \  %b1 = load i8, ptr %p1\n\
+  \  %c1 = zext i8 %b1 to i32\n\
+  \  %t1 = and i32 %c1, 63\n\
+  \  %two = icmp ult i32 %c0, 224\n\
+  \  br i1 %two, label %two.b, label %more\n\
+   two.b:\n\
+  \  %h2 = and i32 %c0, 31\n\
+  \  %s2 = shl i32 %h2, 6\n\
+  \  %r2 = or i32 %s2, %t1\n\
+  \  ret i32 %r2\n\
+   more:\n\
+  \  %j2 = add i64 %i, 2\n\
+  \  %p2 = getelementptr i8, ptr %s, i64 %j2\n\
+  \  %b2 = load i8, ptr %p2\n\
+  \  %c2 = zext i8 %b2 to i32\n\
+  \  %t2 = and i32 %c2, 63\n\
+  \  %three = icmp ult i32 %c0, 240\n\
+  \  br i1 %three, label %three.b, label %four.b\n\
+   three.b:\n\
+  \  %h3 = and i32 %c0, 15\n\
+  \  %s3 = shl i32 %h3, 12\n\
+  \  %m3 = shl i32 %t1, 6\n\
+  \  %a3 = or i32 %s3, %m3\n\
+  \  %r3 = or i32 %a3, %t2\n\
+  \  ret i32 %r3\n\
+   four.b:\n\
+  \  %j3 = add i64 %i, 3\n\
+  \  %p3 = getelementptr i8, ptr %s, i64 %j3\n\
+  \  %b3 = load i8, ptr %p3\n\
+  \  %c3 = zext i8 %b3 to i32\n\
+  \  %t3 = and i32 %c3, 63\n\
+  \  %h4 = and i32 %c0, 7\n\
+  \  %s4 = shl i32 %h4, 18\n\
+  \  %m4 = shl i32 %t1, 12\n\
+  \  %n4 = shl i32 %t2, 6\n\
+  \  %a4 = or i32 %s4, %m4\n\
+  \  %b4 = or i32 %a4, %n4\n\
+  \  %r4 = or i32 %b4, %t3\n\
+  \  ret i32 %r4\n\
+   }\n"
+
 let trap_declaration = "declare void @llvm.trap()\n"
 
 let memory_declarations =

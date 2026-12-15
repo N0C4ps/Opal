@@ -1,0 +1,12 @@
+S0073_string_mut_slice.op:7:11: error[S0073]: a str is read-only and cannot be sliced as 'mut'
+  --> S0073_string_mut_slice.op:7:11
+   |
+7 |     clear(mut text[0..1])
+   |           ^^^^^^^^^^^^^^
+S0073_string_mut_slice.op:7:11: error[S0013]: argument 1 to 'clear': incompatible types mut []u8 and str
+  --> S0073_string_mut_slice.op:7:11
+   |
+7 |     clear(mut text[0..1])
+   |           ^^^^^^^^^^^^^^
+opc: 2 errors, 0 warnings
+exit: 1

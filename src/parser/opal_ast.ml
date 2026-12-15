@@ -61,6 +61,7 @@ type value_type =
   | Char
   | Void
   | Region
+  | Str (* UTF-8 text: a read-only view of valid bytes, laid out like []u8 *)
   | Tuple of value_type list
   | Array of int * value_type
   (* [[]T] when false, [mut []T] when true: a view of contiguous elements. *)
@@ -235,6 +236,7 @@ type program = function_decl list
 
 type typed_expression =
   | Typed_integer of integer_literal * value_type
+  | Typed_string of string * Opal_span.t (* a UTF-8 literal, escapes already decoded *)
   | Typed_float of float_literal * value_type
   | Typed_boolean of bool * Opal_span.t
   | Typed_character of int * Opal_span.t

@@ -1,0 +1,9 @@
+fn! clear(data: mut []u8) {
+    data[0] = 0
+}
+
+fn! main(): u8 {
+    val text = "abc"
+    clear(mut text[0..1])
+    return 0
+}

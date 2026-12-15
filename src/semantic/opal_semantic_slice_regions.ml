@@ -12,7 +12,7 @@ let caller_region = 1
 let local_region depth = 2 + depth
 
 let rec carries_slice = function
-  | Slice _ | View _ -> true
+  | Slice _ | View _ | Str -> true
   | Tuple elements -> List.exists carries_slice elements
   | Array (_, element) -> carries_slice element
   | _ -> false
@@ -42,6 +42,7 @@ let rec type_of = function
   | Typed_loop_expression l -> l.typed_loop_result_type
   | Typed_boolean _ -> Bool
   | Typed_character _ -> Char
+  | Typed_string _ -> Str
   | Typed_array_length _ | Typed_slice_length _ -> Usize
   | Typed_debug_print _ -> Void
   | Typed_debug_read_i32 _ -> Signed 32
@@ -210,7 +211,9 @@ let analyze_function ~(bound : string -> int option)
   and region expr =
     match expr with
     | Typed_slice { slice_base; _ } -> (
-        match type_of slice_base with Slice _ -> region slice_base | _ -> place_region slice_base)
+        match type_of slice_base with
+        | Slice _ | Str -> region slice_base
+        | _ -> place_region slice_base)
     | Typed_view { view_operand; _ } -> place_region view_operand
     | Typed_deref (inner, _, _) -> region inner
     | Typed_move (inner, _) -> region inner
@@ -247,7 +250,7 @@ let analyze_function ~(bound : string -> int option)
     match expr with
     | Typed_slice { slice_base; slice_lower; slice_upper; slice_inclusive; _ } -> (
         match type_of slice_base with
-        | Slice _ -> origins_of slice_base
+        | Slice _ | Str -> origins_of slice_base
         | Array (length, _) -> (
             match place_loc slice_base with
             | Some (root, fields) ->
@@ -283,10 +286,10 @@ let analyze_function ~(bound : string -> int option)
             let from_place =
               if
                 a.typed_argument_mutable
-                && match result with View _ | Slice _ -> true | _ -> false
+                && match result with View _ | Slice _ | Str -> true | _ -> false
               then
                 match (type_of value, place_loc value) with
-                | (View _ | Slice _), _ | _, None -> []
+                | (View _ | Slice _ | Str), _ | _, None -> []
                 | _, Some (root, fields) ->
                     [
                       { root = root_id root; fields; range = None; region = bound callee = Some i };
@@ -325,7 +328,7 @@ let analyze_function ~(bound : string -> int option)
     incr time;
     !time
   in
-  let is_borrow_type = function View _ | Slice _ -> true | _ -> false in
+  let is_borrow_type = function View _ | Slice _ | Str -> true | _ -> false in
   (* A [Region] built over a buffer holds that buffer, like a mutable borrow, until its last use. *)
   let holds_type t = is_borrow_type t || t = Region in
   let is_mut_borrow = function View (true, _) | Slice (true, _) -> true | _ -> false in
@@ -747,6 +750,7 @@ let check (program : typed_program) =
   let bound_table = Hashtbl.create 8 in
   Hashtbl.replace bound_table "opal.region.alloc" 0;
   Hashtbl.replace bound_table "opal.region.alloc_slice" 0;
+  Hashtbl.replace bound_table "opal.str.concat" 0;
   List.iter
     (fun (f : typed_function_decl) ->
       Option.iter (Hashtbl.replace bound_table f.typed_name) f.typed_return_in)

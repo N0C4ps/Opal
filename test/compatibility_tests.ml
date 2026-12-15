@@ -236,6 +236,14 @@ let test_hardware opc root target =
       (Printf.sprintf "%s port I/O: expected 128, got %d: %s" target code detail)
   end
 
+(* The strings example needs no host: literals in read-only data, slicing, UTF-8 iteration and a
+   concatenation into a region built over a stack buffer. *)
+let test_strings opc target =
+  let source = "examples/strings.op" in
+  require (Sys.file_exists source) ("missing " ^ source ^ " (run from the repository root)");
+  let code, detail = run [| opc; "run"; "--target=" ^ target; source |] in
+  require (code = 42) (Printf.sprintf "%s strings: expected 42, got %d: %s" target code detail)
+
 let test_macos_x86_64_build opc root source output_dir =
   tool "clang";
   tool "file";
@@ -357,6 +365,7 @@ let main () =
           test_baremetal opc source target;
           test_runtime_support opc target;
           test_hardware opc root target;
+          test_strings opc target;
           print_endline (target ^ " QEMU execution passed")
       | _ -> failwith ("unknown compatibility profile: " ^ profile))
 

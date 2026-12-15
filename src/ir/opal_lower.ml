@@ -10,6 +10,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Char -> Opal_ir.Char
     | Opal_ast.Void -> Opal_ir.Void
     | Opal_ast.Region -> Opal_ir.Region
+    | Opal_ast.Str -> Opal_ir.Str
     | Opal_ast.Mmio (_, target) -> Opal_ir.Mmio (value_type target)
     | Opal_ast.Raw_pointer (_, target) -> Opal_ir.Raw_pointer (value_type target)
     | Opal_ast.Tuple elements -> Opal_ir.Tuple (List.map value_type elements)
@@ -75,6 +76,38 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
         Opal_ir.Parameter { name; typ = value_type typ; span }
     | Opal_ast.Typed_local (id, name, typ, span) ->
         Opal_ir.Local_variable { id; name; typ = value_type typ; span }
+    | Opal_ast.Typed_call ("opal.str.const_concat", [ a; b ], _, span) -> (
+        (* Static concatenation: both sides are literals by now, so the text is joined here. *)
+        match
+          (expression a.Opal_ast.typed_argument_value, expression b.Opal_ast.typed_argument_value)
+        with
+        | Opal_ir.String_constant x, Opal_ir.String_constant y ->
+            Opal_ir.String_constant { text = x.text ^ y.text; span }
+        | _ -> invalid_arg "const_str_concat reached lowering with a non-constant operand")
+    | Opal_ast.Typed_call (callee, arguments, typ, span)
+      when String.length callee > 9 && String.sub callee 0 9 = "opal.str." ->
+        let op =
+          match callee with
+          | "opal.str.bytes" -> Opal_ir.Str_bytes
+          | "opal.str.concat" -> Opal_ir.Str_concat
+          | "opal.str.char_at" -> Opal_ir.Str_char_at
+          | "opal.str.boundary" -> Opal_ir.Str_boundary
+          | other -> invalid_arg ("unknown string operation " ^ other)
+        in
+        Opal_ir.String_op
+          {
+            op;
+            arguments =
+              List.map
+                (fun argument ->
+                  {
+                    Opal_ir.mutable_argument = argument.Opal_ast.typed_argument_mutable;
+                    value = expression argument.typed_argument_value;
+                  })
+                arguments;
+            typ = value_type typ;
+            span;
+          }
     | Opal_ast.Typed_call (callee, arguments, typ, span)
       when String.length callee > 8 && String.sub callee 0 8 = "opal.hw." ->
         let op =
@@ -195,6 +228,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Typed_move (inner, _) -> expression inner
     | Opal_ast.Typed_deref (view, typ, span) ->
         Opal_ir.Deref { view = expression view; typ = value_type typ; span }
+    | Opal_ast.Typed_string (text, span) -> Opal_ir.String_constant { text; span }
     | Opal_ast.Typed_slice_length (slice, span) ->
         Opal_ir.Slice_length { slice = expression slice; span }
     | Opal_ast.Typed_array_length (array, length, span) ->

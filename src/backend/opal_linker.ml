@@ -319,6 +319,7 @@ let target_profile = function
                "-march=armv7-a";
                "-marm";
                "-mfloat-abi=soft";
+               "-mno-unaligned-access";
                "-nostdlib";
                "-fuse-ld=lld";
              ]

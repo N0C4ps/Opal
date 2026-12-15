@@ -39,7 +39,7 @@ let rec layout ~bits (typ : Opal_ir.value_type) =
   | Array (n, element) ->
       let size, alignment = layout ~bits element in
       (n * size, alignment)
-  | Slice _ -> (2 * pointer, pointer)
+  | Slice _ | Str -> (2 * pointer, pointer)
 
 let size ~bits typ = fst (layout ~bits typ)
 

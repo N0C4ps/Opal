@@ -94,6 +94,33 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
         instruction st.out "%s = xor i1 %s, true" dst equal.name;
         Some (operand "i1" dst)
       end
+  | Opal_ir.Binary { left; operator; right; _ } when Opal_ir.expression_type left = Opal_ir.Str ->
+      (* Byte-wise lexicographic order, which is the order of the Unicode scalar values. *)
+      let w = llvm_type target Opal_ir.Usize in
+      let lhs = value_of (expression st left) in
+      let rhs = value_of (expression st right) in
+      let parts (value : operand) =
+        let pointer = State.fresh st and length = State.fresh st in
+        extract_value st.out ~dst:pointer value 0;
+        extract_value st.out ~dst:length value 1;
+        (pointer, length)
+      in
+      let lp, ll = parts lhs and rp, rl = parts rhs in
+      let order = State.fresh st in
+      instruction st.out "%s = call i32 @opal.str.compare(ptr %s, %s %s, ptr %s, %s %s)" order lp w
+        ll rp w rl;
+      let predicate =
+        match operator with
+        | Opal_ir.Equal -> "eq"
+        | Opal_ir.Not_equal -> "ne"
+        | Opal_ir.Less_than -> "slt"
+        | Opal_ir.Less_equal -> "sle"
+        | Opal_ir.Greater_than -> "sgt"
+        | _ -> "sge"
+      in
+      let dst = State.fresh st in
+      compare_integers st.out ~dst predicate "i32" order "0";
+      Some (operand "i1" dst)
   | Opal_ir.Binary { left; operator; right; typ; _ } ->
       let lhs = value_of (expression st left) in
       let rhs = value_of (expression st right) in
@@ -177,10 +204,109 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
   | Opal_ir.Deref { view; typ; _ } ->
       let pointer = value_of (expression st view) in
       if typ = Opal_ir.Void then None else Some (load_value st typ pointer.name)
+  | Opal_ir.String_constant { text; _ } ->
+      let bits = Opal_target.pointer_bits target in
+      let pointer =
+        if text = "" then Printf.sprintf "inttoptr (i%d 1 to ptr)" bits
+        else begin
+          let name = Printf.sprintf "@opal.str.%d" st.global_count in
+          st.global_count <- st.global_count + 1;
+          let escaped = Buffer.create (String.length text * 2) in
+          String.iter
+            (fun c ->
+              if c >= ' ' && c <= '~' && c <> '"' && c <> '\\' then Buffer.add_char escaped c
+              else Buffer.add_string escaped (Printf.sprintf "\\%02X" (Char.code c)))
+            text;
+          Printf.bprintf st.globals "%s = private unnamed_addr constant [%d x i8] c\"%s\", align 1\n"
+            name (String.length text) (Buffer.contents escaped);
+          name
+        end
+      in
+      Some
+        (operand (llvm_type target Opal_ir.Str)
+           (Printf.sprintf "{ ptr %s, i%d %d }" pointer bits (String.length text)))
   | Opal_ir.Region_op { op; arguments; typ; _ } -> region_op st op arguments typ
   | Opal_ir.Hardware_op { op; arguments; typ; _ } -> hardware_op st op arguments typ
+  | Opal_ir.String_op { op; arguments; _ } -> string_op st op arguments
   | Opal_ir.Conditional c -> conditional st c
   | Opal_ir.Loop_expression l -> loop st l
+
+(* Operations on [str]: [.bytes] is the same pair, and [str_concat] copies both texts into a
+   region without checking them again, since valid UTF-8 joined stays valid. *)
+and string_op st op (arguments : Opal_ir.call_argument list) : operand option =
+  let w = llvm_type st.target Opal_ir.Usize in
+  match (op, arguments) with
+  | Opal_ir.Str_bytes, [ text ] -> Some (value_of (expression st text.value))
+  | Opal_ir.Str_boundary, [ text; position ] ->
+      let text = value_of (expression st text.value) in
+      let position = value_of (expression st position.value) in
+      let pointer = State.fresh st and slot = State.fresh st and byte = State.fresh st in
+      extract_value st.out ~dst:pointer text 0;
+      instruction st.out "%s = getelementptr i8, ptr %s, %s %s" slot pointer w position.name;
+      instruction st.out "%s = load i8, ptr %s" byte slot;
+      let masked = State.fresh st and result = State.fresh st in
+      instruction st.out "%s = and i8 %s, -64" masked byte;
+      instruction st.out "%s = icmp ne i8 %s, -128" result masked;
+      Some (operand "i1" result)
+  | Opal_ir.Str_char_at, [ text; position ] ->
+      let text = value_of (expression st text.value) in
+      let position = value_of (expression st position.value) in
+      let pointer = State.fresh st and result = State.fresh st in
+      extract_value st.out ~dst:pointer text 0;
+      let index =
+        if Opal_target.pointer_bits st.target = 64 then position.name
+        else begin
+          let dst = State.fresh st in
+          instruction st.out "%s = zext %s %s to i64" dst w position.name;
+          dst
+        end
+      in
+      instruction st.out "%s = call i32 @opal.str.char_at(ptr %s, i64 %s)" result pointer index;
+      Some (operand "i32" result)
+  | Opal_ir.Str_concat, [ reg; first; second ] ->
+      let slot =
+        match place_pointer st reg.value with
+        | Some slot -> slot
+        | None -> invalid_arg "str_concat on a place without storage"
+      in
+      let handle = State.fresh st in
+      load st.out ~dst:handle "ptr" slot;
+      let first = value_of (expression st first.value) in
+      let second = value_of (expression st second.value) in
+      let parts (value : operand) =
+        let pointer = State.fresh st and length = State.fresh st in
+        extract_value st.out ~dst:pointer value 0;
+        extract_value st.out ~dst:length value 1;
+        (pointer, length)
+      in
+      let fp, fl = parts first and sp, sl = parts second in
+      let total = State.fresh st and wrapped = State.fresh st in
+      instruction st.out "%s = add %s %s, %s" total w fl sl;
+      compare_integers st.out ~dst:wrapped "ult" w total fl;
+      State.trap_if_required st wrapped;
+      let base = State.fresh st in
+      instruction st.out "%s = call ptr @opal.region.alloc(ptr %s, %s %s, %s 1)" base handle w
+        total w;
+      let widen name =
+        if Opal_target.pointer_bits st.target = 64 then name
+        else begin
+          let dst = State.fresh st in
+          instruction st.out "%s = zext %s %s to i64" dst w name;
+          dst
+        end
+      in
+      instruction st.out "call void @llvm.memmove.p0.p0.i64(ptr %s, ptr %s, i64 %s, i1 false)" base
+        fp (widen fl);
+      let tail = State.fresh st in
+      instruction st.out "%s = getelementptr i8, ptr %s, %s %s" tail base w fl;
+      instruction st.out "call void @llvm.memmove.p0.p0.i64(ptr %s, ptr %s, i64 %s, i1 false)" tail
+        sp (widen sl);
+      let text_type = llvm_type st.target Opal_ir.Str in
+      let with_pointer = State.fresh st and result = State.fresh st in
+      insert_value st.out ~dst:with_pointer (operand text_type "undef") (operand "ptr" base) 0;
+      insert_value st.out ~dst:result (operand text_type with_pointer) (operand w total) 1;
+      Some (operand text_type result)
+  | _ -> invalid_arg "malformed string operation"
 
 (* MMIO and the C boundary. Register accesses are volatile: never cached, merged or reordered
    with each other. *)
@@ -715,7 +841,12 @@ and slice_element st (slice : operand) (position : operand) element : string opt
 (* [base[lower..upper]]: base, lower, upper, then the checks, which always trap on violation. *)
 and slice_make st ~base ~lower ~upper ~inclusive ~typ : operand =
   let ty = llvm_type st.target Opal_ir.Usize in
-  let element = match typ with Opal_ir.Slice (_, element) -> element | _ -> Opal_ir.Void in
+  let element =
+    match typ with
+    | Opal_ir.Slice (_, element) -> element
+    | Opal_ir.Str -> Opal_ir.Unsigned 8
+    | _ -> Opal_ir.Void
+  in
   let pointer, length =
     match Opal_ir.expression_type base with
     | Opal_ir.Array (n, _) ->
@@ -774,6 +905,33 @@ and slice_make st ~base ~lower ~upper ~inclusive ~typ : operand =
     end
     else upper_end
   in
+  (* A [str] slice must begin and end on a character boundary: the byte there may not be a
+     continuation byte (10xxxxxx). The end of the text is always a boundary. *)
+  if typ = Opal_ir.Str then begin
+    let boundary offset =
+      if offset <> "0" then begin
+        let at_end = State.fresh st in
+        compare_integers st.out ~dst:at_end "eq" ty offset length;
+        let probe = State.fresh_block st "opal.utf8.probe." in
+        let ok = State.fresh_block st "opal.utf8.ok." in
+        conditional_branch st.out at_end ok probe;
+        label st.out probe;
+        st.current_block <- probe;
+        let address = State.fresh st and byte = State.fresh st in
+        instruction st.out "%s = getelementptr i8, ptr %s, %s %s" address pointer ty offset;
+        instruction st.out "%s = load i8, ptr %s" byte address;
+        let top = State.fresh st and continuation = State.fresh st in
+        instruction st.out "%s = and i8 %s, -64" top byte;
+        compare_integers st.out ~dst:continuation "eq" "i8" top "-128";
+        State.trap_if_required st continuation;
+        branch st.out ok;
+        label st.out ok;
+        st.current_block <- ok
+      end
+    in
+    boundary start;
+    boundary finish
+  end;
   let size = State.fresh st in
   instruction st.out "%s = sub %s %s, %s" size ty finish start;
   let moved = State.fresh st in
@@ -1416,9 +1574,23 @@ let uses_hardware module_ =
     ~expression:(function Opal_ir.Hardware_op { op = Opal_ir.Mmio_map; _ } -> true | _ -> false)
     module_
 
+let uses_str_compare module_ =
+  Opal_ir_walk.exists_in_module
+    ~expression:(function
+      | Opal_ir.Binary { left; _ } -> Opal_ir.expression_type left = Opal_ir.Str
+      | _ -> false)
+    module_
+
+let uses_char_at module_ =
+  Opal_ir_walk.exists_in_module
+    ~expression:(function Opal_ir.String_op { op = Opal_ir.Str_char_at; _ } -> true | _ -> false)
+    module_
+
 let uses_region module_ =
   Opal_ir_walk.exists_in_module
-    ~expression:(function Opal_ir.Region_op _ -> true | _ -> false)
+    ~expression:(function
+      | Opal_ir.Region_op _ | Opal_ir.String_op { op = Opal_ir.Str_concat; _ } -> true
+      | _ -> false)
     ~statement:(fun _ -> false)
     module_
 
@@ -1451,13 +1623,16 @@ let emit_for_target ?(runtime_checks = true) ?(windows = false) target (module_ 
       Buffer.add_string out (Opal_llvm_runtime.target_preamble target);
       if
         runtime_checks || uses_for_loop module_ || has_debug_read || uses_array_index module_
-        || uses_region module_ || guarded || uses_hardware module_
+        || uses_region module_ || guarded || uses_hardware module_ || uses_str_compare module_
       then Buffer.add_string out Opal_llvm_runtime.trap_declaration;
       if has_debug_read then begin
         Buffer.add_string out Opal_llvm_runtime.debug_read_declarations;
         Buffer.add_string out Opal_llvm_runtime.debug_read_function
       end;
       Buffer.add_string out Opal_llvm_runtime.memory_declarations;
+      if uses_str_compare module_ then
+        Buffer.add_string out (Opal_llvm_runtime.str_compare ~bits:(Opal_target.pointer_bits target));
+      if uses_char_at module_ then Buffer.add_string out Opal_llvm_runtime.str_char_at;
       if uses_region module_ then begin
         Buffer.add_string out "declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n";
         Buffer.add_string out "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n";

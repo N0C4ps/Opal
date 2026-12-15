@@ -87,6 +87,20 @@ let install (ctx : Opal_semantic_context.t) =
             ( [ ("reg", true, false, Mmio_term (true, value)); ("value", false, false, value) ],
               Primitive Void )
       | "memory_fence" -> Some ([], Primitive Void)
+      | "opal.str.bytes" ->
+          Some ([ ("text", false, false, Primitive Str) ], Slice_term (false, Primitive (Unsigned 8)))
+      | "const_str_concat" ->
+          Some
+            ( [ ("first", false, false, Primitive Str); ("second", false, false, Primitive Str) ],
+              Primitive Str )
+      | "str_concat" ->
+          Some
+            ( [
+                ("reg", true, false, region);
+                ("first", false, false, Primitive Str);
+                ("second", false, false, Primitive Str);
+              ],
+              Primitive Str )
       | "arch.x86.port_in" ->
           Some ([ ("port", false, false, Primitive (Unsigned 16)) ], Variable (new_variable ()))
       | "arch.x86.port_out" ->
@@ -103,6 +117,8 @@ let install (ctx : Opal_semantic_context.t) =
               match (slice_parts source, view_parts source) with
               | Some (m, element), _ | None, Some (m, element) ->
                   Some ([ ("source", false, false, source) ], Raw_term (m, element))
+              | None, None when resolve source = Some Str ->
+                  Some ([ ("source", false, false, source) ], Raw_term (false, Primitive (Unsigned 8)))
               | None, None ->
                   report ~code:"S0100" ~span
                     ~notes:[ "a slice or a view has an address; other values do not" ]
@@ -143,6 +159,9 @@ let install (ctx : Opal_semantic_context.t) =
           | "mmio_read" -> "opal.hw.mmio_read"
           | "mmio_write" -> "opal.hw.mmio_write"
           | "memory_fence" -> "opal.hw.fence"
+          | "opal.str.bytes" -> "opal.str.bytes"
+          | "const_str_concat" -> "opal.str.const_concat"
+          | "str_concat" -> "opal.str.concat"
           | "arch.x86.port_in" -> "opal.hw.port_in"
           | "arch.x86.port_out" -> "opal.hw.port_out"
           | "null_ptr" -> "opal.hw.null"
@@ -166,7 +185,9 @@ let install (ctx : Opal_semantic_context.t) =
               symbol_name = symbol;
               parent_path = [];
               name_span = span;
-              permission = General_effects;
+              permission =
+                (if name = "opal.str.bytes" then Pure
+                 else General_effects);
               parameters =
                 List.map
                   (fun (pname, mutable_parameter, move_parameter, _) ->
@@ -202,10 +223,17 @@ let install (ctx : Opal_semantic_context.t) =
       | Float_constant (typ, _, _) -> Opal_types.Primitive typ
       | If_expression conditional -> conditional_type caller environment true conditional
       | Loop_expression loop -> loop_type caller environment true loop
-      | Format_string (_, span) ->
-          report ~code:"S0030" ~span
-            "a quoted format string is only valid as the first argument to debug_print";
-          Opal_types.Primitive Void
+      | Format_string (raw, span) ->
+          (match Opal_string_literal.decode raw with
+          | Ok _ -> ()
+          | Error (Opal_string_literal.Bad_escape text) ->
+              report ~code:"S0103" ~span
+                ~notes:
+                  [ "valid escapes: \\n \\r \\t \\\\ \\\" \\0 \\xHH (up to 7F) and \\u{XXXXXX}" ]
+                (Printf.sprintf "invalid escape sequence '%s' in a string literal" text)
+          | Error Opal_string_literal.Bad_utf8 ->
+              report ~code:"S0104" ~span "a string literal must be valid UTF-8");
+          Opal_types.Primitive Str
       | Unary_negate (Integer literal, span) ->
           let variable = fresh () in
           let negated = { literal with negative = not literal.negative } in
@@ -284,6 +312,14 @@ let install (ctx : Opal_semantic_context.t) =
           constrain ~code:"S0064" (expression_span position) "array index" position_type
             (Opal_types.Primitive Usize);
           match (Opal_types.slice_parts actual, Opal_types.array_parts actual) with
+          | None, None when Opal_types.resolve actual = Some Str
+                    && (match position with Name ("_index", _) -> true | _ -> false) ->
+              Opal_types.Primitive Char
+          | None, None when Opal_types.resolve actual = Some Str ->
+              report ~code:"S0105" ~span
+                ~notes:[ "use s.bytes[i] for a byte, or 'for c in s' to walk the characters" ]
+                "a str cannot be indexed";
+              Opal_types.Variable (fresh ())
           | Some (_, element), _ -> element
           | None, Some (length, element) ->
               (match
@@ -315,6 +351,7 @@ let install (ctx : Opal_semantic_context.t) =
           (match (Opal_types.array_parts actual, Opal_types.resolve actual) with
           | Some _, _ -> ()
           | None, _ when Opal_types.slice_parts actual <> None -> ()
+          | None, Some Str -> ()
           | None, Some typ ->
               report ~code:"S0066" ~span
                 (Printf.sprintf "'.len' needs an array, but the value has type %s"
@@ -336,8 +373,10 @@ let install (ctx : Opal_semantic_context.t) =
             | Some (Integer { negative = false; digits; _ }) -> int_of_string_opt digits
             | _ -> None
           in
+          let is_str = Opal_types.resolve actual = Some Str in
           let source_length, element, source_mutable =
             match (Opal_types.slice_parts actual, Opal_types.array_parts actual) with
+            | None, None when is_str -> (None, Opal_types.Primitive (Unsigned 8), false)
             | Some (m, element), _ -> (None, element, m)
             | None, Some (length, element) -> (Some length, element, false)
             | None, None ->
@@ -371,7 +410,9 @@ let install (ctx : Opal_semantic_context.t) =
                    length
                    (if length = 1 then "" else "s"))
           | _ -> ());
-          if mutable_view then begin
+          if mutable_view && is_str then
+            report ~code:"S0073" ~span "a str is read-only and cannot be sliced as 'mut'";
+          if mutable_view && not is_str then begin
             let writable =
               match Opal_semantic_syntax.place_path base with
               | Some (root, _, steps) -> (
@@ -391,7 +432,7 @@ let install (ctx : Opal_semantic_context.t) =
                 "a mutable slice needs a 'var' array, a mutable slice or a 'mut' parameter"
                 ~notes:[ "constants, 'val' arrays and read-only slices cannot be written" ]
           end;
-          Opal_types.Slice_term (mutable_view, element)
+          if is_str then Opal_types.Primitive Str else Opal_types.Slice_term (mutable_view, element)
       | View_expression { operand; mutable_view; span } ->
           let actual = expression caller environment operand in
           (match Opal_semantic_syntax.place_path operand with
@@ -670,10 +711,27 @@ let install (ctx : Opal_semantic_context.t) =
               if
                 !constant_depth > 0
                 && callee.declaration.permission = General_effects
+                && name <> "const_str_concat"
                 && not !checking_unreachable_branch
               then
                 report ~code:"V0013" ~span
                   (Printf.sprintf "compile-time constant cannot call effectful function '%s'" name);
+              if name = "const_str_concat" then begin
+                let rec literal_text = function
+                  | Format_string _ -> true
+                  | Grouped (inner, _) -> literal_text inner
+                  | Call ("const_str_concat", inner, _) -> List.for_all literal_text inner
+                  | Name (constant, _) -> (
+                      match Hashtbl.find_opt environment constant with
+                      | Some binding -> binding.local_kind = Constant
+                      | None -> Hashtbl.mem global_constants constant)
+                  | _ -> false
+                in
+                if not (List.for_all literal_text args) then
+                  report ~code:"S0106" ~span
+                    ~notes:[ "use str_concat(mut reg, a, b) to join texts known only at run time" ]
+                    "const_str_concat joins only string literals and constants"
+              end;
               if List.length args <> Array.length callee.parameter_types then
                 report ~code:"S0012" ~span
                   (Printf.sprintf "function '%s' expects %d argument%s but received %d" name

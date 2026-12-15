@@ -10,6 +10,7 @@ type value_type =
   | Char
   | Void
   | Region
+  | Str
   | Mmio of value_type
   | Raw_pointer of value_type
   | Tuple of value_type list
@@ -120,7 +121,16 @@ type expression =
       typ : value_type;
       span : Opal_span.t;
     }
+  | String_constant of { text : string; span : Opal_span.t }
+  | String_op of {
+      op : string_op;
+      arguments : call_argument list;
+      typ : value_type;
+      span : Opal_span.t;
+    }
   | Deref of { view : expression; typ : value_type; span : Opal_span.t }
+
+and string_op = Str_bytes | Str_concat | Str_char_at | Str_boundary
 
 and hardware_op =
   | Mmio_map
@@ -253,6 +263,7 @@ let expression_type = function
   | Slice_make { typ; _ }
   | View_make { typ; _ }
   | Region_op { typ; _ }
+  | String_op { typ; _ }
   | Hardware_op { typ; _ }
   | Deref { typ; _ }
   | Binary { typ; _ } ->
@@ -265,6 +276,7 @@ let expression_type = function
   | Loop_expression loop -> loop.result_type
   | Boolean_constant _ -> Bool
   | Character_constant _ -> Char
+  | String_constant _ -> Str
 
 let rec value_type_name = function
   | Signed n -> "i" ^ string_of_int n
@@ -277,6 +289,7 @@ let rec value_type_name = function
   | Char -> "char"
   | Void -> "void"
   | Region -> "Region"
+  | Str -> "str"
   | Mmio target -> "mmio " ^ value_type_name target
   | Raw_pointer target -> "raw_ptr " ^ value_type_name target
   | Tuple types -> "(" ^ String.concat ", " (List.map value_type_name types) ^ ")"
@@ -303,11 +316,12 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
     | Array (length, element) -> length >= 0 && valid_type element
     | Slice (_, element) -> valid_type element
     | View (_, target) -> valid_type target
-    | Region -> true
+    | Region | Str -> true
     | Mmio target | Raw_pointer target -> valid_type target
     | typ -> valid_integer typ || valid_float typ || typ = Bool || typ = Char
   in
   let rec supports_equality = function
+    | Str -> true
     | Tuple elements -> List.for_all supports_equality elements
     | Array (_, element) | Slice (_, element) -> supports_equality element
     | Void -> true
@@ -400,7 +414,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
             in
             if not finite then error "float constant is not finite"
           with _ -> error "float constant has invalid spelling")
-    | Boolean_constant _ -> ()
+    | Boolean_constant _ | String_constant _ -> ()
     | Character_constant { scalar; _ } ->
         if scalar < 0 || scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff) then
           error "character constant is not a Unicode scalar value"
@@ -471,7 +485,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         | (Equal | Not_equal) when not (supports_equality l && l <> Void) ->
             error "equality operator has an unsupported operand"
         | (Less_than | Less_equal | Greater_than | Greater_equal)
-          when not (valid_integer l || valid_float l || l = Char) ->
+          when not (valid_integer l || valid_float l || l = Char || l = Str) ->
             error "ordering operator has an unsupported operand"
         | (Shift_left | Shift_right) when not (valid_integer l) ->
             error "shift has non-integer left operand"
@@ -627,11 +641,12 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         match (expression_type base, typ) with
         | (Array (_, element) | Slice (_, element)), Slice (_, result) ->
             if element <> result then error "slice element type mismatch"
+        | Str, Str -> ()
         | _ -> error "slicing needs an array or a slice and produces a slice")
     | Slice_length { slice; _ } -> (
         verify_expr fn parameters locals slice;
         match expression_type slice with
-        | Slice _ -> ()
+        | Slice _ | Str -> ()
         | _ -> error "slice length of a non-slice value")
     | Region_op { op; arguments; typ; _ } -> (
         List.iter (fun argument -> verify_expr fn parameters locals argument.value) arguments;
@@ -650,6 +665,18 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         | Region_alloc_slice, [ Region; Usize; value ], [ true; false; false ] ->
             shape (valid_type value && typ = Slice (false, value))
         | _ -> shape false)
+    | String_op { op; arguments; typ; _ } -> (
+        List.iter (fun argument -> verify_expr fn parameters locals argument.value) arguments;
+        let types = List.map (fun argument -> expression_type argument.value) arguments in
+        let shape ok = if not ok then error "IR string operation has the wrong arguments" in
+        match (op, types) with
+        | Str_bytes, [ Str ] -> shape (typ = Slice (false, Unsigned 8))
+        | Str_char_at, [ Str; Usize ] -> shape (typ = Char)
+        | Str_boundary, [ Str; Usize ] -> shape (typ = Bool)
+        | Str_concat, [ Region; Str; Str ] ->
+            if fn.permission = Pure then error "pure IR function allocates a string";
+            shape (typ = Str)
+        | _ -> shape false)
     | Hardware_op { op; arguments; typ; _ } -> (
         List.iter (fun argument -> verify_expr fn parameters locals argument.value) arguments;
         let types = List.map (fun argument -> expression_type argument.value) arguments in
@@ -666,6 +693,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         | Null_pointer, [] -> shape (match typ with Raw_pointer _ -> true | _ -> false)
         | Slice_pointer, [ (Slice (_, e) | View (_, e)) ] ->
             shape (match typ with Raw_pointer t -> t = e | _ -> false)
+        | Slice_pointer, [ Str ] -> shape (typ = Raw_pointer (Unsigned 8))
         | _ -> shape false)
     | View_make { place; typ; _ } -> (
         verify_expr fn parameters locals place;
@@ -765,7 +793,9 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
                   if typ <> fn.result then
                     error ("return type mismatch in IR function '" ^ fn.name ^ "'"));
               terminated := true
-          | Expression (((Call _ | Debug_print _ | Region_op _ | Hardware_op _) as value), _) ->
+          | Expression
+              (((Call _ | Debug_print _ | Region_op _ | Hardware_op _ | String_op _) as value), _)
+            ->
               verify_expr fn parameters locals value
           | Expression (_, _) ->
               error ("non-void expression used as a statement in IR function '" ^ fn.name ^ "'")
@@ -1037,6 +1067,7 @@ let rec string_of_primitive_type = function
   | Char -> "char"
   | Void -> "void"
   | Region -> "Region"
+  | Str -> "str"
   | Mmio target -> "mmio " ^ string_of_primitive_type target
   | Raw_pointer target -> "raw_ptr " ^ string_of_primitive_type target
   | Tuple types -> "(" ^ String.concat ", " (List.map string_of_primitive_type types) ^ ")"

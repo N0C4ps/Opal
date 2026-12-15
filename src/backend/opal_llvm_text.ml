@@ -28,7 +28,7 @@ let rec llvm_type target = function
       ignore length;
       "[0 x i8]"
   | Opal_ir.Array (length, element) -> Printf.sprintf "[%d x %s]" length (llvm_type target element)
-  | Opal_ir.Slice _ -> Printf.sprintf "{ ptr, i%d }" (Opal_target.pointer_bits target)
+  | Opal_ir.Slice _ | Opal_ir.Str -> Printf.sprintf "{ ptr, i%d }" (Opal_target.pointer_bits target)
   | Opal_ir.View _ | Opal_ir.Region | Opal_ir.Mmio _ | Opal_ir.Raw_pointer _ -> "ptr"
 
 let tuple_elements = function Opal_ir.Tuple elements -> elements | _ -> []
@@ -48,7 +48,8 @@ let type_width target = function
   | Opal_ir.Bool -> 1
   | Opal_ir.Char -> 32
   | Opal_ir.Void -> 0
-  | Opal_ir.Tuple _ | Opal_ir.Array _ | Opal_ir.Slice _ | Opal_ir.View _ | Opal_ir.Region
+  | Opal_ir.Tuple _ | Opal_ir.Array _ | Opal_ir.Slice _ | Opal_ir.Str | Opal_ir.View _
+  | Opal_ir.Region
   | Opal_ir.Mmio _ | Opal_ir.Raw_pointer _ ->
       0
 
@@ -70,7 +71,8 @@ let rec alignment target = function
   | Opal_ir.Tuple elements ->
       List.fold_left (fun widest element -> max widest (alignment target element)) 1 elements
   | Opal_ir.Array (_, element) -> alignment target element
-  | Opal_ir.Slice _ | Opal_ir.View _ | Opal_ir.Region | Opal_ir.Mmio _ | Opal_ir.Raw_pointer _ ->
+  | Opal_ir.Slice _ | Opal_ir.Str | Opal_ir.View _ | Opal_ir.Region | Opal_ir.Mmio _
+  | Opal_ir.Raw_pointer _ ->
       Opal_target.pointer_bits target / 8
 
 (* Doubles the width of an integer type, for overflow checks done in a wider type. *)

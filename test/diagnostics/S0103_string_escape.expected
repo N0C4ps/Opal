@@ -1,0 +1,8 @@
+S0103_string_escape.op:2:16: error[S0103]: invalid escape sequence '\q' in a string literal
+  --> S0103_string_escape.op:2:16
+   |
+2 |     val text = "a\qb"
+   |                ^^^^^^
+  = note: valid escapes: \n \r \t \\ \" \0 \xHH (up to 7F) and \u{XXXXXX}
+opc: 1 error, 0 warnings
+exit: 1

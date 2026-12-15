@@ -106,6 +106,7 @@ let parse (tokens : Opal_token.t list) =
       "char";
       "void";
       "Region";
+      "str";
       "extern";
       "mmio";
       "raw_ptr";
@@ -138,6 +139,7 @@ let parse (tokens : Opal_token.t list) =
     | { kind = Word "char"; _ } -> Char
     | { kind = Word "void"; _ } -> Void
     | { kind = Word "Region"; _ } -> Region
+    | { kind = Word "str"; _ } -> Str
     | { kind = Word "mut"; _ } when kind () = Word "mmio" ->
         ignore (take ());
         Mmio (true, value_type ())
@@ -446,6 +448,12 @@ let parse (tokens : Opal_token.t list) =
         let property = take () in
         let span = cover (expression_span expression) property.span in
         parse_postfix (Call ("opal.slice_pointer", [ expression ], span))
+    | Symbol ".", Word "bytes" ->
+        (* [s.bytes]: the bytes of a str as a read-only slice. *)
+        ignore (take ());
+        let property = take () in
+        let span = cover (expression_span expression) property.span in
+        parse_postfix (Call ("opal.str.bytes", [ expression ], span))
     | Symbol ".", Word "len" ->
         ignore (take ());
         let property = take () in

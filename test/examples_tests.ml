@@ -24,6 +24,7 @@ let expected =
     ("recursion.op", 21);
     ("regions.op", 3);
     ("slices.op", 5);
+    ("strings.op", 42);
     ("tuples.op", 5);
     ("uart.op", 0);
     ("variables.op", 42);

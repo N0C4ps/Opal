@@ -1,0 +1,4 @@
+fn! main(): u8 {
+    val text = "a\qb"
+    return text.len wrap to u8
+}
