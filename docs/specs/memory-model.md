@@ -34,7 +34,7 @@ Notação: `[]T` e `mut []T` são slices; `view T` e `mut view T` são visões �
 - Nenhuma leitura de memória não inicializada (análise de inicialização definitiva).
 - Nenhum endereço nulo (`0x0`) no código seguro. A invariante vale 100%, inclusive para `void` e slices vazios, que guardam um endereço pendente alinhado (`align_of(T)`).
 - Layout e alinhamento determinísticos. `void` ocupa 0 bytes.
-- MMIO e ponteiros crus de FFI ficam numa seção própria de baixo nível, nunca vazam para `view T`. Essa seção ainda não foi especificada.
+- MMIO e ponteiros crus de FFI ficam em tipos próprios (`mmio<T>`, `raw_ptr<T>`), nunca vazam para `view T`. Ver seção 8. Não existe `unsafe`.
 
 ---
 
@@ -216,6 +216,66 @@ Não há RAII implícito nem GC. Todo valor linear é consumido exatamente uma v
 
 ---
 
+## 8. MMIO e FFI
+
+Não existe `unsafe` na Opal. MMIO e FFI são construções normais da linguagem, isoladas do resto por tipos próprios que nunca viram `view T`.
+
+### 8.1 Acoplamento com `fn!`
+
+- Toda operação de MMIO e toda chamada a função `extern` exige função impura `fn!`.
+- Usar MMIO ou chamar `extern` dentro de `fn` pura ou de `const` é erro de compilação (`E0001` e `V0013`, como qualquer outro efeito).
+
+### 8.2 MMIO: `mmio<T>` e `mut mmio<T>`
+
+Registradores de periféricos não passam pela semântica normal de valor: o otimizador não os guarda em cache, não os funde e não os reordena entre si.
+
+- `mmio<T>` é registrador só de leitura. `mut mmio<T>` é de leitura e escrita. `T` é um escalar de hardware: `u8`, `u16`, `u32`, `u64`, `i8` a `i64`, `usize`, `isize`.
+- Criação por endereço fixo: `val status = mmio_map<u32>(0x101F_1018)` e `var dados = mut mmio_map<u32>(0x101F_1000)`. O endereço é `usize` alinhado a `align_of(T)`: verificado em compilação quando é constante, trap em execução quando é dinâmico.
+- `mmio_read(reg: mmio<T>): T` faz leitura volátil. Aceita também `mut mmio<T>`.
+- `mmio_write(mut reg: mut mmio<T>, valor: T): void` faz escrita volátil, na ordem exata do código.
+- `mmio<T>` não tem `.*`, aritmética de endereço, nem conversão para `view T` ou `T`.
+
+### 8.3 FFI: `extern` e `raw_ptr<T>`
+
+- Declaração: `extern "C" fn! write(fd: i32, buf: raw_ptr<u8>, count: usize): isize`. Toda `extern` é `fn!`.
+- `raw_ptr<T>` e `mut raw_ptr<T>` têm uma palavra de máquina e existem só para assinaturas `extern`.
+- Criação: a partir de uma visão já validada (`val p = s.bytes to raw_ptr<u8>`, `val mp = mv to mut raw_ptr<T>`) ou `null_ptr<T>()`.
+- No código Opal, `raw_ptr<T>` não pode ser desreferenciado (`.*`) nem convertido de volta para `view T`. Ponteiro externo não corrompe a memória segura.
+- Tipos compostos que cruzam `extern "C"` levam `@repr_c`: layout e alinhamento da ABI do alvo, sem reordenação.
+
+```opal
+const UART0_DR: usize = 0x101F_1000
+const UART0_FR: usize = 0x101F_1018
+const UART_TX_FULL: u32 = 1 << 5
+
+extern "C" fn! hardware_yield(): void
+
+fn! uart_enviar_byte(byte: u8) {
+    val flags = mmio_map<u32>(UART0_FR)
+    var dados = mut mmio_map<u32>(UART0_DR)
+
+    while (mmio_read(flags) & UART_TX_FULL) != 0 {
+        hardware_yield()
+    }
+
+    mmio_write(mut dados, byte to u32)
+}
+```
+
+### 8.4 Dúvidas
+
+- A sintaxe `mmio<T>`, `raw_ptr<T>` e `mmio_map<u32>(...)` usa colchetes angulares, que a Opal não tem hoje (os tipos são prefixos: `view T`, `[]T`). Em expressão, `mmio_map<u32>(x)` também lê como comparação encadeada. Precisa de regra de parse, ou de forma prefixa (`mmio u32`).
+- A invariante "nenhum endereço nulo no código seguro" (seção 1.3) precisa de exceção explícita para `null_ptr<T>()`, que só existe em `raw_ptr` e nunca é desreferenciado. `mmio_map` com endereço `0` deve ser rejeitado?
+- Em alvo hospedado, MMIO de endereço fixo só dá segfault. Deve ser erro de compilação como `S0092`, ou só permitido em bare-metal?
+- Duas `mut mmio_map` para o mesmo endereço são permitidas? O registrador é compartilhado por natureza, então a exclusividade lexical (`S0082`) não se aplica.
+- `volátil` ordena acessos MMIO entre si, mas não em relação à memória normal (DMA, buffer preenchido antes de ligar o periférico). Falta uma barreira explícita?
+- `u64` em alvo de 32 bits não é um acesso único. Limitar `T` à largura de ponteiro, ou documentar como dois acessos?
+- Portas de E/S do x86 (`in`/`out`) não são memória mapeada e ficam fora do `mmio<T>`.
+- `raw_ptr` criado de uma visão não prende o tempo de vida: o código C pode guardar o ponteiro além do fim da região ou do `free_region`. Só vale o contrato do programador.
+- `extern` "é automaticamente `fn!`" mas o exemplo escreve `fn!`. O `!` é obrigatório ou opcional nessa declaração?
+- `@repr_c` é a primeira anotação da linguagem. Enquanto não existe `struct`, vale só para tuplas e arrays?
+- `s.bytes` não existe, e `to` hoje é conversão numérica com política de fronteira. A conversão slice para `raw_ptr` perde o comprimento, que precisa seguir em argumento separado.
+
 ## Exemplos
 
 ```
@@ -292,4 +352,4 @@ Itens de implementação pendentes:
 7. ~~Região `region(r)` e `in reg` no verificador de regiões; relaxar "parâmetro array é local" para parâmetros `mut`, `view` e `mut view`~~ (feito nas etapas A e E).
 8. ~~Slice de `void` com endereço pendente não nulo (hoje o ponteiro é `null` nesse caso).~~ (feito)
 9. ~~Guard de pilha com eliminação estática~~ (feito; a estimativa de quadro é conservadora e por IR).
-10. Seção própria de MMIO e FFI, ainda sem especificação (acesso volátil, endereços fixos, `unsafe`).
+10. MMIO e FFI (seção 8): especificada, nada implementado. As dúvidas da seção 8.4 precisam de resposta antes.
