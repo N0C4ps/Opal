@@ -9,37 +9,73 @@
 
 let free_headroom = 4096
 
-(* A frame costs its locals and parameters twice over (spills and temporaries) plus a fixed slack
-   for saved registers and the runtime helpers it may call. *)
+(* Fixed slack of a frame: saved registers, the return address and the runtime helpers a function
+   may call. *)
 let frame_slack = 512
 
-let rec size ~bits (typ : Opal_ir.value_type) =
+(* Size and alignment of a value in memory, with the padding of a struct-like layout. *)
+let rec layout ~bits (typ : Opal_ir.value_type) =
   let pointer = bits / 8 in
   match typ with
-  | Opal_ir.Signed n | Opal_ir.Unsigned n -> max 1 (n / 8)
-  | Isize | Usize | Region | View _ -> pointer
-  | F32 -> 4
-  | F64 -> 8
-  | Bool | Char -> 4
-  | Void -> 0
-  | Tuple elements -> List.fold_left (fun total e -> total + size ~bits e) 0 elements
-  | Array (n, element) -> n * size ~bits element
-  | Slice _ -> 2 * pointer
+  | Opal_ir.Signed n | Opal_ir.Unsigned n ->
+      let bytes = max 1 (n / 8) in
+      (bytes, min bytes 16)
+  | Isize | Usize | Region | View _ -> (pointer, pointer)
+  | F32 -> (4, 4)
+  | F64 -> (8, 8)
+  | Bool -> (1, 1)
+  | Char -> (4, 4)
+  | Void -> (0, 1)
+  | Tuple elements ->
+      let align = List.fold_left (fun a e -> max a (snd (layout ~bits e))) 1 elements in
+      let total =
+        List.fold_left
+          (fun offset e ->
+            let size, alignment = layout ~bits e in
+            ((offset + alignment - 1) / alignment * alignment) + size)
+          0 elements
+      in
+      ((total + align - 1) / align * align, align)
+  | Array (n, element) ->
+      let size, alignment = layout ~bits element in
+      (n * size, alignment)
+  | Slice _ -> (2 * pointer, pointer)
 
+let size ~bits typ = fst (layout ~bits typ)
+
+(* An upper bound of a frame, assuming the worst code generator: every value of every
+   expression gets its own slot (unoptimised code), arrays produced by expressions get a
+   temporary, and the outgoing arguments of the largest call sit on the stack. Locals and
+   parameters count twice (the variable and its spill). *)
 let frame ~bits (fn : Opal_ir.function_) =
   let locals = Hashtbl.create 16 in
+  let nodes = ref 0 and temporaries = ref 0 and outgoing = ref 0 in
   Opal_ir_walk.iter_function fn
-    ~expression:(function
+    ~expression:(fun e ->
+      incr nodes;
+      (match e with
       | Opal_ir.Loop_expression { kind = Opal_ir.For_loop range; _ } when range.item_id >= 0 ->
           Hashtbl.replace locals range.item_id range.item_type
+      | Opal_ir.Call { arguments; _ } ->
+          let bytes =
+            List.fold_left
+              (fun sum (a : Opal_ir.call_argument) ->
+                sum + max (bits / 8) (size ~bits (Opal_ir.expression_type a.value)))
+              0 arguments
+          in
+          outgoing := max !outgoing bytes
+      | _ -> ());
+      match Opal_ir.expression_type e with
+      | Opal_ir.Array _ as array -> temporaries := !temporaries + size ~bits array
       | _ -> ())
     ~statement:(function
-      | Opal_ir.Define_local { id; typ; _ } -> Hashtbl.replace locals id typ | _ -> ());
+      | Opal_ir.Define_local { id; typ; _ } -> Hashtbl.replace locals id typ
+      | _ -> ());
   let total = Hashtbl.fold (fun _ typ sum -> sum + size ~bits typ) locals 0 in
   let total =
     List.fold_left (fun sum (p : Opal_ir.parameter) -> sum + size ~bits p.typ) total fn.parameters
   in
-  frame_slack + (2 * total)
+  frame_slack + (2 * total) + !temporaries + !outgoing + (!nodes * 2 * (bits / 8))
 
 let callees (fn : Opal_ir.function_) =
   let names = Hashtbl.create 8 in

@@ -1234,6 +1234,8 @@ let stack_guard (st : State.t) use =
     (String.sub id 1 (String.length id - 1))
     (String.sub id 1 (String.length id - 1))
     (String.sub id 1 (String.length id - 1))
+  ;
+  st.current_block <- String.sub id 1 (String.length id - 1) ^ ".fits"
 
 let emit_function ?(guards = Hashtbl.create 1) (st : State.t) (fn : Opal_ir.function_) =
   State.start_function st;
@@ -1317,7 +1319,7 @@ let uses_array_index module_ =
       | _ -> false)
     module_
 
-let emit_for_target ?(runtime_checks = true) target (module_ : Opal_ir.module_) =
+let emit_for_target ?(runtime_checks = true) ?(windows = false) target (module_ : Opal_ir.module_) =
   match Opal_ir.verify ~pointer_bits:(Opal_target.pointer_bits target) module_ with
   | Error errors -> Error (String.concat "; " errors)
   | Ok () when target <> Opal_target.Hosted && Opal_llvm_debug.uses_any module_ ->
@@ -1361,17 +1363,17 @@ let emit_for_target ?(runtime_checks = true) target (module_ : Opal_ir.module_) 
       Buffer.add_buffer out st.globals;
       let entry = Opal_llvm_runtime.entry_points target in
       Buffer.add_string out
-        (if guarded then Opal_llvm_runtime.with_stack_limit target entry else entry);
+        (if guarded then Opal_llvm_runtime.with_stack_limit ~windows target entry else entry);
       Ok (Buffer.contents out)
 
 let emit module_ = emit_for_target Opal_target.Hosted module_
 
-let backend_for ?(runtime_checks = true) target =
+let backend_for ?(runtime_checks = true) ?(windows = false) target =
   {
     Opal_backend.name = "llvm-" ^ Opal_target.to_string target;
     emit =
       (fun module_ ->
-        match emit_for_target ~runtime_checks target module_ with
+        match emit_for_target ~runtime_checks ~windows target module_ with
         | Ok text -> Ok (Opal_backend.Llvm_ir text)
         | Error message -> Error message);
   }

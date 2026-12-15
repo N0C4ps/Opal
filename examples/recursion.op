@@ -1,7 +1,8 @@
 // Recursive functions get a stack guard: runaway recursion traps instead of corrupting memory.
 fn sum_to(n: u32): u32 {
+    val pad: [16]u8 = [0 repeat 16]
     if n == 0 { return 0 }
-    return n + sum_to(n - 1)
+    return n + sum_to(n - 1) + (pad[3] wrap to u32)
 }
 
 fn! main(): u8 {

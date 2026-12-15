@@ -136,8 +136,8 @@ let entry_points = function
 
 (* The lowest stack address the guarded functions may reach, taken from the stack pointer when
    the program starts. The budget is what the target's stack is known to hold. *)
-let stack_budget = function
-  | Opal_target.Hosted -> if Sys.win32 then 786432 else 6291456
+let stack_budget ?(windows = false) = function
+  | Opal_target.Hosted -> if windows || Sys.win32 then 786432 else 6291456
   | Opal_target.X86_64_qemu_uefi -> 65536
   | _ -> 12288
 
@@ -145,7 +145,7 @@ let stack_declarations ~bits =
   Printf.sprintf "declare ptr @llvm.frameaddress.p0(i32)\n@opal.stack.low = internal global i%d 0\n"
     bits
 
-let with_stack_limit target text =
+let with_stack_limit ?(windows = false) target text =
   let bits = Opal_target.pointer_bits target in
   let setup =
     Printf.sprintf
@@ -155,7 +155,7 @@ let with_stack_limit target text =
       \  %%opal.sp.base = sub i%d %%opal.sp.int, %d\n\
       \  %%opal.sp.low = select i1 %%opal.sp.short, i%d 0, i%d %%opal.sp.base\n\
       \  store i%d %%opal.sp.low, ptr @opal.stack.low\n"
-      bits bits (stack_budget target) bits (stack_budget target) bits bits bits
+      bits bits (stack_budget ~windows target) bits (stack_budget ~windows target) bits bits bits
   in
   let key = "entry:\n" in
   let rec find i =

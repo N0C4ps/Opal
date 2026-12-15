@@ -326,6 +326,8 @@ let analyze_function ~(bound : string -> int option)
     !time
   in
   let is_borrow_type = function View _ | Slice _ -> true | _ -> false in
+  (* A [Region] built over a buffer holds that buffer, like a mutable borrow, until its last use. *)
+  let holds_type t = is_borrow_type t || t = Region in
   let is_mut_borrow = function View (true, _) | Slice (true, _) -> true | _ -> false in
   let access ?(write = false) ?(shared = false) ~actor span locs =
     events := { t = tick (); path = !branch_path; locs; actor; write; shared; span } :: !events
@@ -347,7 +349,7 @@ let analyze_function ~(bound : string -> int option)
       {
         id;
         name;
-        mutable_borrow = is_mut_borrow typ;
+        mutable_borrow = is_mut_borrow typ || typ = Region;
         def_time = tick ();
         def_path = !branch_path;
         origins;
@@ -478,6 +480,10 @@ let analyze_function ~(bound : string -> int option)
                 check_iteration_write span written)
               arguments
         end
+    | Typed_move (Typed_local (id, _, Region, span), _) when final ->
+        access ~write:true ~actor:None span
+          [ { root = id; fields = []; range = None; region = false } ];
+        use_holder span id
     | Typed_move (Typed_local (id, _, t, span), _) when final && not (is_borrow_type t) ->
         (* Moving a variable ends it: nothing derived from it may still be in use. *)
         access ~write:true ~actor:None span
@@ -522,7 +528,7 @@ let analyze_function ~(bound : string -> int option)
         in
         access ~actor:None span [ { root = id; fields = []; range; region = false } ]
     | Typed_local (id, _, t, span) when final ->
-        if is_borrow_type t then use_holder span id
+        if holds_type t then use_holder span id
         else access ~actor:None span [ { root = id; fields = []; range = None; region = false } ]
     | Typed_parameter (name, t, span) when final && not (is_borrow_type t) ->
         access ~actor:None span
@@ -620,7 +626,7 @@ let analyze_function ~(bound : string -> int option)
             walk_expression ~final depth v;
             let parents = !recent_holders in
             recent_holders := saved;
-            if final && is_borrow_type d.local_type then
+            if final && holds_type d.local_type then
               register_holder d.local_id d.local_name d.local_type (origins_of v) parents;
             if carries_slice d.local_type then
               set_variable ~replace:true d.local_id (region v) (origins_of v))
@@ -637,7 +643,7 @@ let analyze_function ~(bound : string -> int option)
         let parents = !recent_holders in
         recent_holders := saved_holders;
         if final then begin
-          let target_borrow = is_borrow_type a.target_type in
+          let target_borrow = holds_type a.target_type in
           if a.target_path = [] && target_borrow then
             register_holder a.target_id a.target_name a.target_type (origins_of a.target_value)
               parents

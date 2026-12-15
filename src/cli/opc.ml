@@ -33,9 +33,23 @@ let read_file path =
 
 let report ~source ~color ds = prerr_string (Opal_diagnostic.render_many ~source ~color ds)
 
-let emit_llvm target runtime_checks compilation =
+(* True when the clang that builds hosted code targets Windows, whose stacks are much smaller. *)
+let targets_windows clang =
+  try
+    let ic = Unix.open_process_args_in clang [| clang; "-dumpmachine" |] in
+    let line = try input_line ic with End_of_file -> "" in
+    ignore (Unix.close_process_in ic);
+    let has part =
+      let n = String.length part in
+      let rec go i = i + n <= String.length line && (String.sub line i n = part || go (i + 1)) in
+      go 0
+    in
+    has "windows" || has "mingw" || has "w64"
+  with _ -> false
+
+let emit_llvm ~windows target runtime_checks compilation =
   match
-    Opal_compiler.emit_with (Opal_llvm_backend.backend_for ~runtime_checks target) compilation
+    Opal_compiler.emit_with (Opal_llvm_backend.backend_for ~runtime_checks ~windows target) compilation
   with
   | Ok (Opal_backend.Llvm_ir text) -> text
   | Ok (Opal_backend.Object_file _) -> die "selected backend did not return LLVM IR"
@@ -127,18 +141,18 @@ let () =
           if Opal_diagnostic.has_errors diagnostics then exit 1;
           match command with
           | "check" -> print_endline "ok"
-          | "emit-llvm" -> print_string (emit_llvm target !runtime_checks c)
+          | "emit-llvm" -> print_string (emit_llvm ~windows:(target = Opal_target.Hosted && targets_windows !clang) target !runtime_checks c)
           | "build" ->
               let rc =
                 Opal_linker.link_llvm ~target ~clang:!clang ~optimization:!opt ~output:!output
-                  (emit_llvm target !runtime_checks c)
+                  (emit_llvm ~windows:(target = Opal_target.Hosted && targets_windows !clang) target !runtime_checks c)
               in
               exit rc
           | "run" ->
               let exe = if !output = "a.out" then Filename.temp_file "opal-run-" "" else !output in
               let rc =
                 Opal_linker.link_llvm ~target ~clang:!clang ~optimization:!opt ~output:exe
-                  (emit_llvm target !runtime_checks c)
+                  (emit_llvm ~windows:(target = Opal_target.Hosted && targets_windows !clang) target !runtime_checks c)
               in
               if rc <> 0 then exit rc;
               let code = Opal_linker.run_target ?qemu:!qemu target exe in
