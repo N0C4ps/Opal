@@ -44,4 +44,13 @@ let analyze ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted) ?(con
       { Opal_ast.typed_constants = []; typed_functions = [] }
     else Opal_semantic_typed.build ctx
   in
+  let region_errors =
+    if Opal_diagnostic.has_errors diagnostics then []
+    else Opal_semantic_slice_regions.check typed_program
+  in
+  let diagnostics = List.stable_sort compare_diagnostic (diagnostics @ region_errors) in
+  let typed_program =
+    if region_errors = [] then typed_program
+    else { Opal_ast.typed_constants = []; typed_functions = [] }
+  in
   { diagnostics; typed_program }

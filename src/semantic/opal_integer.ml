@@ -282,4 +282,6 @@ let rec type_to_string = function
   | Opal_ast.Void -> "void"
   | Opal_ast.Tuple types -> "(" ^ String.concat ", " (List.map type_to_string types) ^ ")"
   | Opal_ast.Array (length, element) -> "[" ^ string_of_int length ^ "]" ^ type_to_string element
+  | Opal_ast.Slice (mutable_view, element) ->
+      (if mutable_view then "mut []" else "[]") ^ type_to_string element
   | Opal_ast.Array_pending (_, element) -> "[?]" ^ type_to_string element

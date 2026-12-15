@@ -1,0 +1,51 @@
+// Slices: []T views an array without copying; `mut []T` also lets the callee change elements.
+const TABLE: []u8 = [10, 20, 30, 40][..]
+
+fn sum(values: []i32): i32 {
+    var total: i32 = 0
+    for value in values {
+        total += value
+    }
+    return total
+}
+
+fn zero(cells: mut []i32) {
+    for i in 0..cells.len {
+        cells[i] = 0
+    }
+}
+
+// A slice of a slice parameter keeps the caller's lifetime, so it can be returned.
+fn tail(values: []i32): []i32 {
+    return values[1..]
+}
+
+// `mut` on a slice parameter redirects the caller's own slice variable.
+fn advance(mut values: []i32) {
+    values = values[1..]
+}
+
+fn! main(): u8 {
+    var data: [6]i32 = [1, 2, 3, 4, 5, 6]
+
+    val all = data[..]
+    val middle = data[1..=3]
+    zero(mut data[..2])
+
+    var cursor = all
+    advance(mut cursor)
+    advance(mut cursor)
+
+    val editable = mut data[4..]
+    editable[0] += 10
+
+    var correct = 0
+    if sum(all) == 28 { correct += 1 }
+    if middle.len == 3 and sum(middle) == 7 { correct += 1 }
+    if cursor[0] == 3 and cursor.len == 4 { correct += 1 }
+    if tail(all) == data[1..] and all[2..2].len == 0 { correct += 1 }
+    if TABLE[1..][0] == 20 and TABLE.len == 4 { correct += 1 }
+
+    debug_print("{} of 5 slice checks passed\n", correct)
+    return correct
+}

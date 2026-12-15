@@ -1,0 +1,12 @@
+S0071_slice_non_array.op:3:9: warning[W0001]: 's' is never used
+  --> S0071_slice_non_array.op:3:9
+   |
+3 |     val s = value[..]
+   |         ^
+S0071_slice_non_array.op:3:13: error[S0071]: slicing needs an array or a slice, but the value has type u8
+  --> S0071_slice_non_array.op:3:13
+   |
+3 |     val s = value[..]
+   |             ^^^^^
+opc: 1 error, 1 warning
+exit: 1

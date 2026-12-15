@@ -1,0 +1,8 @@
+S0076_slice_outlives_array.op:6:9: error[S0076]: this slice refers to storage that ends before 's' does
+  --> S0076_slice_outlives_array.op:6:9
+   |
+6 |         s = b[..]
+   |         ^^^^^^^^^
+  = note: a slice cannot be stored in a variable that outlives its array
+opc: 1 error, 0 warnings
+exit: 1

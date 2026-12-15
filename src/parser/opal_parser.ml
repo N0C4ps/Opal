@@ -152,6 +152,13 @@ let parse (tokens : Opal_token.t list) =
             fail_at ~code:"P0071" span
               "a tuple type needs at least two elements; write the type itself for one element"
         | types -> Tuple types)
+    | { kind = Word "mut"; _ } ->
+        ignore (expect_symbol "[");
+        ignore (expect_symbol "]");
+        Slice (true, value_type ())
+    | { kind = Symbol "["; _ } when kind () = Symbol "]" ->
+        ignore (take ());
+        Slice (false, value_type ())
     | { kind = Symbol "["; span } -> (
         let rec length_of = function
           | Integer literal -> Length_integer literal
@@ -417,11 +424,32 @@ let parse (tokens : Opal_token.t list) =
         ignore (take ());
         let property = take () in
         parse_postfix (Array_length (expression, cover (expression_span expression) property.span))
-    | Symbol "[", _ ->
+    | Symbol "[", _ -> (
         ignore (take ());
-        let position = parse_expression 0 in
-        let close = expect_symbol "]" in
-        parse_postfix (Index (expression, position, cover (expression_span expression) close.span))
+        let range_follows () = match kind () with Symbol (".." | "..=") -> true | _ -> false in
+        let finish_slice lower =
+          let inclusive = kind () = Symbol "..=" in
+          ignore (take ());
+          let upper = match kind () with Symbol "]" -> None | _ -> Some (parse_expression 0) in
+          let close = expect_symbol "]" in
+          Slice_expression
+            {
+              base = expression;
+              lower;
+              upper;
+              inclusive;
+              mutable_view = false;
+              span = cover (expression_span expression) close.span;
+            }
+        in
+        if range_follows () then parse_postfix (finish_slice None)
+        else
+          let position = parse_expression 0 in
+          if range_follows () then parse_postfix (finish_slice (Some position))
+          else
+            let close = expect_symbol "]" in
+            parse_postfix
+              (Index (expression, position, cover (expression_span expression) close.span)))
     | _ -> expression
   and parse_primary () =
     match take () with
@@ -536,9 +564,13 @@ let parse (tokens : Opal_token.t list) =
         Loop_expression loop
     | { kind = Word "true"; span } -> Boolean (true, span)
     | { kind = Word "false"; span } -> Boolean (false, span)
-    | { kind = Word "mut"; span } ->
+    | { kind = Word "mut"; span } -> (
         let value = parse_expression 0 in
-        Mut_argument (value, cover span (expression_span value))
+        match value with
+        | Slice_expression view ->
+            (* [mut array[a..b]] is a writable view, not a place passed by reference. *)
+            Slice_expression { view with mutable_view = true; span = cover span view.span }
+        | _ -> Mut_argument (value, cover span (expression_span value)))
     | { kind = Word (("f32" | "f64") as name); span } when accept_symbol "." <> None -> (
         let typ = if name = "f32" then F32 else F64 in
         match take () with
@@ -656,6 +688,7 @@ let parse (tokens : Opal_token.t list) =
     | Array_length (_, s)
     | Float_constant (_, _, s) ->
         s
+    | Slice_expression { span; _ } -> span
     | If_expression conditional -> conditional.conditional_span
     | Loop_expression loop -> loop.loop_span
     | Convert (_, _, _, span) -> span
@@ -693,6 +726,10 @@ let parse (tokens : Opal_token.t list) =
         | Index (array, position, _) ->
             collect array;
             validate_regions position
+        | Slice_expression { base; lower; upper; _ } ->
+            collect base;
+            Option.iter validate_regions lower;
+            Option.iter validate_regions upper
         | Unary_negate (operand, span) ->
             arithmetic := true;
             collect operand;

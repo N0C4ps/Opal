@@ -11,6 +11,9 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Void -> Opal_ir.Void
     | Opal_ast.Tuple elements -> Opal_ir.Tuple (List.map value_type elements)
     | Opal_ast.Array (length, element) -> Opal_ir.Array (length, value_type element)
+    | Opal_ast.Slice (_, element) ->
+        (* Mutability is enforced by the semantic pass; the IR sees one slice type. *)
+        Opal_ir.Slice (false, value_type element)
     | Opal_ast.Array_pending _ -> invalid_arg "an unresolved array length reached lowering"
   in
   let permission = function
@@ -117,6 +120,18 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Typed_index (array, index, typ, span) ->
         Opal_ir.Array_index
           { array = expression array; index = expression index; typ = value_type typ; span }
+    | Opal_ast.Typed_slice view ->
+        Opal_ir.Slice_make
+          {
+            base = expression view.slice_base;
+            lower = Option.map expression view.slice_lower;
+            upper = Option.map expression view.slice_upper;
+            inclusive = view.slice_inclusive;
+            typ = value_type view.slice_type;
+            span = view.slice_span;
+          }
+    | Opal_ast.Typed_slice_length (slice, span) ->
+        Opal_ir.Slice_length { slice = expression slice; span }
     | Opal_ast.Typed_array_length (array, length, span) ->
         Opal_ir.Array_length { array = expression array; length; span }
   and conditional_node conditional =

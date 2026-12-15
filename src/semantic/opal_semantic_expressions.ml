@@ -142,8 +142,9 @@ let install (ctx : Opal_semantic_context.t) =
           let position_type = expression caller environment position in
           constrain ~code:"S0064" (expression_span position) "array index" position_type
             (Opal_types.Primitive Usize);
-          match Opal_types.array_parts actual with
-          | Some (length, element) ->
+          match (Opal_types.slice_parts actual, Opal_types.array_parts actual) with
+          | Some (_, element), _ -> element
+          | None, Some (length, element) ->
               (match
                  Opal_semantic_constants.fold_integer_constant
                    (expand_known_constants environment position)
@@ -156,11 +157,11 @@ let install (ctx : Opal_semantic_context.t) =
                        (if length = 1 then "" else "s"))
               | _ -> ());
               element
-          | None -> (
+          | None, None -> (
               match Opal_types.resolve actual with
               | Some typ ->
                   report ~code:"S0066" ~span
-                    (Printf.sprintf "indexing needs an array, but the value has type %s"
+                    (Printf.sprintf "indexing needs an array or a slice, but the value has type %s"
                        (Opal_integer.type_to_string typ));
                   Opal_types.Variable (fresh ())
               | None ->
@@ -172,6 +173,7 @@ let install (ctx : Opal_semantic_context.t) =
           let actual = expression caller environment inner in
           (match (Opal_types.array_parts actual, Opal_types.resolve actual) with
           | Some _, _ -> ()
+          | None, _ when Opal_types.slice_parts actual <> None -> ()
           | None, Some typ ->
               report ~code:"S0066" ~span
                 (Printf.sprintf "'.len' needs an array, but the value has type %s"
@@ -179,6 +181,76 @@ let install (ctx : Opal_semantic_context.t) =
           | None, None ->
               report ~code:"S0055" ~span "cannot take '.len' of a value whose type is not known yet");
           Opal_types.Primitive Usize
+      | Slice_expression { base; lower; upper; inclusive; mutable_view; span } ->
+          let actual = expression caller environment base in
+          let bound value =
+            let t = expression caller environment value in
+            constrain ~code:"S0070" (expression_span value) "slice bound" t
+              (Opal_types.Primitive Usize);
+            Opal_semantic_constants.fold_integer_constant (expand_known_constants environment value)
+          in
+          let lower_value = Option.map bound lower in
+          let upper_value = Option.map bound upper in
+          let constant = function
+            | Some (Integer { negative = false; digits; _ }) -> int_of_string_opt digits
+            | _ -> None
+          in
+          let source_length, element, source_mutable =
+            match (Opal_types.slice_parts actual, Opal_types.array_parts actual) with
+            | Some (m, element), _ -> (None, element, m)
+            | None, Some (length, element) -> (Some length, element, false)
+            | None, None ->
+                (match Opal_types.resolve actual with
+                | Some typ ->
+                    report ~code:"S0071" ~span:(expression_span base)
+                      (Printf.sprintf "slicing needs an array or a slice, but the value has type %s"
+                         (Opal_integer.type_to_string typ))
+                | None ->
+                    report ~code:"S0055" ~span:(expression_span base)
+                      ~notes:[ "add a type annotation to the value" ]
+                      "cannot slice a value whose type is not known yet");
+                (None, Opal_types.Variable (fresh ()), false)
+          in
+          (match (constant lower_value, constant upper_value) with
+          | Some a, Some b when (if inclusive then a > b else a > b) ->
+              report ~code:"S0072" ~span
+                (Printf.sprintf "the slice start %d is greater than its end %d" a b)
+          | _ -> ());
+          (match (source_length, constant upper_value) with
+          | Some length, Some b when if inclusive then b >= length else b > length ->
+              report ~code:"S0072" ~span
+                (Printf.sprintf "the slice end %d is out of range for an array of %d element%s" b
+                   length
+                   (if length = 1 then "" else "s"))
+          | _ -> ());
+          (match (source_length, constant lower_value) with
+          | Some length, Some a when a > length ->
+              report ~code:"S0072" ~span
+                (Printf.sprintf "the slice start %d is out of range for an array of %d element%s" a
+                   length
+                   (if length = 1 then "" else "s"))
+          | _ -> ());
+          if mutable_view then begin
+            let writable =
+              match Opal_semantic_syntax.place_path base with
+              | Some (root, _, steps) -> (
+                  match Hashtbl.find_opt environment root with
+                  | Some binding ->
+                      if Opal_types.slice_parts binding.local_type <> None && steps = [] then
+                        source_mutable
+                      else begin
+                        if binding.local_kind = Mutable then binding.assigned <- true;
+                        binding.local_kind = Mutable && (steps = [] || source_length <> None)
+                      end
+                  | None -> false)
+              | None -> source_mutable
+            in
+            if not writable then
+              report ~code:"S0073" ~span
+                "a mutable slice needs a 'var' array, a mutable slice or a 'mut' parameter"
+                ~notes:[ "constants, 'val' arrays and read-only slices cannot be written" ]
+          end;
+          Opal_types.Slice_term (mutable_view, element)
       | Convert (policy, operand, target_type, span) ->
           let source_type = expression caller environment operand in
           conversions := (policy, source_type, operand, target_type, span) :: !conversions;
@@ -431,7 +503,13 @@ let install (ctx : Opal_semantic_context.t) =
                       match Opal_semantic_syntax.place_path value with
                       | Some (local_name, local_span, path) -> (
                           match Hashtbl.find_opt environment local_name with
-                          | Some binding when binding.local_kind = Mutable ->
+                          | Some binding
+                            when binding.local_kind = Mutable
+                                 || path <> []
+                                    &&
+                                    match Opal_types.slice_parts binding.local_type with
+                                    | Some (true, _) -> true
+                                    | _ -> false ->
                               mutable_places :=
                                 (i, local_name, local_span, binding, path) :: !mutable_places
                           | Some _ ->
@@ -460,6 +538,10 @@ let install (ctx : Opal_semantic_context.t) =
                   | Mut_argument (value, _) ->
                       referenced_locals value
                   | Tuple_access (value, _, _) | Array_length (value, _) -> referenced_locals value
+                  | Slice_expression s ->
+                      referenced_locals s.base
+                      @ Option.fold ~none:[] ~some:referenced_locals s.lower
+                      @ Option.fold ~none:[] ~some:referenced_locals s.upper
                   | Array_expression (elements, _) -> List.concat_map referenced_locals elements
                   | Array_repeat (value, count, _) ->
                       referenced_locals value @ referenced_locals count

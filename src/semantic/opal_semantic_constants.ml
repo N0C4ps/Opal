@@ -30,6 +30,14 @@ let rec fold_integer_constant expr =
   | Index (array, position, span) ->
       Index (fold_integer_constant array, fold_integer_constant position, span)
   | Array_length (inner, span) -> Array_length (fold_integer_constant inner, span)
+  | Slice_expression view ->
+      Slice_expression
+        {
+          view with
+          base = fold_integer_constant view.base;
+          lower = Option.map fold_integer_constant view.lower;
+          upper = Option.map fold_integer_constant view.upper;
+        }
   | Unary_negate (Integer literal, _span) ->
       Integer { literal with negative = not literal.negative }
   | Binary node -> (
@@ -74,6 +82,7 @@ let compile_time_argument (ctx : Opal_semantic_context.t) =
         compile_time_argument environment value && compile_time_argument environment count
     | Index (array, position, _) ->
         compile_time_argument environment array && compile_time_argument environment position
+    | Slice_expression _ -> false
     | Name (name, _) -> (
         match Hashtbl.find_opt environment name with
         | Some binding ->
@@ -154,6 +163,14 @@ let expand_known_constants (ctx : Opal_semantic_context.t) =
       | Array_repeat (value, count, span) -> Array_repeat (aux seen value, aux seen count, span)
       | Index (array, position, span) -> Index (aux seen array, aux seen position, span)
       | Array_length (value, span) -> Array_length (aux seen value, span)
+      | Slice_expression view ->
+          Slice_expression
+            {
+              view with
+              base = aux seen view.base;
+              lower = Option.map (aux seen) view.lower;
+              upper = Option.map (aux seen) view.upper;
+            }
       | Convert (policy, value, typ, span) -> Convert (policy, aux seen value, typ, span)
       | Unary_negate (value, span) -> Unary_negate (aux seen value, span)
       | Unary (op, value, span) -> Unary (op, aux seen value, span)

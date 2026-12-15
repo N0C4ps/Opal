@@ -1,0 +1,7 @@
+S0013_mut_slice_from_read_only.op:9:14: error[S0013]: argument 1 to 'escrever': incompatible types []i32 and mut []i32
+  --> S0013_mut_slice_from_read_only.op:9:14
+   |
+9 |     escrever(s)
+   |              ^
+opc: 1 error, 0 warnings
+exit: 1

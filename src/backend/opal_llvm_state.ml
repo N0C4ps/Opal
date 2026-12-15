@@ -11,6 +11,8 @@ type t = {
   runtime_checks : bool;
   functions : Opal_ir.function_ list;
   out : Buffer.t;
+  globals : Buffer.t; (* constant data that slices of constants point into *)
+  mutable global_count : int;
   debug_formats : Opal_llvm_runtime.debug_formats;
   local_slots : (int, string) Hashtbl.t;
   local_types : (int, Opal_ir.value_type) Hashtbl.t;
@@ -28,6 +30,8 @@ let create ~target ~runtime_checks ~functions ~debug_formats =
     runtime_checks;
     functions;
     out = Buffer.create 1024;
+    globals = Buffer.create 64;
+    global_count = 0;
     debug_formats;
     local_slots = Hashtbl.create 32;
     local_types = Hashtbl.create 32;

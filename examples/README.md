@@ -24,6 +24,8 @@ These `.op` examples use only syntax currently implemented by the compiler.
 
 `arrays.op` demonstrates fixed-size arrays: `[N]T`, `repeat`, indexing, `.len`, `for` over elements, `mut` elements, nested arrays, constant arrays and equality. It prints the number of passed checks and exits with status `5`.
 
+`slices.op` demonstrates slices: `[]T` and `mut []T`, range slicing (`a..b`, `a..=b`, `..b`, `a..`), `.len`, `mut` slice parameters, returning a slice of a slice parameter and slices of constants. It prints the number of passed checks and exits with status `5`.
+
 `loops.op` demonstrates descending ranges, labels, `continue`, loop expressions, and `break give`. It prints the sum and exits with status `42`.
 
 `function_reinforcement.op` demonstrates typed parameters, direct recursion evaluated by `const`, explicit mutable arguments, inferred returns, explicit result discard, and early return. It exits with status `0`.
@@ -53,6 +55,8 @@ dune exec opc -- check examples/tuples.op
 dune exec opc -- run examples/tuples.op
 dune exec opc -- check examples/arrays.op
 dune exec opc -- run examples/arrays.op
+dune exec opc -- check examples/slices.op
+dune exec opc -- run examples/slices.op
 dune exec opc -- check examples/function_reinforcement.op
 dune exec opc -- run examples/function_reinforcement.op
 dune exec opc -- emit-llvm examples/exit_code.op

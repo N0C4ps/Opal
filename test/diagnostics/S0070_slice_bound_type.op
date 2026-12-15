@@ -1,0 +1,5 @@
+fn! main(): u8 {
+    val a = [1, 2, 3]
+    val s = a[..true]
+    return s.len wrap to u8
+}

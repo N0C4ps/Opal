@@ -62,6 +62,8 @@ type value_type =
   | Void
   | Tuple of value_type list
   | Array of int * value_type
+  (* [[]T] when false, [mut []T] when true: a view of contiguous elements. *)
+  | Slice of bool * value_type
   (* [[N]T] whose length still has to be resolved to a number. *)
   | Array_pending of length_expression * value_type
 
@@ -101,6 +103,14 @@ type expression =
   | Array_repeat of expression * expression * Opal_span.t
   | Index of expression * expression * Opal_span.t
   | Array_length of expression * Opal_span.t
+  | Slice_expression of {
+      base : expression;
+      lower : expression option;
+      upper : expression option;
+      inclusive : bool;
+      mutable_view : bool;
+      span : Opal_span.t;
+    }
 
 and binding_decl = {
   binding_kind : binding_kind;
@@ -233,6 +243,15 @@ type typed_expression =
   | Typed_array_repeat of typed_expression * int * value_type * Opal_span.t
   | Typed_index of typed_expression * typed_expression * value_type * Opal_span.t
   | Typed_array_length of typed_expression * int * Opal_span.t
+  | Typed_slice of {
+      slice_base : typed_expression;
+      slice_lower : typed_expression option;
+      slice_upper : typed_expression option;
+      slice_inclusive : bool;
+      slice_type : value_type;
+      slice_span : Opal_span.t;
+    }
+  | Typed_slice_length of typed_expression * Opal_span.t
 
 (* One step of a typed place: a tuple field or an array element. *)
 and typed_step = Typed_field of int | Typed_element of typed_expression

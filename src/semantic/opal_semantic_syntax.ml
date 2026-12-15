@@ -18,7 +18,8 @@ let expression_span = function
   | Array_expression (_, span)
   | Array_repeat (_, _, span)
   | Index (_, _, span)
-  | Array_length (_, span) ->
+  | Array_length (_, span)
+  | Slice_expression { span; _ } ->
       span
   | If_expression conditional -> conditional.conditional_span
   | Loop_expression loop -> loop.loop_span
@@ -136,6 +137,10 @@ and expression_writes name expression =
   | Tuple_expression (elements, _) | Array_expression (elements, _) -> List.exists again elements
   | Array_repeat (value, count, _) -> again value || again count
   | Index (array, position, _) -> again array || again position
+  | Slice_expression { base; lower; upper; _ } ->
+      again base
+      || Option.fold ~none:false ~some:again lower
+      || Option.fold ~none:false ~some:again upper
   | If_expression conditional -> conditional_writes name conditional
   | Loop_expression loop -> statements_write name loop.loop_body
   | Integer _ | Float _ | Boolean _ | Character _ | Format_string _ | Name _ | Float_constant _ ->

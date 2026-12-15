@@ -65,6 +65,14 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
         | Array_repeat (value, count, sp) -> Array_repeat (substitute value, substitute count, sp)
         | Index (array, position, sp) -> Index (substitute array, substitute position, sp)
         | Array_length (array, sp) -> Array_length (substitute array, sp)
+        | Slice_expression s ->
+            Slice_expression
+              {
+                s with
+                base = substitute s.base;
+                lower = Option.map substitute s.lower;
+                upper = Option.map substitute s.upper;
+              }
         | Tuple_access (value, index, sp) -> (
             match substitute value with
             | Tuple_expression (elements, _) when index < List.length elements ->

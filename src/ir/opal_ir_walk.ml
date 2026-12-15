@@ -21,6 +21,11 @@ let rec iter_expression ~expression ~statement e =
       again array;
       again index
   | Array_length { array; _ } -> again array
+  | Slice_make { base; lower; upper; _ } ->
+      again base;
+      Option.iter again lower;
+      Option.iter again upper
+  | Slice_length { slice; _ } -> again slice
   | Conditional c -> iter_conditional ~expression ~statement c
   | Loop_expression l -> iter_loop ~expression ~statement l
   | Integer_constant _ | Float_constant _ | Boolean_constant _ | Character_constant _ | Parameter _

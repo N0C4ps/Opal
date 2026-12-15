@@ -1,0 +1,9 @@
+fn! main(): u8 {
+    val a = [1, 2, 3]
+    var s = a[..]
+    {
+        val b = [4, 5]
+        s = b[..]
+    }
+    return s.len wrap to u8
+}

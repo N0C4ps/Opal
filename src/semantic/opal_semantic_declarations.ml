@@ -92,6 +92,10 @@ let check (ctx : Opal_semantic_context.t) =
     | Array_expression (elements, _) -> List.concat_map calls_in_expression elements
     | Array_repeat (value, count, _) -> calls_in_expression value @ calls_in_expression count
     | Index (array, position, _) -> calls_in_expression array @ calls_in_expression position
+    | Slice_expression s ->
+        calls_in_expression s.base
+        @ Option.fold ~none:[] ~some:calls_in_expression s.lower
+        @ Option.fold ~none:[] ~some:calls_in_expression s.upper
     | Binary node -> calls_in_expression node.left @ calls_in_expression node.right
     | If_expression conditional ->
         List.concat_map

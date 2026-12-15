@@ -1,0 +1,11 @@
+fn escrever(d: mut []i32) {
+    d[0] = 1
+}
+
+fn! main(): u8 {
+    var a = [1, 2, 3]
+    a[0] = 0
+    val s = a[..]
+    escrever(s)
+    return 0
+}

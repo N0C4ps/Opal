@@ -1,0 +1,10 @@
+fn copiar(destino: mut []i32, origem: []i32) {
+    destino[0] = origem[0]
+}
+
+fn! main(): u8 {
+    var a = [1, 2, 3, 4]
+    copiar(mut a[..2], a[2..])
+    copiar(mut a[..3], a[2..])
+    return 0
+}

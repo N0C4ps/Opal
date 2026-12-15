@@ -1,0 +1,9 @@
+fn zerar(d: []i32) {
+    d[0] = 0
+}
+
+fn! main(): u8 {
+    val a = [1, 2, 3]
+    zerar(a[..])
+    return 0
+}

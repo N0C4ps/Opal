@@ -1,0 +1,8 @@
+S0076_return_slice_of_local.op:3:5: error[S0076]: this slice refers to storage that ends with the function
+  --> S0076_return_slice_of_local.op:3:5
+   |
+3 |     return a[..]
+   |     ^^^^^^^^^^^^
+  = note: a slice cannot outlive the array it views
+opc: 1 error, 0 warnings
+exit: 1

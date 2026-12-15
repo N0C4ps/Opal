@@ -1,0 +1,7 @@
+S0070_slice_bound_type.op:3:17: error[S0070]: slice bound: incompatible types bool and usize
+  --> S0070_slice_bound_type.op:3:17
+   |
+3 |     val s = a[..true]
+   |                 ^^^^
+opc: 1 error, 0 warnings
+exit: 1

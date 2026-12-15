@@ -45,6 +45,10 @@ let install (ctx : Opal_semantic_context.t) =
   let compile_time_argument = Opal_semantic_constants.compile_time_argument ctx in
   let expression_span = Opal_semantic_syntax.expression_span in
   let statement_span = Opal_semantic_syntax.statement_span in
+  let slice_root binding = Opal_types.slice_parts binding.local_type <> None in
+  let slice_is_mutable binding =
+    match Opal_types.slice_parts binding.local_type with Some (m, _) -> m | None -> false
+  in
   (* Shared by [x = v], [t.0 = v], [t.0 += v] and the writes of a tuple assignment. *)
   let assign_to ~check_type ~binding ~path ~place_type ~place ~operator ~rhs ~value ~root_span ~span
       =
@@ -56,19 +60,30 @@ let install (ctx : Opal_semantic_context.t) =
     if operator = Set then begin
       if binding.local_kind = Constant then
         report ~code:"V0006" ~span "const cannot be assigned after its definition"
-      else if path <> [] && binding.local_kind <> Mutable then
+      else if path <> [] && slice_root binding && not (slice_is_mutable binding) then
+        report ~code:"S0074" ~span
+          (Printf.sprintf "'%s' is a read-only slice; its elements cannot be assigned"
+             binding.local_name)
+          ~notes:[ "take a 'mut []T' slice to write through it" ]
+      else if path <> [] && (not (slice_root binding)) && binding.local_kind <> Mutable then
         report ~code:"V0009" ~span
           (Printf.sprintf "an element of '%s' can only be assigned when it is a var"
              binding.local_name)
       else begin
         if check_type then
           constrain ~code:"V0008" span ("assignment to '" ^ binding.local_name ^ "'") rhs place_type;
-        if binding.local_kind = Mutable && binding.initialized then binding.assigned <- true;
-        binding.initialized <- true;
-        emit_flow (Opal_flow.Write { id = binding.local_id; name = binding.local_name; span })
+        if not (path <> [] && slice_root binding) then begin
+          if binding.local_kind = Mutable && binding.initialized then binding.assigned <- true;
+          binding.initialized <- true;
+          emit_flow (Opal_flow.Write { id = binding.local_id; name = binding.local_name; span })
+        end
       end
     end
-    else if binding.local_kind <> Mutable then
+    else if path <> [] && slice_root binding && not (slice_is_mutable binding) then
+      report ~code:"S0074" ~span
+        (Printf.sprintf "'%s' is a read-only slice; its elements cannot be assigned"
+           binding.local_name)
+    else if binding.local_kind <> Mutable && not (path <> [] && slice_root binding) then
       report ~code:"V0009" ~span "compound assignment requires a var"
     else begin
       let binary =
@@ -92,8 +107,10 @@ let install (ctx : Opal_semantic_context.t) =
           constrain ~code:"V0008" span
             ("compound assignment to '" ^ binding.local_name ^ "'")
             rhs place_type);
-      binding.assigned <- true;
-      emit_flow (Opal_flow.Write { id = binding.local_id; name = binding.local_name; span })
+      if not (path <> [] && slice_root binding) then begin
+        binding.assigned <- true;
+        emit_flow (Opal_flow.Write { id = binding.local_id; name = binding.local_name; span })
+      end
     end
   in
   let check_style kind name span =

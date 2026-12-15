@@ -109,10 +109,21 @@ let source_for path expected =
         copy = cells cells[0] = 99 return cells[3] == 13 and doubled(cells)[1] == 22 and grid == \
         [[5, 0, 0], [0, 0, 7]] and sum == 28 and seen == 12 and copy[0] == 10 and cells.len == 4 \
         and PRIMES[4] == 11 }\n\
+        fn zero(d: mut []i32) { for i in 0..d.len { d[i] = 0 } }\n\
+        fn total(d: []i32): i32 { var t = 0 for x in d { t += x } return t }\n\
+        fn tail(d: []i32): []i32 { return d[1..] }\n\
+        const SLICE_TABLE: []u8 = [4, 5, 6][..]\n\
+        fn table_tail(): []u8 { return SLICE_TABLE[1..] }\n\
+        fn slice_probe(): bool { var v: [5]i32 = [1, 2, 3, 4, 5] val whole = v[..] \
+        val mid = whole[1..=3] zero(mut v[..2]) val rest = tail(whole) var cursor = whole \
+        cursor = cursor[2..] val edit = mut v[3..] edit[0] += 10 return total(whole) == 22 and \
+        total(mid) == 17 and rest.len == 4 and cursor[0] == 3 and v[3] == 14 and \
+        whole[2..2].len == 0 and whole[..2] == v[..2] and table_tail()[1] == 6 and \
+        table_tail().len == 2 }\n\
         const LOOP_CHECK: bool = loop_sum() == 43\n\
         fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
         true } break give false } if found and conversion_probe() and arithmetic_probe() and \
-        tuple_probe() and array_probe() and nested_probe() { var output: u8 = 0 while output < %d \
+        tuple_probe() and array_probe() and slice_probe() and nested_probe() { var output: u8 = 0 while output < %d \
         { output += 1 } return output } return 1 }\n"
        expected)
 

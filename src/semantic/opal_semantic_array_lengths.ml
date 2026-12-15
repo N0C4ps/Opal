@@ -167,6 +167,14 @@ let resolve ~(constants : binding_decl list) (program : program) =
     | Array_repeat (value, count, span) -> Array_repeat (again value, again count, span)
     | Index (array, position, span) -> Index (again array, again position, span)
     | Array_length (inner, span) -> Array_length (again inner, span)
+    | Slice_expression s ->
+        Slice_expression
+          {
+            s with
+            base = again s.base;
+            lower = Option.map again s.lower;
+            upper = Option.map again s.upper;
+          }
     | expression -> expression
   and map_function environment declaration =
     {

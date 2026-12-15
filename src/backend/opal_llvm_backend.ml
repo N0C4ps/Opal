@@ -76,7 +76,7 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
       Some (short_circuit st operator left right)
   | Opal_ir.Binary { left; operator = (Opal_ir.Equal | Opal_ir.Not_equal) as operator; right; _ }
     when match Opal_ir.expression_type left with
-         | Opal_ir.Tuple _ | Opal_ir.Array _ -> true
+         | Opal_ir.Tuple _ | Opal_ir.Array _ | Opal_ir.Slice _ -> true
          | _ -> false ->
       let lhs = value_of (expression st left) in
       let rhs = value_of (expression st right) in
@@ -156,6 +156,13 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
       Some
         (Opal_llvm_convert.convert st policy ~source_type:(Opal_ir.expression_type inner)
            ~target_type value)
+  | Opal_ir.Slice_make { base; lower; upper; inclusive; typ; _ } ->
+      Some (slice_make st ~base ~lower ~upper ~inclusive ~typ)
+  | Opal_ir.Slice_length { slice; _ } ->
+      let value = value_of (expression st slice) in
+      let dst = State.fresh st in
+      extract_value st.out ~dst value 1;
+      Some (operand (llvm_type target Opal_ir.Usize) dst)
   | Opal_ir.Conditional c -> conditional st c
   | Opal_ir.Loop_expression l -> loop st l
 
@@ -194,6 +201,65 @@ and value_equality st typ (lhs : operand) (rhs : operand) : operand =
         let dst = State.fresh st in
         phi st.out ~dst "i1" [ ("true", last); ("false", differ) ];
         operand "i1" dst
+      end
+  | Opal_ir.Slice (_, element) ->
+      let length_of (value : operand) =
+        let dst = State.fresh st in
+        extract_value st.out ~dst value 1;
+        operand (llvm_type st.target Opal_ir.Usize) dst
+      in
+      let pointer_of (value : operand) =
+        let dst = State.fresh st in
+        extract_value st.out ~dst value 0;
+        dst
+      in
+      let ty = llvm_type st.target Opal_ir.Usize in
+      let left_length = length_of lhs and right_length = length_of rhs in
+      let left_pointer = pointer_of lhs and right_pointer = pointer_of rhs in
+      let before = st.current_block in
+      let same_length = State.fresh st in
+      compare_integers st.out ~dst:same_length "eq" ty left_length.name right_length.name;
+      if element = Opal_ir.Void then operand "i1" same_length else begin
+      let head = State.fresh_block st "opal.seq.head." in
+      let body = State.fresh_block st "opal.seq.body." in
+      let step = State.fresh_block st "opal.seq.step." in
+      let same_exit = State.fresh_block st "opal.seq.same." in
+      let differ = State.fresh_block st "opal.seq.diff." in
+      let merge = State.fresh_block st "opal.seq.merge." in
+      let loop_start = head in
+      conditional_branch st.out same_length loop_start differ;
+      label st.out head;
+      st.current_block <- head;
+      let position = State.fresh st and next = State.fresh st in
+      phi st.out ~dst:position ty [ ("0", before); (next, step) ];
+      let more = State.fresh st in
+      compare_integers st.out ~dst:more "ult" ty position left_length.name;
+      conditional_branch st.out more body same_exit;
+      label st.out body;
+      st.current_block <- body;
+      let load_element pointer =
+        let slot = State.fresh st in
+        instruction st.out "%s = getelementptr %s, ptr %s, %s %s" slot
+          (llvm_type st.target element) pointer ty position;
+        load_value st element slot
+      in
+      let left = load_element left_pointer in
+      let right = load_element right_pointer in
+      let same = value_equality st element left right in
+      conditional_branch st.out same.name step differ;
+      label st.out step;
+      st.current_block <- step;
+      instruction st.out "%s = add %s %s, 1" next ty position;
+      branch st.out head;
+      label st.out same_exit;
+      branch st.out merge;
+      label st.out differ;
+      branch st.out merge;
+      label st.out merge;
+      st.current_block <- merge;
+      let dst = State.fresh st in
+      phi st.out ~dst "i1" [ ("true", same_exit); ("false", differ) ];
+      operand "i1" dst
       end
   | Opal_ir.Array (length, element) ->
       if length = 0 || element = Opal_ir.Void then operand "i1" "true"
@@ -247,7 +313,9 @@ and value_equality st typ (lhs : operand) (rhs : operand) : operand =
 and is_place = function
   | Opal_ir.Local_variable _ -> true
   | Opal_ir.Tuple_element { tuple; _ } -> is_place tuple
-  | Opal_ir.Array_index { array; _ } -> is_place array
+  | Opal_ir.Array_index { array; _ } ->
+      (match Opal_ir.expression_type array with Opal_ir.Slice _ -> true | _ -> false)
+      || is_place array
   | _ -> false
 
 (* The address of the aggregate [e]: its own storage when it is a place, otherwise a spilled copy. *)
@@ -287,11 +355,126 @@ and place_pointer st (e : Opal_ir.expression) : string option =
 (* [array[index]]: the array, then the index, then the bounds check, then the element address. *)
 and indexed_pointer st (e : Opal_ir.expression) : string option =
   match e with
+  | Opal_ir.Array_index { array; index; _ }
+    when match Opal_ir.expression_type array with Opal_ir.Slice _ -> true | _ -> false ->
+      let slice = value_of (expression st array) in
+      let position = value_of (expression st index) in
+      slice_element st slice position (Opal_ir.expression_type e)
   | Opal_ir.Array_index { array; index; _ } ->
       let base = aggregate_address st array in
       let position = value_of (expression st index) in
       element_of st ~base ~array_type:(Opal_ir.expression_type array) position
   | _ -> None
+
+(* A constant array is data in the program, so a slice of it may outlive the function. *)
+and static_address (st : State.t) (base : Opal_ir.expression) : string option =
+  match base with
+  | Opal_ir.Array_construct { elements; typ = Opal_ir.Array (_, element) as typ; _ }
+    when elements <> []
+         && List.for_all
+              (function
+                | Opal_ir.Integer_constant _ | Opal_ir.Float_constant _
+                | Opal_ir.Boolean_constant _ | Opal_ir.Character_constant _ ->
+                    true
+                | _ -> false)
+              elements
+         && element <> Opal_ir.Void ->
+      let element_type = llvm_type st.target element in
+      let items =
+        List.map
+          (fun e -> element_type ^ " " ^ (value_of (expression st e)).name)
+          elements
+      in
+      let name = Printf.sprintf "@opal.const.%d" st.global_count in
+      st.global_count <- st.global_count + 1;
+      Printf.bprintf st.globals "%s = private unnamed_addr constant %s [%s], align %d\n" name
+        (llvm_type st.target typ) (String.concat ", " items) (alignment st.target typ);
+      Some name
+  | _ -> aggregate_address st base
+
+(* [slice[position]]: the bounds check against the runtime length, then the element address. *)
+and slice_element st (slice : operand) (position : operand) element : string option =
+  let pointer = State.fresh st and length = State.fresh st in
+  extract_value st.out ~dst:pointer slice 0;
+  extract_value st.out ~dst:length slice 1;
+  let outside = State.fresh st in
+  compare_integers st.out ~dst:outside "uge" position.ty position.name length;
+  State.trap_if_required st outside;
+  if element = Opal_ir.Void then None
+  else begin
+    let dst = State.fresh st in
+    instruction st.out "%s = getelementptr %s, ptr %s, %s %s" dst (llvm_type st.target element)
+      pointer position.ty position.name;
+    Some dst
+  end
+
+(* [base[lower..upper]]: base, lower, upper, then the checks, which always trap on violation. *)
+and slice_make st ~base ~lower ~upper ~inclusive ~typ : operand =
+  let ty = llvm_type st.target Opal_ir.Usize in
+  let element = match typ with Opal_ir.Slice (_, element) -> element | _ -> Opal_ir.Void in
+  let pointer, length =
+    match Opal_ir.expression_type base with
+    | Opal_ir.Array (n, _) ->
+        (Option.value ~default:"null" (static_address st base), string_of_int n)
+    | _ ->
+        let value = value_of (expression st base) in
+        let pointer = State.fresh st and length = State.fresh st in
+        extract_value st.out ~dst:pointer value 0;
+        extract_value st.out ~dst:length value 1;
+        (pointer, length)
+  in
+  let lower = Option.map (fun e -> (value_of (expression st e)).name) lower in
+  let upper = Option.map (fun e -> (value_of (expression st e)).name) upper in
+  let constant name = int_of_string_opt name in
+  let check predicate a b proven =
+    if not proven then begin
+      let bad = State.fresh st in
+      compare_integers st.out ~dst:bad predicate ty a b;
+      State.trap_if_required st bad
+    end
+  in
+  let upper_end =
+    match upper with
+    | None -> length
+    | Some hi ->
+        (if inclusive then
+           check "uge" hi length
+             (match (constant hi, constant length) with Some h, Some l -> h < l | _ -> false)
+         else
+           check "ugt" hi length
+             (match (constant hi, constant length) with Some h, Some l -> h <= l | _ -> false));
+        hi
+  in
+  let start = Option.value ~default:"0" lower in
+  (match (lower, upper) with
+  | None, _ -> ()
+  | Some lo, Some hi ->
+      check
+        (if inclusive then "ugt" else "ugt")
+        lo hi
+        (match (constant lo, constant hi) with Some a, Some b -> a <= b | _ -> false)
+  | Some lo, None ->
+      check "ugt" lo length
+        (match (constant lo, constant length) with Some a, Some l -> a <= l | _ -> false));
+  let finish =
+    if inclusive && upper <> None then begin
+      let dst = State.fresh st in
+      instruction st.out "%s = add %s %s, 1" dst ty upper_end;
+      dst
+    end
+    else upper_end
+  in
+  let size = State.fresh st in
+  instruction st.out "%s = sub %s %s, %s" size ty finish start;
+  let moved = State.fresh st in
+  instruction st.out "%s = getelementptr %s, ptr %s, %s %s" moved
+    (if element = Opal_ir.Void then "i8" else llvm_type st.target element)
+    pointer ty start;
+  let slice_type = llvm_type st.target typ in
+  let with_pointer = State.fresh st and result = State.fresh st in
+  insert_value st.out ~dst:with_pointer (operand slice_type "undef") (operand "ptr" moved) 0;
+  insert_value st.out ~dst:result (operand slice_type with_pointer) (operand ty size) 1;
+  operand slice_type result
 
 (* Checks [position < length] (always, even without runtime checks) and addresses the element. *)
 and element_of st ~base ~array_type (position : operand) : string option =
@@ -327,11 +510,20 @@ and path_address st id (steps : [ `Field of int | `Index of operand ] list) =
             element_pointer st.out ~dst (llvm_type st.target typ) pointer [ field ];
             walk dst (List.nth elements index) rest)
     | `Index position :: rest -> (
-        match element_of st ~base:(Some pointer) ~array_type:typ position with
-        | None -> None
-        | Some element_name ->
-            let element = match typ with Opal_ir.Array (_, element) -> element | other -> other in
-            walk element_name element rest)
+        match typ with
+        | Opal_ir.Slice (_, element) -> (
+            let slice = load_value st typ pointer in
+            match slice_element st slice position element with
+            | None -> None
+            | Some element_name -> walk element_name element rest)
+        | _ -> (
+            match element_of st ~base:(Some pointer) ~array_type:typ position with
+            | None -> None
+            | Some element_name ->
+                let element =
+                  match typ with Opal_ir.Array (_, element) -> element | other -> other
+                in
+                walk element_name element rest))
   in
   let root_type = Hashtbl.find st.local_types id in
   if root_type = Opal_ir.Void then None else walk (State.slot_of st id) root_type steps
@@ -816,6 +1008,19 @@ let emit_function (st : State.t) (fn : Opal_ir.function_) =
     (if is_array fn.result then "void" else llvm_type st.target fn.result)
     (symbol fn.name) parameters;
   allocate_locals st fn;
+  List.iter
+    (fun (parameter : Opal_ir.parameter) ->
+      match parameter.typ with
+      | Opal_ir.Slice _ when not parameter.mutable_parameter ->
+          let slot = local_slot parameter.local_id in
+          Hashtbl.replace st.local_slots parameter.local_id slot;
+          Hashtbl.replace st.local_types parameter.local_id parameter.typ;
+          let llvm = llvm_type st.target parameter.typ in
+          instruction st.out "%s = alloca %s, align %d" slot llvm
+            (alignment st.target parameter.typ);
+          store st.out llvm (argument_name parameter.name) slot
+      | _ -> ())
+    fn.parameters;
   let entry_end = Buffer.length st.out in
   statements st fn.body;
   if not st.terminated then
@@ -838,7 +1043,9 @@ let uses_for_loop module_ =
 
 let uses_array_index module_ =
   Opal_ir_walk.exists_in_module
-    ~expression:(function Opal_ir.Array_index _ -> true | _ -> false)
+    ~expression:(function
+      | Opal_ir.Array_index _ | Opal_ir.Slice_make _ -> true
+      | _ -> false)
     ~statement:(function
       | Opal_ir.Assign_local { path; _ } ->
           List.exists (function Opal_ir.Path_index _ -> true | Opal_ir.Path_field _ -> false) path
@@ -872,6 +1079,7 @@ let emit_for_target ?(runtime_checks = true) target (module_ : Opal_ir.module_) 
         Buffer.add_string out Opal_llvm_runtime.debug_boolean_strings
       end;
       List.iter (emit_function st) module_;
+      Buffer.add_buffer out st.globals;
       Buffer.add_string out (Opal_llvm_runtime.entry_points target);
       Ok (Buffer.contents out)
 

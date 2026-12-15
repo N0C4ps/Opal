@@ -1,0 +1,8 @@
+S0075_mut_slice_overlaps_argument.op:8:5: error[S0075]: a mutable slice argument overlaps another argument
+  --> S0075_mut_slice_overlaps_argument.op:8:5
+   |
+8 |     copiar(mut a[..3], a[2..])
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = note: a mutable slice cannot overlap another argument of the same call
+opc: 1 error, 0 warnings
+exit: 1

@@ -1,0 +1,8 @@
+fn primeiro(): []i32 {
+    val a = [1, 2, 3]
+    return a[..]
+}
+
+fn! main(): u8 {
+    return primeiro().len wrap to u8
+}

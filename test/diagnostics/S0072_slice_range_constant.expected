@@ -1,0 +1,12 @@
+S0072_slice_range_constant.op:3:13: error[S0072]: the slice start 2 is greater than its end 1
+  --> S0072_slice_range_constant.op:3:13
+   |
+3 |     val b = a[2..1]
+   |             ^^^^^^^
+S0072_slice_range_constant.op:4:13: error[S0072]: the slice end 4 is out of range for an array of 3 elements
+  --> S0072_slice_range_constant.op:4:13
+   |
+4 |     val c = a[..4]
+   |             ^^^^^^
+opc: 2 errors, 0 warnings
+exit: 1

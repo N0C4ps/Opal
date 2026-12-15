@@ -40,6 +40,23 @@ void *memset(void *destination, int value, rt_size count) {
   for (rt_size i = 0; i < count; i++) to[i] = (unsigned char)value;
   return destination;
 }
+
+#if defined(__arm__)
+/* The ARM EABI names the same routines differently, and clang lowers fills and copies to them.
+   Note that __aeabi_memset takes the count before the value. */
+void __aeabi_memclr(void *destination, rt_size count) { memset(destination, 0, count); }
+void __aeabi_memclr4(void *destination, rt_size count) { memset(destination, 0, count); }
+void __aeabi_memclr8(void *destination, rt_size count) { memset(destination, 0, count); }
+void __aeabi_memset(void *destination, rt_size count, int value) { memset(destination, value, count); }
+void __aeabi_memset4(void *destination, rt_size count, int value) { memset(destination, value, count); }
+void __aeabi_memset8(void *destination, rt_size count, int value) { memset(destination, value, count); }
+void __aeabi_memcpy(void *destination, const void *source, rt_size count) { memmove(destination, source, count); }
+void __aeabi_memcpy4(void *destination, const void *source, rt_size count) { memmove(destination, source, count); }
+void __aeabi_memcpy8(void *destination, const void *source, rt_size count) { memmove(destination, source, count); }
+void __aeabi_memmove(void *destination, const void *source, rt_size count) { memmove(destination, source, count); }
+void __aeabi_memmove4(void *destination, const void *source, rt_size count) { memmove(destination, source, count); }
+void __aeabi_memmove8(void *destination, const void *source, rt_size count) { memmove(destination, source, count); }
+#endif
 #endif
 
 /* ---- 64-bit and 128-bit integers ---- */

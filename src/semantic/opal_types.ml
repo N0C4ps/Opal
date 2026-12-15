@@ -11,6 +11,7 @@ and term =
   | Primitive of Opal_ast.value_type
   | Tuple_term of term list
   | Array_term of int * term
+  | Slice_term of bool * term
 
 type solver = { mutable next_id : int }
 
@@ -37,6 +38,7 @@ let rec normalize = function
       Tuple_term (List.map (fun t -> normalize (Primitive t)) elements)
   | Primitive (Opal_ast.Array (length, element)) ->
       Array_term (length, normalize (Primitive element))
+  | Primitive (Opal_ast.Slice (m, element)) -> Slice_term (m, normalize (Primitive element))
   | term -> term
 
 let rec resolve term =
@@ -49,6 +51,7 @@ let rec resolve term =
       else None
   | Array_term (length, element) ->
       Option.map (fun element -> Opal_ast.Array (length, element)) (resolve element)
+  | Slice_term (m, element) -> Option.map (fun e -> Opal_ast.Slice (m, e)) (resolve element)
   | Variable v -> Option.bind (root v).binding resolve
 
 (* The best known type for diagnostics: unresolved leaves are shown as the default [i32]. *)
@@ -57,6 +60,7 @@ let rec approximate term =
   | Primitive t -> t
   | Tuple_term elements -> Opal_ast.Tuple (List.map approximate elements)
   | Array_term (length, element) -> Opal_ast.Array (length, approximate element)
+  | Slice_term (m, element) -> Opal_ast.Slice (m, approximate element)
   | Variable v -> (
       match (root v).binding with Some bound -> approximate bound | None -> Opal_ast.Signed 32)
 
@@ -74,6 +78,13 @@ let rec array_parts term =
   | Variable v -> Option.bind (root v).binding array_parts
   | _ -> None
 
+(* The mutability and element type of a term that is a slice. *)
+let rec slice_parts term =
+  match normalize term with
+  | Slice_term (m, element) -> Some (m, element)
+  | Variable v -> Option.bind (root v).binding slice_parts
+  | _ -> None
+
 let rec unify left right =
   match (normalize left, normalize right) with
   | Primitive a, Primitive b -> if a = b then None else Some (a, b)
@@ -85,9 +96,18 @@ let rec unify left right =
           None a b
   | Array_term (a, x), Array_term (b, y) ->
       if a <> b then Some (approximate left, approximate right) else unify x y
-  | Variable v, other | other, Variable v -> (
+  | Slice_term (a, x), Slice_term (b, y) ->
+      (* [mut []T] converts to [[]T] (left is the actual, right the expected); never back. *)
+      if a = b || a then unify x y else Some (approximate left, approximate right)
+  | Variable v, other -> unify_variable v other ~flipped:false
+  | other, Variable v -> unify_variable v other ~flipped:true
+  | a, b -> Some (approximate a, approximate b)
+
+(* A variable against another term; [flipped] keeps the actual/expected order for the slice
+   coercion when the variable is the expected side. *)
+and unify_variable v other ~flipped =
       let r = root v in
-      match (other, r.binding) with
+      (match (other, r.binding) with
       | Variable w, _ when root w == r -> None
       | Variable w, _ -> (
           let rw = root w in
@@ -104,5 +124,5 @@ let rec unify left right =
       | _, None ->
           r.binding <- Some other;
           None
-      | _, Some bound -> unify bound other)
-  | a, b -> Some (approximate a, approximate b)
+      | _, Some bound -> if flipped then unify other bound else unify bound other
+)

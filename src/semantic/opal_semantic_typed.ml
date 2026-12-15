@@ -95,6 +95,20 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
         Typed_array_repeat (typed_expression value, count, typ, span)
     | Index (array, position, span) ->
         Typed_index (typed_expression array, typed_expression position, typ, span)
+    | Slice_expression s ->
+        Typed_slice
+          {
+            slice_base = typed_expression s.base;
+            slice_lower = Option.map typed_expression s.lower;
+            slice_upper = Option.map typed_expression s.upper;
+            slice_inclusive = s.inclusive;
+            slice_type = typ;
+            slice_span = s.span;
+          }
+    | Array_length (inner, span) when (match Expression_table.find_opt expression_types inner with
+          | Some term -> ( match Opal_types.resolve term with Some (Slice _) -> true | _ -> false)
+          | None -> false) ->
+        Typed_slice_length (typed_expression inner, span)
     | Array_length (inner, span) ->
         let length =
           match Expression_table.find_opt expression_types inner with

@@ -1,0 +1,8 @@
+S0074_write_through_read_only_slice.op:2:5: error[S0074]: 'd' is a read-only slice; its elements cannot be assigned
+  --> S0074_write_through_read_only_slice.op:2:5
+   |
+2 |     d[0] = 0
+   |     ^^^^^^^^
+  = note: take a 'mut []T' slice to write through it
+opc: 1 error, 0 warnings
+exit: 1

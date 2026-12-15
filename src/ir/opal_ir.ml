@@ -11,6 +11,7 @@ type value_type =
   | Void
   | Tuple of value_type list
   | Array of int * value_type
+  | Slice of bool * value_type
 
 type effect_permission = Pure | General_effects
 type unary_operator = Bitwise_not | Logical_not
@@ -93,6 +94,15 @@ type expression =
   | Array_repeat of { element : expression; count : int; typ : value_type; span : Opal_span.t }
   | Array_index of { array : expression; index : expression; typ : value_type; span : Opal_span.t }
   | Array_length of { array : expression; length : int; span : Opal_span.t }
+  | Slice_make of {
+      base : expression;
+      lower : expression option;
+      upper : expression option;
+      inclusive : bool;
+      typ : value_type;
+      span : Opal_span.t;
+    }
+  | Slice_length of { slice : expression; span : Opal_span.t }
 
 and conditional_branch = {
   condition : expression option;
@@ -201,10 +211,11 @@ let expression_type = function
   | Array_construct { typ; _ }
   | Array_repeat { typ; _ }
   | Array_index { typ; _ }
+  | Slice_make { typ; _ }
   | Binary { typ; _ } ->
       typ
   | Debug_print _ -> Void
-  | Array_length _ -> Usize
+  | Array_length _ | Slice_length _ -> Usize
   | Debug_read_i32 _ -> Signed 32
   | Convert { target_type; _ } -> target_type
   | Conditional { typ; _ } -> typ
@@ -224,6 +235,8 @@ let rec value_type_name = function
   | Void -> "void"
   | Tuple types -> "(" ^ String.concat ", " (List.map value_type_name types) ^ ")"
   | Array (length, element) -> "[" ^ string_of_int length ^ "]" ^ value_type_name element
+  | Slice (mutable_view, element) ->
+      (if mutable_view then "mut []" else "[]") ^ value_type_name element
 
 let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
   let errors = ref [] in
@@ -240,11 +253,12 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
     | Void -> true
     | Tuple elements -> List.length elements >= 2 && List.for_all valid_type elements
     | Array (length, element) -> length >= 0 && valid_type element
+    | Slice (_, element) -> valid_type element
     | typ -> valid_integer typ || valid_float typ || typ = Bool || typ = Char
   in
   let rec supports_equality = function
     | Tuple elements -> List.for_all supports_equality elements
-    | Array (_, element) -> supports_equality element
+    | Array (_, element) | Slice (_, element) -> supports_equality element
     | Void -> true
     | typ -> valid_integer typ || valid_float typ || typ = Bool || typ = Char
   in
@@ -254,7 +268,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
     | Tuple elements, Path_field index :: rest ->
         if index >= 0 && index < List.length elements then element_at (List.nth elements index) rest
         else None
-    | Array (_, element), Path_index _ :: rest -> element_at element rest
+    | (Array (_, element) | Slice (_, element)), Path_index _ :: rest -> element_at element rest
     | _ -> None
   in
   let rec place_root = function
@@ -545,8 +559,27 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         verify_expr fn parameters locals index;
         if expression_type index <> Usize then error "array index is not usize";
         match expression_type array with
-        | Array (_, element) -> if element <> typ then error "array element type mismatch"
+        | Array (_, element) | Slice (_, element) ->
+            if element <> typ then error "array element type mismatch"
         | _ -> error "array index on a non-array value")
+    | Slice_make { base; lower; upper; typ; _ } -> (
+        verify_expr fn parameters locals base;
+        List.iter
+          (function
+            | Some bound ->
+                verify_expr fn parameters locals bound;
+                if expression_type bound <> Usize then error "slice bound is not usize"
+            | None -> ())
+          [ lower; upper ];
+        match (expression_type base, typ) with
+        | (Array (_, element) | Slice (_, element)), Slice (_, result) ->
+            if element <> result then error "slice element type mismatch"
+        | _ -> error "slicing needs an array or a slice and produces a slice")
+    | Slice_length { slice; _ } -> (
+        verify_expr fn parameters locals slice;
+        match expression_type slice with
+        | Slice _ -> ()
+        | _ -> error "slice length of a non-slice value")
     | Array_length { array; length; _ } -> (
         verify_expr fn parameters locals array;
         match expression_type array with
@@ -678,8 +711,10 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
               | Some local when path <> [] ->
                   if element_at local.local_type path <> Some typ then
                     error (Printf.sprintf "IR element assignment type mismatch for local '%s'" name);
-                  if local.local_kind <> Opal_ast.Mutable then
-                    error (Printf.sprintf "IR element assignment requires var '%s'" name);
+                  if
+                    local.local_kind <> Opal_ast.Mutable
+                    && match local.local_type with Slice _ -> false | _ -> true
+                  then error (Printf.sprintf "IR element assignment requires var '%s'" name);
                   if not local.local_initialized then
                     error (Printf.sprintf "IR element assignment to uninitialized local '%s'" name);
                   if
@@ -856,6 +891,16 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
           if Hashtbl.mem parameters parameter.name then
             error ("duplicate IR parameter '" ^ parameter.name ^ "'");
           Hashtbl.replace parameters parameter.name parameter.typ;
+          (match parameter.typ with
+          | Slice _ when not parameter.mutable_parameter ->
+              (* Elements of a mutable slice parameter are written through a slot. *)
+              Hashtbl.replace locals parameter.local_id
+                {
+                  local_type = parameter.typ;
+                  local_kind = Opal_ast.Immutable;
+                  local_initialized = true;
+                }
+          | _ -> ());
           if parameter.mutable_parameter then begin
             if parameter.typ = Void then error "IR mutable parameter cannot have void type";
             if Hashtbl.mem locals parameter.local_id then
@@ -885,3 +930,5 @@ let rec string_of_primitive_type = function
   | Void -> "void"
   | Tuple types -> "(" ^ String.concat ", " (List.map string_of_primitive_type types) ^ ")"
   | Array (length, element) -> "[" ^ string_of_int length ^ "]" ^ string_of_primitive_type element
+  | Slice (mutable_view, element) ->
+      (if mutable_view then "mut []" else "[]") ^ string_of_primitive_type element
