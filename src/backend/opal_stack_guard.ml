@@ -69,8 +69,7 @@ let frame ~bits (fn : Opal_ir.function_) =
       | Opal_ir.Array _ as array -> temporaries := !temporaries + size ~bits array
       | _ -> ())
     ~statement:(function
-      | Opal_ir.Define_local { id; typ; _ } -> Hashtbl.replace locals id typ
-      | _ -> ());
+      | Opal_ir.Define_local { id; typ; _ } -> Hashtbl.replace locals id typ | _ -> ());
   let total = Hashtbl.fold (fun _ typ sum -> sum + size ~bits typ) locals 0 in
   let total =
     List.fold_left (fun sum (p : Opal_ir.parameter) -> sum + size ~bits p.typ) total fn.parameters

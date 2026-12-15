@@ -1233,8 +1233,7 @@ let stack_guard (st : State.t) use =
     (String.sub id 1 (String.length id - 1))
     (String.sub id 1 (String.length id - 1))
     (String.sub id 1 (String.length id - 1))
-    (String.sub id 1 (String.length id - 1))
-  ;
+    (String.sub id 1 (String.length id - 1));
   st.current_block <- String.sub id 1 (String.length id - 1) ^ ".fits"
 
 let emit_function ?(guards = Hashtbl.create 1) (st : State.t) (fn : Opal_ir.function_) =
