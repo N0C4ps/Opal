@@ -227,7 +227,8 @@ let install (ctx : Opal_semantic_context.t) =
               | Call (callee_name, _, _)
                 when (not !checking_unreachable_branch)
                      && compile_time_argument environment condition
-                     && (* Bodies that take views of storage always run at runtime. *)
+                     &&
+                     (* Bodies that take views of storage always run at runtime. *)
                      not
                        (match resolve_signature caller callee_name with
                        | Some target ->

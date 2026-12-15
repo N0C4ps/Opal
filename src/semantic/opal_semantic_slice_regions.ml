@@ -100,9 +100,7 @@ let analyze_function
   in
   let same_state a b =
     let sorted table = List.sort compare (List.of_seq (Hashtbl.to_seq table)) in
-    let norm table =
-      List.map (fun (k, v) -> (k, List.sort compare v)) (sorted table)
-    in
+    let norm table = List.map (fun (k, v) -> (k, List.sort compare v)) (sorted table) in
     a.dead = b.dead && sorted a.ranks = sorted b.ranks && norm a.views = norm b.views
   in
   let parameter_ids = Hashtbl.create 8 in
@@ -193,7 +191,8 @@ let analyze_function
             | None -> [])
         | _ -> [])
     | Typed_local (id, _, t, _) ->
-        if carries_slice t then Option.value ~default:[] (Hashtbl.find_opt !current.views id) else []
+        if carries_slice t then Option.value ~default:[] (Hashtbl.find_opt !current.views id)
+        else []
     | Typed_parameter (name, t, _) ->
         if carries_slice t then [ { root = parameter_origin_root name; range = None } ] else []
     | Typed_call (_, arguments, _, _) ->
@@ -256,11 +255,7 @@ let analyze_function
             List.iter
               (fun (a : typed_call_argument) ->
                 let v = a.typed_argument_value in
-                let written =
-                  match type_of v with
-                  | Slice (true, _) -> origins_of v
-                  | _ -> []
-                in
+                let written = match type_of v with Slice (true, _) -> origins_of v | _ -> [] in
                 check_iteration_write span written)
               arguments
         end
