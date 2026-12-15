@@ -86,7 +86,9 @@ let print (st : State.t) ~evaluate format (arguments : Opal_ir.expression list) 
         | Opal_ir.Signed width -> [ widen_integer ~signed:true width value ]
         | Opal_ir.Unsigned width -> [ widen_integer ~signed:false width value ]
         | Opal_ir.Isize | Opal_ir.Usize ->
-            [ widen_integer ~signed:(typ = Opal_ir.Isize) (Opal_target.pointer_bits st.target) value ]
+            [
+              widen_integer ~signed:(typ = Opal_ir.Isize) (Opal_target.pointer_bits st.target) value;
+            ]
         | Opal_ir.F32 ->
             let dst = State.fresh st in
             instruction out "%s = fpext float %s to double" dst value.name;
