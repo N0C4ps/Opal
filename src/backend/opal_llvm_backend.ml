@@ -13,7 +13,6 @@ let extension_attribute = function
   | Opal_ir.Bool -> " zeroext"
   | _ -> ""
 
-
 (* Arrays are never loaded as LLVM aggregates: an expression of array type evaluates to the
    address of storage that holds the array, so large arrays cost no more than their copies. *)
 let is_array = function Opal_ir.Array _ -> true | _ -> false
@@ -1321,10 +1320,8 @@ let declare_external (st : State.t) (fn : Opal_ir.function_) =
         llvm_type st.target p.typ ^ extension_attribute p.typ)
     |> String.concat ", "
   in
-  Printf.bprintf st.out "declare%s %s @%s(%s)\n"
-    (extension_attribute fn.result)
-    (llvm_type st.target fn.result)
-    fn.name parameters
+  Printf.bprintf st.out "declare%s %s @%s(%s)\n" (extension_attribute fn.result)
+    (llvm_type st.target fn.result) fn.name parameters
 
 let emit_function ?(guards = Hashtbl.create 1) (st : State.t) (fn : Opal_ir.function_) =
   State.start_function st;
@@ -1430,8 +1427,7 @@ let emit_for_target ?(runtime_checks = true) ?(windows = false) target (module_ 
       Buffer.add_string out (Opal_llvm_runtime.target_preamble target);
       if
         runtime_checks || uses_for_loop module_ || has_debug_read || uses_array_index module_
-        || uses_region module_ || guarded
-        || uses_hardware module_
+        || uses_region module_ || guarded || uses_hardware module_
       then Buffer.add_string out Opal_llvm_runtime.trap_declaration;
       if has_debug_read then begin
         Buffer.add_string out Opal_llvm_runtime.debug_read_declarations;
@@ -1454,7 +1450,9 @@ let emit_for_target ?(runtime_checks = true) ?(windows = false) target (module_ 
       if guarded then
         Buffer.add_string out
           (Opal_llvm_runtime.stack_declarations ~bits:(Opal_target.pointer_bits target));
-      List.iter (fun (fn : Opal_ir.function_) -> if fn.is_external then declare_external st fn) module_;
+      List.iter
+        (fun (fn : Opal_ir.function_) -> if fn.is_external then declare_external st fn)
+        module_;
       List.iter
         (fun (fn : Opal_ir.function_) -> if not fn.is_external then emit_function ~guards st fn)
         module_;

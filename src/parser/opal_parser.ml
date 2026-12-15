@@ -1407,31 +1407,31 @@ let parse (tokens : Opal_token.t list) =
         span = cover fn_token.span a.(!index - 1).span;
       }
     else
-    let previous_scope = !current_function_scope in
-    current_function_scope := parent_path @ [ name ];
-    let parsed_body =
-      Fun.protect
-        ~finally:(fun () -> current_function_scope := previous_scope)
-        (fun () -> statement ())
-    in
-    let body, body_span =
-      match parsed_body with Block (items, span) -> (items, span) | _ -> assert false
-    in
-    let symbol_name = String.concat "$" (parent_path @ [ name ]) in
-    {
-      name;
-      symbol_name;
-      parent_path;
-      name_span;
-      permission;
-      parameters;
-      return_type;
-      return_region;
-      extern_abi = None;
-      body;
-      documentation = docs;
-      span = cover fn_token.span body_span;
-    }
+      let previous_scope = !current_function_scope in
+      current_function_scope := parent_path @ [ name ];
+      let parsed_body =
+        Fun.protect
+          ~finally:(fun () -> current_function_scope := previous_scope)
+          (fun () -> statement ())
+      in
+      let body, body_span =
+        match parsed_body with Block (items, span) -> (items, span) | _ -> assert false
+      in
+      let symbol_name = String.concat "$" (parent_path @ [ name ]) in
+      {
+        name;
+        symbol_name;
+        parent_path;
+        name_span;
+        permission;
+        parameters;
+        return_type;
+        return_region;
+        extern_abi = None;
+        body;
+        documentation = docs;
+        span = cover fn_token.span body_span;
+      }
   in
   function_decl_ref := function_decl;
   let synchronize () =

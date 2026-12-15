@@ -122,13 +122,7 @@ type expression =
     }
   | Deref of { view : expression; typ : value_type; span : Opal_span.t }
 
-and hardware_op =
-  | Mmio_map
-  | Mmio_read
-  | Mmio_write
-  | Memory_fence
-  | Null_pointer
-  | Slice_pointer
+and hardware_op = Mmio_map | Mmio_read | Mmio_write | Memory_fence | Null_pointer | Slice_pointer
 
 and region_op =
   | Region_new
@@ -1017,8 +1011,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         (not fn.is_external)
         && (not (verify_statements fn parameters locals false fn.body))
         && fn.result <> Void
-      then
-        error ("IR function '" ^ fn.name ^ "' can reach its end without returning"))
+      then error ("IR function '" ^ fn.name ^ "' can reach its end without returning"))
     module_;
   match List.rev !errors with [] -> Ok () | errors -> Error errors
 

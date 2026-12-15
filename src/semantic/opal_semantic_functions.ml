@@ -51,8 +51,8 @@ let check (ctx : Opal_semantic_context.t) =
       (* A C function crosses the boundary with machine scalars and raw pointers only. *)
       if f.extern_abi <> None then begin
         let c_type = function
-          | Opal_ast.Signed _ | Unsigned _ | Isize | Usize | F32 | F64 | Bool | Char
-          | Raw_pointer _ ->
+          | Opal_ast.Signed _ | Unsigned _ | Isize | Usize | F32 | F64 | Bool | Char | Raw_pointer _
+            ->
               true
           | _ -> false
         in

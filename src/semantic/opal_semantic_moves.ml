@@ -212,16 +212,19 @@ let analyze_function ~(target : Opal_target.t) ~(category : value_type -> catego
                     match int_of_string_opt literal.digits with
                     | Some 0 ->
                         report ~code:"S0097" ~span
-                          "a register cannot be mapped at address 0: the null address is never valid"
-                    | Some address when address mod (max 1 (n / 8)) <> 0 ->
+                          "a register cannot be mapped at address 0: the null address is never \
+                           valid"
+                    | Some address when address mod max 1 (n / 8) <> 0 ->
                         report ~code:"S0097" ~span
-                          (Printf.sprintf "address 0x%x is not aligned to the %d-byte register" address
+                          (Printf.sprintf "address 0x%x is not aligned to the %d-byte register"
+                             address
                              (max 1 (n / 8)))
                     | Some address when writable ->
                         if Hashtbl.mem mapped_registers address then
                           report ~code:"S0098" ~span
                             ~notes:[ "the same literal address is already mapped as writable here" ]
-                            (Printf.sprintf "address 0x%x is mapped as a writable register twice" address)
+                            (Printf.sprintf "address 0x%x is mapped as a writable register twice"
+                               address)
                         else Hashtbl.replace mapped_registers address ()
                     | _ -> ())
                 | _ -> ()))
