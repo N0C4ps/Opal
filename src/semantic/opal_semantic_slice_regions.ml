@@ -71,6 +71,25 @@ let rec place_root = function
       place_root inner
   | _ -> None
 
+type event = {
+  t : int;
+  path : (int * int) list; (* the branches taken: (conditional, branch) *)
+  locs : origin list;
+  actor : int option; (* the borrow variable the access goes through *)
+  span : Opal_span.t;
+}
+
+type holder = {
+  id : int;
+  name : string;
+  mutable_borrow : bool;
+  def_time : int;
+  def_path : (int * int) list;
+  origins : origin list;
+  parents : int list; (* borrow variables this one was derived from *)
+  mutable uses : (int * (int * int) list) list;
+}
+
 let analyze_function
     ~(report : code:string -> span:Opal_span.t -> notes:string list -> string -> unit)
     (fn : typed_function_decl) =
@@ -211,9 +230,20 @@ let analyze_function
         else []
     | Typed_parameter (name, t, _) ->
         if carries_slice t then [ { root = parameter_origin_root name; range = None } ] else []
-    | Typed_call (_, arguments, _, _) ->
+    | Typed_call (_, arguments, result, _) ->
         List.concat_map
-          (fun (a : typed_call_argument) -> origins_of a.typed_argument_value)
+          (fun (a : typed_call_argument) ->
+            let value = a.typed_argument_value in
+            (* A borrow returned from a call borrows what the call received as [mut]. *)
+            let from_place =
+              if a.typed_argument_mutable && (match result with View _ | Slice _ -> true | _ -> false)
+              then
+                match (type_of value, place_root value) with
+                | (View _ | Slice _), _ | _, None -> []
+                | _, Some root -> [ { root = root_id root; range = None } ]
+              else []
+            in
+            from_place @ origins_of value)
           arguments
     | Typed_tuple (elements, _, _) | Typed_array (elements, _, _) ->
         List.concat_map origins_of elements
@@ -223,6 +253,100 @@ let analyze_function
   let overlap a b =
     a.root = b.root
     && match (a.range, b.range) with Some (x, y), Some (u, v) -> x < v && u < y | _ -> true
+  in
+  (* Lexical exclusivity of [mut view] and [mut []T]. Every access to storage is an event; a
+     mutable borrow held in a variable is live from its definition to its last use, and any
+     event on overlapping storage in between that is not made through the borrow itself (or
+     through a borrow derived from it) is a conflict. *)
+  let time = ref 0 in
+  let branch_path : (int * int) list ref = ref [] in
+  let condition_count = ref 0 in
+  let events : event list ref = ref [] in
+  let holders : (int, holder list ref) Hashtbl.t = Hashtbl.create 8 in
+  let recent_holders : int list ref = ref [] in
+  let tick () =
+    incr time;
+    !time
+  in
+  let is_borrow_type = function View _ | Slice _ -> true | _ -> false in
+  let is_mut_borrow = function View (true, _) | Slice (true, _) -> true | _ -> false in
+  let access ~actor span locs =
+    events := { t = tick (); path = !branch_path; locs; actor; span } :: !events
+  in
+  let latest id = match Hashtbl.find_opt holders id with Some { contents = h :: _ } -> Some h | _ -> None in
+  let use_holder span id =
+    match latest id with
+    | None -> ()
+    | Some h ->
+        let locs = Option.value ~default:h.origins (Hashtbl.find_opt !current.views id) in
+        access ~actor:(Some id) span locs;
+        h.uses <- (!time, !branch_path) :: h.uses;
+        recent_holders := id :: !recent_holders
+  in
+  let register_holder id name typ origins parents =
+    let record =
+      {
+        id;
+        name;
+        mutable_borrow = is_mut_borrow typ;
+        def_time = tick ();
+        def_path = !branch_path;
+        origins;
+        parents;
+        uses = [];
+      }
+    in
+    match Hashtbl.find_opt holders id with
+    | Some list -> list := record :: !list
+    | None -> Hashtbl.replace holders id (ref [ record ])
+  in
+  let ancestors id =
+    let seen = Hashtbl.create 8 in
+    let rec go id =
+      if Hashtbl.mem seen id then []
+      else begin
+        Hashtbl.replace seen id ();
+        match latest id with None -> [ id ] | Some h -> id :: List.concat_map go h.parents
+      end
+    in
+    go id
+  in
+  let exclusive a b =
+    List.exists (fun (c, i) -> List.exists (fun (c', j) -> c = c' && i <> j) b) a
+  in
+  let check_exclusivity () =
+    let reported = Hashtbl.create 8 in
+    Hashtbl.iter
+      (fun _ list ->
+        List.iter
+          (fun h ->
+            if h.mutable_borrow then
+              List.iter
+                (fun e ->
+                  let through_borrow =
+                    match e.actor with Some a -> List.mem h.id (ancestors a) | None -> false
+                  in
+                  if
+                    (not through_borrow)
+                    && e.t > h.def_time
+                    && (not (exclusive e.path h.def_path))
+                    && List.exists (fun o -> List.exists (overlap o) h.origins) e.locs
+                    && List.exists (fun (t, p) -> t > e.t && not (exclusive e.path p)) h.uses
+                    && not (Hashtbl.mem reported e.span.start_pos.offset)
+                  then begin
+                    Hashtbl.replace reported e.span.start_pos.offset ();
+                    report ~code:"S0082" ~span:e.span
+                      ~notes:
+                        [
+                          Printf.sprintf "'%s' holds a mutable borrow of this storage and is used \
+                                          later"
+                            h.name;
+                        ]
+                      "this storage is mutably borrowed and cannot be accessed meanwhile"
+                  end)
+                !events)
+          !list)
+      holders
   in
   let loop_exits : state ref list ref = ref [] in
   (* Storage being iterated by enclosing [for item in s] loops; the body may not write it. *)
@@ -285,6 +409,20 @@ let analyze_function
     | Typed_deref (e, _, _)
     | Typed_view { view_operand = e; _ } ->
         again e
+    | Typed_index (Typed_local (id, _, (Array _ as array_type), span), position, _, _)
+      when final && not (is_borrow_type array_type) ->
+        again position;
+        let range =
+          Option.map
+            (fun n -> (n, n + 1))
+            (match position with Typed_integer _ -> constant_value position | _ -> None)
+        in
+        access ~actor:None span [ { root = id; range } ]
+    | Typed_local (id, _, t, span) when final ->
+        if is_borrow_type t then use_holder span id
+        else access ~actor:None span [ { root = id; range = None } ]
+    | Typed_parameter (name, t, span) when final && not (is_borrow_type t) ->
+        access ~actor:None span [ { root = parameter_origin_root name; range = None } ]
     | Typed_binary (a, _, b, _, _) | Typed_index (a, b, _, _) ->
         again a;
         again b
@@ -301,8 +439,12 @@ let analyze_function
     let entry = copy_state !current in
     let outcome = { ranks = Hashtbl.create 16; views = Hashtbl.create 16; dead = true } in
     let has_else = ref false in
-    List.iter
-      (fun (b : typed_conditional_branch) ->
+    incr condition_count;
+    let condition_id = !condition_count in
+    let outer_path = !branch_path in
+    List.iteri
+      (fun index (b : typed_conditional_branch) ->
+        branch_path := (condition_id, index) :: outer_path;
         current := copy_state entry;
         (match b.typed_branch_condition with
         | Some condition -> walk_expression ~final depth condition
@@ -311,6 +453,7 @@ let analyze_function
         Option.iter (walk_expression ~final (depth + 1)) b.typed_branch_result;
         join_into outcome !current)
       c.typed_conditional_branches;
+    branch_path := outer_path;
     if not !has_else then join_into outcome entry;
     current := outcome
   and walk_statements ~final depth statements = List.iter (walk_statement ~final depth) statements
@@ -368,7 +511,13 @@ let analyze_function
         Hashtbl.replace scope.depth d.local_id depth;
         Option.iter
           (fun v ->
+            let saved = !recent_holders in
+            recent_holders := [];
             walk_expression ~final depth v;
+            let parents = !recent_holders in
+            recent_holders := saved;
+            if final && is_borrow_type d.local_type then
+              register_holder d.local_id d.local_name d.local_type (origins_of v) parents;
             if carries_slice d.local_type then
               set_variable ~replace:true d.local_id (region v) (origins_of v))
           d.local_initializer
@@ -378,7 +527,26 @@ let analyze_function
             | Typed_element e -> walk_expression ~final depth e
             | Typed_field _ | Typed_deref_step -> ())
           a.target_path;
+        let saved_holders = !recent_holders in
+        recent_holders := [];
         walk_expression ~final depth a.target_value;
+        let parents = !recent_holders in
+        recent_holders := saved_holders;
+        if final then begin
+          let target_borrow = is_borrow_type a.target_type in
+          if a.target_path = [] && target_borrow then
+            register_holder a.target_id a.target_name a.target_type
+              (origins_of a.target_value) parents
+          else if latest a.target_id <> None then use_holder a.target_span a.target_id
+          else
+            let range =
+              match a.target_path with
+              | [ Typed_element (Typed_integer _ as position) ] ->
+                  Option.map (fun n -> (n, n + 1)) (constant_value position)
+              | _ -> None
+            in
+            access ~actor:None a.target_span [ { root = a.target_id; range } ]
+        end;
         if final && !iterating <> [] then
           check_iteration_write a.target_span
             (match Hashtbl.find_opt !current.views a.target_id with
@@ -431,12 +599,26 @@ let analyze_function
     in
     let saved = !iterating in
     if viewed <> [] then iterating := viewed :: saved;
+    let started = !time in
     walk_loop ~final depth ~head
       ~infinite:(l.typed_loop_kind = Typed_infinite_loop)
       l.typed_loop_body;
-    iterating := saved
+    iterating := saved;
+    (* A borrow made before the loop and used inside it stays live until the loop ends. *)
+    if final then begin
+      let ended = tick () in
+      Hashtbl.iter
+        (fun _ list ->
+          match !list with
+          | h :: _
+            when h.def_time < started && List.exists (fun (t, _) -> t > started) h.uses ->
+              h.uses <- (ended, !branch_path) :: h.uses
+          | _ -> ())
+        holders
+    end
   in
-  walk_statements ~final:true 0 fn.typed_body
+  walk_statements ~final:true 0 fn.typed_body;
+  check_exclusivity ()
 
 let check (program : typed_program) =
   let diagnostics = ref [] in

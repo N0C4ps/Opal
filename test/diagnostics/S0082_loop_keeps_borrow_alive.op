@@ -1,0 +1,9 @@
+fn! main(): u8 {
+    var n: i32 = 0
+    val k = mut view n
+    for _ in 0..3 {
+        n += 1
+        k.* += 1
+    }
+    return 0
+}

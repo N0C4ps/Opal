@@ -1,0 +1,8 @@
+S0082_loop_keeps_borrow_alive.op:5:9: error[S0082]: this storage is mutably borrowed and cannot be accessed meanwhile
+  --> S0082_loop_keeps_borrow_alive.op:5:9
+   |
+5 |         n += 1
+   |         ^^^^^^
+  = note: 'k' holds a mutable borrow of this storage and is used later
+opc: 1 error, 0 warnings
+exit: 1

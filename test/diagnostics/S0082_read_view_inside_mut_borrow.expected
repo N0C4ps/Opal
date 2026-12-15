@@ -1,0 +1,14 @@
+S0082_read_view_inside_mut_borrow.op:4:18: error[S0082]: this storage is mutably borrowed and cannot be accessed meanwhile
+  --> S0082_read_view_inside_mut_borrow.op:4:18
+   |
+4 |     val r = view x
+   |                  ^
+  = note: 'm' holds a mutable borrow of this storage and is used later
+S0082_read_view_inside_mut_borrow.op:5:12: error[S0082]: this storage is mutably borrowed and cannot be accessed meanwhile
+  --> S0082_read_view_inside_mut_borrow.op:5:12
+   |
+5 |     m.* += r.*
+   |            ^
+  = note: 'm' holds a mutable borrow of this storage and is used later
+opc: 2 errors, 0 warnings
+exit: 1
