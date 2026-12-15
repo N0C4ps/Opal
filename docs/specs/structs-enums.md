@@ -74,6 +74,37 @@ enum Resposta {
   - Fora dos métodos da struct, campo `priv` não pode ser extraído (só ignorado com `_`).
   - Em struct linear a desestruturação é integral (sem `_` sobre campo linear) e transfere a posse dos campos.
 
+## 5b. Lendo um enum: `match` e `is`
+
+`match` é seleção múltipla exaustiva, comando ou expressão com `give`, com as mesmas chaves e o mesmo `give` do `if`:
+
+```
+val pontos: i32 = match evento {
+    .Pontuou(qtd) => {
+        give qtd
+    }
+    .FimDeJogo => {
+        give 0
+    }
+}
+```
+
+- Braço de expressão única: `.Pontuou(qtd) => qtd`, `.FimDeJogo => 0`. Braço de várias linhas usa `{ ... give valor }` (ou `return` divergente).
+- Padrões: `.Sucesso(valor)`, `.Par(a, b)`, `.Erro { codigo, detalhe }`, `.Erro { codigo, _ }` e o coringa `_ => 0`, que cobre as variantes restantes.
+- Exaustividade obrigatória: variante sem braço e sem `_` é erro de compilação.
+- Modos: leitura (`match evento`), mutação (`match mut evento { .Pontuou(mut qtd) => { qtd += 10 } ... }`) e consumo linear (`match move evento { ... }`).
+
+`if expr is .Variante(...)` testa uma variante só, sem `_ => {}`:
+
+```
+if evento is .Pontuou(qtd) {
+    // qtd é val, visível só neste bloco
+}
+```
+
+- Combina com `and`: `if evento is .Pontuou(qtd) and qtd > 10 { ... }`; `qtd` já vale logo depois do `is` na mesma condição.
+- Mutação: `if mut evento is .Pontuou(mut qtd) { qtd += 5 }`.
+
 ## 6. Exemplo
 
 ```
@@ -106,11 +137,10 @@ A. `type` e `struct` só com dados (declaração, literal nominal/atalho/inferid
 B. Valores padrão e `priv`.
 C. Métodos, funções associadas, auto-desreferência em `view`, `mut self`/`move self`.
 D. Desestruturação de struct.
-E. `enum` simples, depois tipo soma, `.Variante`, igualdade e nicho.
+E. `enum` simples, depois tipo soma, `.Variante`, igualdade e nicho; `match` e `is`.
 F. Recursão válida (`view` em variante, índices em `Region`) e `@repr_c`.
 
 ## 8. Dúvidas
 
-- **Falta como ler um enum com dados.** A spec não define `match` (nem `if let`). Sem isso, `Resposta.Par(a, b)` só pode ser construído, comparado e passado, nunca aberto. Preciso da sintaxe antes da etapa E.
 - **Ambiguidade de `{`:** em `if a == Nome { ... }` o parser não distingue o literal do bloco. Proposta: dentro da condição de `if`/`while`/`for`, o literal de struct exige parênteses.
 - **`mut self`:** os parâmetros mutáveis atuais são escritos `d: mut []i32`; o receptor usa o prefixo (`mut self`), como na spec. Implemento como está na spec.
