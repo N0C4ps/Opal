@@ -117,49 +117,51 @@ let source_for path expected =
         const GRID_TABLE: [][2]u8 = [[1, 2], [3, 4], [5, 6]][..]\n\
         fn grid_tail(): [][2]u8 { return GRID_TABLE[1..] }\n\
         fn flow_pick(a: []i32): []i32 { val spare = [9, 9] var s = spare[..] s = a[1..] return s }\n\
-        fn slice_probe(): bool { var v: [5]i32 = [1, 2, 3, 4, 5] zero(mut v[..2]) val edit = \
-        mut v[3..] edit[0] += 10 val whole = v[..] val mid = whole[1..=3] val rest = tail(whole) \
-        var cursor = whole cursor = cursor[2..] return total(whole) == 22 and total(mid) \
-        == 17 and rest.len == 4 and cursor[0] == 3 and v[3] == 14 and whole[2..2].len == 0 and \
-        whole[..2] == v[..2] and table_tail()[1] == 6 and table_tail().len == 2 and \
-        grid_tail()[1][0] == 5 and flow_pick(whole)[0] == 0 }\n\
+        fn slice_probe(): bool { var v: [5]i32 = [1, 2, 3, 4, 5] zero(mut v[..2]) val edit = mut \
+        v[3..] edit[0] += 10 val whole = v[..] val mid = whole[1..=3] val rest = tail(whole) var \
+        cursor = whole cursor = cursor[2..] return total(whole) == 22 and total(mid) == 17 and \
+        rest.len == 4 and cursor[0] == 3 and v[3] == 14 and whole[2..2].len == 0 and whole[..2] == \
+        v[..2] and table_tail()[1] == 6 and table_tail().len == 2 and grid_tail()[1][0] == 5 and \
+        flow_pick(whole)[0] == 0 }\n\
         fn bump_view(v: mut view i32) { v.* += 1 }\n\
         fn read_view(v: view i32): i32 { return v.* }\n\
         fn cell(mut t: (i32, u8)): mut view i32 { return mut view t.0 }\n\
         const VIEW_K: i32 = 7\n\
-        fn field_probe(): bool { var q: (i32, i32) = (1, 2) val low = mut view q.0 q.1 = 5 low.* \
-        = 3 return q.0 == 3 and q.1 == 5 }\n\
+        fn field_probe(): bool { var q: (i32, i32) = (1, 2) val low = mut view q.0 q.1 = 5 low.* = \
+        3 return q.0 == 3 and q.1 == 5 }\n\
         fn defer_push(mut log: i32, digit: i32) { log = log * 10 + digit }\n\
         fn defer_work(mut log: i32, early: bool): i32 { defer defer_push(mut log, 1) defer { \
-        defer_push(mut log, 2) defer_push(mut log, 3) } if early { return 100 } \
-        defer_push(mut log, 9) return 200 }\n\
+        defer_push(mut log, 2) defer_push(mut log, 3) } if early { return 100 } defer_push(mut \
+        log, 9) return 200 }\n\
         fn defer_probe(): bool { var a: i32 = 0 var b: i32 = 0 var c: i32 = 0 val first = \
         defer_work(mut a, true) val second = defer_work(mut b, false) for i in 0..3 { defer \
-        defer_push(mut c, 7) if i == 1 { continue } defer_push(mut c, i) } return first == 100 \
-        and second == 200 and a == 231 and b == 9231 and c == 7727 }\n\
+        defer_push(mut c, 7) if i == 1 { continue } defer_push(mut c, i) } return first == 100 and \
+        second == 200 and a == 231 and b == 9231 and c == 7727 }\n\
         fn take_view(move v: mut view i32) { v.* += 1 }\n\
-        fn rebind(move v: mut view i32, other: mut view i32) { v.* += 1 v = mut view other.* \
-        v.* += 10 }\n\
-        fn move_probe(): bool { var x: i32 = 1 val a = mut view x val b = move a \
-        take_view(move b) var y: i32 = 5 var c = mut view x c = mut view y take_view(move c) c = \
-        mut view x take_view(move c) var p: i32 = 1 var q: i32 = 2 val pv = mut view p val qv = mut view q \
+        fn rebind(move v: mut view i32, other: mut view i32) { v.* += 1 v = mut view other.* v.* \
+        += 10 }\n\
+        fn move_probe(): bool { var x: i32 = 1 val a = mut view x val b = move a take_view(move b) \
+        var y: i32 = 5 var c = mut view x c = mut view y take_view(move c) c = mut view x \
+        take_view(move c) var p: i32 = 1 var q: i32 = 2 val pv = mut view p val qv = mut view q \
         rebind(move pv, qv) return x == 3 and y == 6 and p == 2 and q == 12 }\n\
-        fn! region_fill(mut reg: Region, n: usize): mut []i32 in reg { return alloc_slice(mut reg, n, 3) }\n\
+        fn! region_fill(mut reg: Region, n: usize): mut []i32 in reg { return alloc_slice(mut reg, \
+        n, 3) }\n\
         fn! region_probe(): bool { var memory: [512]u8 = [0 repeat 512] var reg = \
         new_region_from_buffer(mut memory[..]) val cell = alloc(mut reg, 5) cell.* += 1 val xs = \
-        region_fill(mut reg, 10) xs[9] = 4 val ok = cell.* == 6 and xs.len == 10 and xs[0] + xs[9] == 7 \
-        reset_region(mut reg) val again = alloc(mut reg, (1, 2)) val fine = again.*.1 == 2 \
+        region_fill(mut reg, 10) xs[9] = 4 val ok = cell.* == 6 and xs.len == 10 and xs[0] + xs[9] \
+        == 7 reset_region(mut reg) val again = alloc(mut reg, (1, 2)) val fine = again.*.1 == 2 \
         free_region(move reg) return ok and fine }\n\
         fn depth(n: u32): u32 { if n == 0 { return 0 } return depth(n - 1) + 1 }\n\
-        fn view_probe(): bool { var x: i32 = 1 var pair: (i32, u8) = (2, 3) var grid: [2]u8 = \
-        [4, 5] val m = mut view x bump_view(m) m.* += 10 val c = cell(mut pair) c.* = 20 val g = \
-        mut view grid g.*[1] = 9 val k = view VIEW_K return read_view(view x) == 12 and pair.0 == \
-        20 and grid[1] == 9 and k.* == 7 and field_probe() }\n\
+        fn view_probe(): bool { var x: i32 = 1 var pair: (i32, u8) = (2, 3) var grid: [2]u8 = [4, \
+        5] val m = mut view x bump_view(m) m.* += 10 val c = cell(mut pair) c.* = 20 val g = mut \
+        view grid g.*[1] = 9 val k = view VIEW_K return read_view(view x) == 12 and pair.0 == 20 \
+        and grid[1] == 9 and k.* == 7 and field_probe() }\n\
         const LOOP_CHECK: bool = loop_sum() == 43\n\
         fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
         true } break give false } if found and conversion_probe() and arithmetic_probe() and \
-        tuple_probe() and array_probe() and slice_probe() and view_probe() and move_probe() and defer_probe() and region_probe() and depth(40) == 40 and nested_probe() { var output: u8 = 0 \
-        while output < %d { output += 1 } return output } return 1 }\n"
+        tuple_probe() and array_probe() and slice_probe() and view_probe() and move_probe() and \
+        defer_probe() and region_probe() and depth(40) == 40 and nested_probe() { var output: u8 = \
+        0 while output < %d { output += 1 } return output } return 1 }\n"
        expected)
 
 let test_binaries opc root source target inspect =

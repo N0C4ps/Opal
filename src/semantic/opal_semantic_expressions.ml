@@ -61,11 +61,17 @@ let install (ctx : Opal_semantic_context.t) =
       | "free_region" -> Some ([ ("reg", false, true, region) ], Primitive Void)
       | "alloc" ->
           let value = Variable (new_variable ()) in
-          Some ([ ("reg", true, false, region); ("value", false, false, value) ], View_term (true, value))
+          Some
+            ( [ ("reg", true, false, region); ("value", false, false, value) ],
+              View_term (true, value) )
       | "alloc_slice" ->
           let value = Variable (new_variable ()) in
           Some
-            ( [ ("reg", true, false, region); ("count", false, false, usize); ("value", false, false, value) ],
+            ( [
+                ("reg", true, false, region);
+                ("count", false, false, usize);
+                ("value", false, false, value);
+              ],
               Slice_term (true, value) )
       | _ -> None
     in
@@ -336,8 +342,7 @@ let install (ctx : Opal_semantic_context.t) =
                   binding.used <- true;
                   if mutable_view then begin
                     let access =
-                      Opal_types.place_access
-                        ~root_mutable:(binding.local_kind = Mutable)
+                      Opal_types.place_access ~root_mutable:(binding.local_kind = Mutable)
                         binding.local_type path
                     in
                     if binding.local_kind = Constant then
@@ -345,15 +350,14 @@ let install (ctx : Opal_semantic_context.t) =
                         "a constant lives in read-only memory and cannot be viewed as 'mut'"
                     else if not access.writable then
                       report ~code:"S0079" ~span
-                        "a mutable view needs a 'var', a 'mut' parameter or a place behind a \
-                         'mut view'"
+                        "a mutable view needs a 'var', a 'mut' parameter or a place behind a 'mut \
+                         view'"
                         ~notes:[ "'val' values, constants and read-only views cannot be written" ]
                     else if not access.indirect then binding.assigned <- true
                   end
               | None ->
                   if not (Hashtbl.mem global_constants root) then
-                    report ~code:"V0005" ~span:root_span
-                      (Printf.sprintf "unknown name '%s'" root);
+                    report ~code:"V0005" ~span:root_span (Printf.sprintf "unknown name '%s'" root);
                   if mutable_view then
                     report ~code:"S0079" ~span
                       "a constant lives in read-only memory and cannot be viewed as 'mut'")
@@ -381,7 +385,8 @@ let install (ctx : Opal_semantic_context.t) =
                     (Printf.sprintf "'.*' needs a view, but the value has type %s"
                        (Opal_integer.type_to_string typ))
               | None ->
-                  report ~code:"S0055" ~span "cannot dereference a value whose type is not known yet");
+                  report ~code:"S0055" ~span
+                    "cannot dereference a value whose type is not known yet");
               Opal_types.Variable (fresh ()))
       | Convert (policy, operand, target_type, span) ->
           let source_type = expression caller environment operand in
@@ -594,9 +599,9 @@ let install (ctx : Opal_semantic_context.t) =
             List.map (fun (_, value) -> expression caller environment value) arguments
           in
           match
-            (match resolve_signature caller name with
+            match resolve_signature caller name with
             | Some callee -> Some callee
-            | None -> region_builtin name span)
+            | None -> region_builtin name span
           with
           | None ->
               report ~code:"S0011" ~span (Printf.sprintf "call to unknown function '%s'" name);
@@ -634,10 +639,11 @@ let install (ctx : Opal_semantic_context.t) =
                         report ~code:"S0083" ~span:arg_span
                           (Printf.sprintf "parameter '%s' does not take ownership; remove 'move'"
                              parameter.name)
-                    | (Move_expression _), true -> ()
+                    | Move_expression _, true -> ()
                     | _, true ->
                         report ~code:"S0083" ~span:arg_span
-                          (Printf.sprintf "parameter '%s' takes ownership; pass the argument as 'move'"
+                          (Printf.sprintf
+                             "parameter '%s' takes ownership; pass the argument as 'move'"
                              parameter.name)
                     | _, false -> ());
                     if mutable_argument <> parameter.mutable_parameter then
@@ -655,13 +661,12 @@ let install (ctx : Opal_semantic_context.t) =
                           match Hashtbl.find_opt environment local_name with
                           | Some binding
                             when (Opal_types.place_access
-                                    ~root_mutable:(binding.local_kind = Mutable)
-                                    binding.local_type path)
+                                    ~root_mutable:(binding.local_kind = Mutable) binding.local_type
+                                    path)
                                    .writable ->
                               mutable_places :=
                                 (i, local_name, local_span, binding, path) :: !mutable_places
-                          | Some binding
-                            when List.mem Step_deref path ->
+                          | Some binding when List.mem Step_deref path ->
                               ignore binding;
                               report ~code:"S0078" ~span:local_span
                                 "a 'mut' argument cannot write through a read-only view"
@@ -771,7 +776,8 @@ let install (ctx : Opal_semantic_context.t) =
                 (fun position (_, _, local_span, _, path) ->
                   let read =
                     List.concat_map
-                      (function Step_index e -> referenced_locals e | Step_field _ | Step_deref -> [])
+                      (function
+                        | Step_index e -> referenced_locals e | Step_field _ | Step_deref -> [])
                       path
                   in
                   List.iteri

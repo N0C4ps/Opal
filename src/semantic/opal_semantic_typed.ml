@@ -106,7 +106,8 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
             slice_span = s.span;
           }
     | View_expression v ->
-        Typed_view { view_operand = typed_expression v.operand; view_type = typ; view_span = v.span }
+        Typed_view
+          { view_operand = typed_expression v.operand; view_type = typ; view_span = v.span }
     | Deref (inner, span) -> Typed_deref (typed_expression inner, typ, span)
     | Move_expression (inner, span) -> Typed_move (typed_expression inner, span)
     | Array_length (inner, span)

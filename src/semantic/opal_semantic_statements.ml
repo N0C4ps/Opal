@@ -155,7 +155,8 @@ let install (ctx : Opal_semantic_context.t) =
             (match Opal_semantic_syntax.defer_escape body with
             | Some (escape_span, keyword) ->
                 report ~code:"S0090" ~span:escape_span
-                  ~notes:[ "a deferred block runs when its scope ends and cannot change how it ends" ]
+                  ~notes:
+                    [ "a deferred block runs when its scope ends and cannot change how it ends" ]
                   (Printf.sprintf "'%s' cannot leave a 'defer' block" keyword)
             | None -> ());
             ignore span;

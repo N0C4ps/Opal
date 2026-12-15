@@ -27,8 +27,7 @@ let rec iter_expression ~expression ~statement e =
       Option.iter again upper
   | Slice_length { slice; _ } -> again slice
   | View_make { place; _ } -> again place
-  | Region_op { arguments; _ } ->
-      List.iter (fun (a : call_argument) -> again a.value) arguments
+  | Region_op { arguments; _ } -> List.iter (fun (a : call_argument) -> again a.value) arguments
   | Deref { view; _ } -> again view
   | Conditional c -> iter_conditional ~expression ~statement c
   | Loop_expression l -> iter_loop ~expression ~statement l

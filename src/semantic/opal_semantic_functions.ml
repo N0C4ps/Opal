@@ -30,9 +30,7 @@ let check (ctx : Opal_semantic_context.t) =
       (match f.return_region with
       | None -> ()
       | Some (name, span) -> (
-          let owner =
-            List.find_opt (fun (p : Opal_ast.parameter) -> p.name = name) f.parameters
-          in
+          let owner = List.find_opt (fun (p : Opal_ast.parameter) -> p.name = name) f.parameters in
           (match owner with
           | None ->
               report ~code:"S0094" ~span
@@ -48,7 +46,8 @@ let check (ctx : Opal_semantic_context.t) =
           | _ ->
               report ~code:"S0094" ~span
                 ~notes:[ "'in' binds a returned view or slice to a region" ]
-                (Printf.sprintf "'%s' returns no view or slice, so it cannot be 'in %s'" f.name name)));
+                (Printf.sprintf "'%s' returns no view or slice, so it cannot be 'in %s'" f.name name)
+          ));
       List.iter
         (fun (capture : Opal_ast.binding_decl) ->
           let local_type =

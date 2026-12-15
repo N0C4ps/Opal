@@ -1383,7 +1383,8 @@ let () =
     in
     let analyzed = Opal_semantic.analyze ~category parsed.program in
     List.filter_map
-      (fun d -> if d.Opal_diagnostic.severity = Opal_diagnostic.Error then d.Opal_diagnostic.code else None)
+      (fun d ->
+        if d.Opal_diagnostic.severity = Opal_diagnostic.Error then d.Opal_diagnostic.code else None)
       analyzed.diagnostics
   in
   (* [eat] has no way to consume its parameter, so it reports once by itself. *)
@@ -1392,13 +1393,12 @@ let () =
     (linear_codes "fn! main(): u8 { val c: char = 'a' return 0 }" = [ "S0088" ])
     "a linear value that is never consumed was accepted";
   check
-    (linear_codes (eat ^ "fn! main(): u8 { val c: char = 'a' eat(move c) return 0 }")
-    = [ "S0088" ])
+    (linear_codes (eat ^ "fn! main(): u8 { val c: char = 'a' eat(move c) return 0 }") = [ "S0088" ])
     "a linear value that is consumed was rejected";
   check
     (linear_codes
        (eat
-       ^ "fn! main(): u8 { val c: char = 'a' if debug_read_i32() == 1 { eat(move c) } return 0 }")
+      ^ "fn! main(): u8 { val c: char = 'a' if debug_read_i32() == 1 { eat(move c) } return 0 }")
     = [ "S0088"; "S0088" ])
     "a linear value consumed in one branch only was accepted";
   check
@@ -1408,8 +1408,8 @@ let () =
   check
     (linear_codes
        (eat
-       ^ "fn! main(): u8 { val c: char = 'a' if debug_read_i32() == 1 { return 1 } defer \
-          eat(move c) return 0 }")
+      ^ "fn! main(): u8 { val c: char = 'a' if debug_read_i32() == 1 { return 1 } defer eat(move \
+         c) return 0 }")
     = [ "S0088"; "S0088" ])
     "a return before the defer line with the resource active was accepted";
   print_endline "compiler infrastructure tests passed"

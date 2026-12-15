@@ -229,7 +229,5 @@ let defer_escape body =
         in
         first ~labels ~inside:true loop.loop_body
     | _ -> None
-  and first ~labels ~inside statements =
-    List.find_map (statement ~labels ~inside) statements
-  in
+  and first ~labels ~inside statements = List.find_map (statement ~labels ~inside) statements in
   first ~labels:[] ~inside:false body

@@ -272,19 +272,25 @@ let analyze_function ~(bound : string -> int option)
         if carries_slice t then Option.value ~default:[] (Hashtbl.find_opt !current.views id)
         else []
     | Typed_parameter (name, t, _) ->
-        if carries_slice t then [ { root = parameter_origin_root name; fields = []; range = None; region = false } ] else []
+        if carries_slice t then
+          [ { root = parameter_origin_root name; fields = []; range = None; region = false } ]
+        else []
     | Typed_call (callee, arguments, result, _) ->
         List.concat_map
           (fun (i, (a : typed_call_argument)) ->
             let value = a.typed_argument_value in
             (* A borrow returned from a call borrows what the call received as [mut]. *)
             let from_place =
-              if a.typed_argument_mutable && (match result with View _ | Slice _ -> true | _ -> false)
+              if
+                a.typed_argument_mutable
+                && match result with View _ | Slice _ -> true | _ -> false
               then
                 match (type_of value, place_loc value) with
                 | (View _ | Slice _), _ | _, None -> []
                 | _, Some (root, fields) ->
-                    [ { root = root_id root; fields; range = None; region = bound callee = Some i } ]
+                    [
+                      { root = root_id root; fields; range = None; region = bound callee = Some i };
+                    ]
               else []
             in
             from_place @ origins_of value)
@@ -298,13 +304,12 @@ let analyze_function ~(bound : string -> int option)
     (* Two allocations from one region are different storage. *)
     if a.region && b.region then false
     else
-    let rec prefix x y =
-      match (x, y) with [], _ | _, [] -> true | i :: xs, j :: ys -> i = j && prefix xs ys
-    in
-    a.root = b.root
-    && prefix a.fields b.fields
-    && (a.fields <> b.fields
-       || match (a.range, b.range) with Some (x, y), Some (u, v) -> x < v && u < y | _ -> true)
+      let rec prefix x y =
+        match (x, y) with [], _ | _, [] -> true | i :: xs, j :: ys -> i = j && prefix xs ys
+      in
+      a.root = b.root && prefix a.fields b.fields
+      && (a.fields <> b.fields
+         || match (a.range, b.range) with Some (x, y), Some (u, v) -> x < v && u < y | _ -> true)
   in
   (* Lexical exclusivity of [mut view] and [mut []T]. Every access to storage is an event; a
      mutable borrow held in a variable is live from its definition to its last use, and any
@@ -325,7 +330,9 @@ let analyze_function ~(bound : string -> int option)
   let access ?(write = false) ?(shared = false) ~actor span locs =
     events := { t = tick (); path = !branch_path; locs; actor; write; shared; span } :: !events
   in
-  let latest id = match Hashtbl.find_opt holders id with Some { contents = h :: _ } -> Some h | _ -> None in
+  let latest id =
+    match Hashtbl.find_opt holders id with Some { contents = h :: _ } -> Some h | _ -> None
+  in
   let use_holder ?(write = false) span id =
     match latest id with
     | None -> ()
@@ -373,33 +380,31 @@ let analyze_function ~(bound : string -> int option)
         List.iter
           (fun h ->
             List.iter
-                (fun e ->
-                  let through_borrow =
-                    match e.actor with Some a -> List.mem h.id (ancestors a) | None -> false
-                  in
-                  if
-                    (not e.shared)
-                    && (h.mutable_borrow || e.write)
-                    && (not through_borrow)
-                    && e.t > h.def_time
-                    && (not (exclusive e.path h.def_path))
-                    && List.exists (fun o -> List.exists (overlap o) h.origins) e.locs
-                    && List.exists (fun (t, p) -> t > e.t && not (exclusive e.path p)) h.uses
-                    && not (Hashtbl.mem reported e.span.start_pos.offset)
-                  then begin
-                    Hashtbl.replace reported e.span.start_pos.offset ();
-                    report ~code:"S0082" ~span:e.span
-                      ~notes:
-                        [
-                          Printf.sprintf "'%s' %s this storage and is used later" h.name
-                            (if h.mutable_borrow then "holds a mutable borrow of"
-                             else "holds a read-only borrow of");
-                        ]
-                      (if h.mutable_borrow then
-                         "this storage is mutably borrowed and cannot be accessed meanwhile"
-                       else "this storage is borrowed and cannot be written meanwhile")
-                  end)
-                !events)
+              (fun e ->
+                let through_borrow =
+                  match e.actor with Some a -> List.mem h.id (ancestors a) | None -> false
+                in
+                if
+                  (not e.shared) && (h.mutable_borrow || e.write) && (not through_borrow)
+                  && e.t > h.def_time
+                  && (not (exclusive e.path h.def_path))
+                  && List.exists (fun o -> List.exists (overlap o) h.origins) e.locs
+                  && List.exists (fun (t, p) -> t > e.t && not (exclusive e.path p)) h.uses
+                  && not (Hashtbl.mem reported e.span.start_pos.offset)
+                then begin
+                  Hashtbl.replace reported e.span.start_pos.offset ();
+                  report ~code:"S0082" ~span:e.span
+                    ~notes:
+                      [
+                        Printf.sprintf "'%s' %s this storage and is used later" h.name
+                          (if h.mutable_borrow then "holds a mutable borrow of"
+                           else "holds a read-only borrow of");
+                      ]
+                    (if h.mutable_borrow then
+                       "this storage is mutably borrowed and cannot be accessed meanwhile"
+                     else "this storage is borrowed and cannot be written meanwhile")
+                end)
+              !events)
           !list)
       holders
   in
@@ -457,7 +462,9 @@ let analyze_function ~(bound : string -> int option)
               if a.typed_argument_mutable && not (is_borrow_type (type_of value)) then
                 match place_loc value with
                 | Some (root, fields) when not (has_deref value) ->
-                    access ~write:true ~shared:(bound callee = Some i) ~actor:None span
+                    access ~write:true
+                      ~shared:(bound callee = Some i)
+                      ~actor:None span
                       [ { root = root_id root; fields; range = None; region = false } ]
                 | _ -> ())
             arguments;
@@ -473,20 +480,21 @@ let analyze_function ~(bound : string -> int option)
         end
     | Typed_move (Typed_local (id, _, t, span), _) when final && not (is_borrow_type t) ->
         (* Moving a variable ends it: nothing derived from it may still be in use. *)
-        access ~write:true ~actor:None span [ { root = id; fields = []; range = None; region = false } ]
-    | (Typed_view { view_type = View (true, _); view_operand = place; _ } as creation)
-      when final ->
+        access ~write:true ~actor:None span
+          [ { root = id; fields = []; range = None; region = false } ]
+    | Typed_view { view_type = View (true, _); view_operand = place; _ } as creation when final ->
         again place;
         if
           (not (has_deref place))
           && match place_root place with Some (`Local id) -> latest id = None | _ -> true
         then access ~write:true ~actor:None (span_of creation) (origins_of creation)
-    | Typed_slice { slice_type = Slice (true, _); slice_base; slice_lower; slice_upper; _ } as creation
-      when final ->
+    | Typed_slice { slice_type = Slice (true, _); slice_base; slice_lower; slice_upper; _ } as
+      creation
+      when final -> (
         again slice_base;
         Option.iter again slice_lower;
         Option.iter again slice_upper;
-        (match type_of slice_base with
+        match type_of slice_base with
         | Array _ when not (has_deref slice_base) ->
             access ~write:true ~actor:None (span_of creation) (origins_of creation)
         | _ -> ())
@@ -631,8 +639,8 @@ let analyze_function ~(bound : string -> int option)
         if final then begin
           let target_borrow = is_borrow_type a.target_type in
           if a.target_path = [] && target_borrow then
-            register_holder a.target_id a.target_name a.target_type
-              (origins_of a.target_value) parents
+            register_holder a.target_id a.target_name a.target_type (origins_of a.target_value)
+              parents
           else if latest a.target_id <> None then use_holder ~write:true a.target_span a.target_id
           else
             let rec leading = function
@@ -687,7 +695,8 @@ let analyze_function ~(bound : string -> int option)
           | Typed_slice_length (e, _) -> origins_of e
           | Typed_array_length (e, _, _) -> (
               match place_loc e with
-              | Some (root, fields) -> [ { root = root_id root; fields; range = None; region = false } ]
+              | Some (root, fields) ->
+                  [ { root = root_id root; fields; range = None; region = false } ]
               | None -> [])
           | _ -> [])
       | _ -> []
@@ -714,8 +723,7 @@ let analyze_function ~(bound : string -> int option)
       Hashtbl.iter
         (fun _ list ->
           match !list with
-          | h :: _
-            when h.def_time < started && List.exists (fun (t, _) -> t > started) h.uses ->
+          | h :: _ when h.def_time < started && List.exists (fun (t, _) -> t > started) h.uses ->
               h.uses <- (ended, !branch_path) :: h.uses
           | _ -> ())
         holders

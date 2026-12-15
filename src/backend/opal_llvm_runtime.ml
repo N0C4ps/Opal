@@ -142,7 +142,8 @@ let stack_budget = function
   | _ -> 12288
 
 let stack_declarations ~bits =
-  Printf.sprintf "declare ptr @llvm.frameaddress.p0(i32)\n@opal.stack.low = internal global i%d 0\n" bits
+  Printf.sprintf "declare ptr @llvm.frameaddress.p0(i32)\n@opal.stack.low = internal global i%d 0\n"
+    bits
 
 let with_stack_limit target text =
   let bits = Opal_target.pointer_bits target in
@@ -436,7 +437,9 @@ let region_runtime ~bits ~hosted =
       ("$BM", string_of_int (word - 1));
       ("$BI", string_of_int (-word));
       ("$B", string_of_int word);
-      ("$H", Printf.sprintf "ptrtoint (ptr getelementptr (%%opal.region, ptr null, i32 1) to i%d)" bits);
+      ( "$H",
+        Printf.sprintf "ptrtoint (ptr getelementptr (%%opal.region, ptr null, i32 1) to i%d)" bits
+      );
       ("$W", Printf.sprintf "i%d" bits);
     ]
   in

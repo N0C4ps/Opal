@@ -578,7 +578,8 @@ let parse (tokens : Opal_token.t list) =
     | { kind = Word "false"; span } -> Boolean (false, span)
     | { kind = Word "view"; span } ->
         let operand = parse_prefix () in
-        View_expression { operand; mutable_view = false; span = cover span (expression_span operand) }
+        View_expression
+          { operand; mutable_view = false; span = cover span (expression_span operand) }
     | { kind = Word "move"; span } ->
         let operand = parse_prefix () in
         Move_expression (operand, cover span (expression_span operand))
@@ -740,7 +741,10 @@ let parse (tokens : Opal_token.t list) =
         | Grouped (inner, _) -> validate_regions inner
         | Call (_, arguments, _) -> List.iter validate_regions arguments
         | Tuple_expression (elements, _) -> List.iter validate_regions elements
-        | Tuple_access (inner, _, _) | Array_length (inner, _) | Deref (inner, _) | Move_expression (inner, _) ->
+        | Tuple_access (inner, _, _)
+        | Array_length (inner, _)
+        | Deref (inner, _)
+        | Move_expression (inner, _) ->
             collect inner
         | View_expression { operand; _ } -> collect operand
         | Array_expression (elements, _) -> List.iter validate_regions elements

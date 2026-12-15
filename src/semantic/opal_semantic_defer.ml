@@ -11,6 +11,7 @@ let seen = ref false
 let none_span : Opal_span.t =
   let origin = { Opal_span.offset = 0; line = 0; column = 0 } in
   { Opal_span.file = ""; start_pos = origin; end_pos = origin }
+
 let counter = ref 1_000_000
 
 let fresh () =
@@ -47,13 +48,16 @@ let map_expression h e =
                [] arguments),
           t,
           s )
-  | Typed_debug_print (f, arguments, s) -> Typed_debug_print (f, List.rev (List.fold_left (fun acc a -> x a :: acc) [] arguments), s)
+  | Typed_debug_print (f, arguments, s) ->
+      Typed_debug_print (f, List.rev (List.fold_left (fun acc a -> x a :: acc) [] arguments), s)
   | Typed_convert (p, a, t, s) -> Typed_convert (p, x a, t, s)
   | Typed_if_expression c -> Typed_if_expression (h.conditional c)
   | Typed_loop_expression l -> Typed_loop_expression (h.loop l)
-  | Typed_tuple (es, t, s) -> Typed_tuple (List.rev (List.fold_left (fun acc a -> x a :: acc) [] es), t, s)
+  | Typed_tuple (es, t, s) ->
+      Typed_tuple (List.rev (List.fold_left (fun acc a -> x a :: acc) [] es), t, s)
   | Typed_tuple_element (a, i, t, s) -> Typed_tuple_element (x a, i, t, s)
-  | Typed_array (es, t, s) -> Typed_array (List.rev (List.fold_left (fun acc a -> x a :: acc) [] es), t, s)
+  | Typed_array (es, t, s) ->
+      Typed_array (List.rev (List.fold_left (fun acc a -> x a :: acc) [] es), t, s)
   | Typed_array_repeat (a, n, t, s) -> Typed_array_repeat (x a, n, t, s)
   | Typed_index (a, b, t, s) ->
       let a = x a in
@@ -131,8 +135,7 @@ let rename statements =
     match map_expression hooks e with
     | Typed_local (id, name, t, s) -> Typed_local (find locals id, name, t, s)
     | other -> other
-  and stmts list =
-    List.rev (List.fold_left (fun acc s -> stmt s :: acc) [] list)
+  and stmts list = List.rev (List.fold_left (fun acc s -> stmt s :: acc) [] list)
   and stmt s =
     match s with
     | Typed_define d ->
@@ -144,7 +147,8 @@ let rename statements =
         | other -> other)
     | Typed_break b -> (
         match map_statement hooks s with
-        | Typed_break b' -> Typed_break { b' with typed_break_target = find loops b.typed_break_target }
+        | Typed_break b' ->
+            Typed_break { b' with typed_break_target = find loops b.typed_break_target }
         | other -> other)
     | Typed_continue c ->
         Typed_continue { c with typed_continue_target = find loops c.typed_continue_target }
@@ -179,12 +183,9 @@ let rename statements =
 
 type frame = Marker of int | Scope of typed_statement list ref
 
-let ends = function
-  | Typed_return _ | Typed_break _ | Typed_continue _ -> true
-  | _ -> false
+let ends = function Typed_return _ | Typed_break _ | Typed_continue _ -> true | _ -> false
 
-let rec expand_function_body statements =
-  fst (scope [] statements None)
+let rec expand_function_body statements = fst (scope [] statements None)
 
 (* The statements and result of one scope, with its deferred blocks run at its end. *)
 and scope frames statements result =
@@ -206,16 +207,16 @@ and scope frames statements result =
             let id = fresh () in
             let hold = hand_over id typ in
             ( List.rev !out
-              @ (Typed_define
-                   {
-                     local_id = id;
-                     local_name = "_deferred";
-                     local_kind = Immutable;
-                     local_type = typ;
-                     local_initializer = Some value;
-                     local_span = none_span;
-                   }
-                :: cleanup),
+              @ Typed_define
+                  {
+                    local_id = id;
+                    local_name = "_deferred";
+                    local_kind = Immutable;
+                    local_type = typ;
+                    local_initializer = Some value;
+                    local_span = none_span;
+                  }
+                :: cleanup,
               Some hold ))
 
 (* The value held in a temporary, handed over without copying when it cannot be copied. *)
@@ -251,16 +252,16 @@ and statement frames mine s =
               | Void -> (Typed_expression (v, span) :: cleanup) @ [ Typed_return (None, span) ]
               | typ ->
                   let id = fresh () in
-                  (Typed_define
-                     {
-                       local_id = id;
-                       local_name = "_deferred";
-                       local_kind = Immutable;
-                       local_type = typ;
-                       local_initializer = Some v;
-                       local_span = span;
-                     }
-                  :: cleanup)
+                  Typed_define
+                    {
+                      local_id = id;
+                      local_name = "_deferred";
+                      local_kind = Immutable;
+                      local_type = typ;
+                      local_initializer = Some v;
+                      local_span = span;
+                    }
+                  :: cleanup
                   @ [ Typed_return (Some (hand_over id typ), span) ])))
   | Typed_break b -> (
       let value = Option.map (expr frames) b.typed_break_value in
@@ -277,16 +278,16 @@ and statement frames mine s =
                   @ [ Typed_break { b with typed_break_value = None } ]
               | typ ->
                   let id = fresh () in
-                  (Typed_define
-                     {
-                       local_id = id;
-                       local_name = "_deferred";
-                       local_kind = Immutable;
-                       local_type = typ;
-                       local_initializer = Some v;
-                       local_span = b.typed_break_span;
-                     }
-                  :: cleanup)
+                  Typed_define
+                    {
+                      local_id = id;
+                      local_name = "_deferred";
+                      local_kind = Immutable;
+                      local_type = typ;
+                      local_initializer = Some v;
+                      local_span = b.typed_break_span;
+                    }
+                  :: cleanup
                   @ [ Typed_break { b with typed_break_value = Some (hand_over id typ) } ])))
   | Typed_continue c -> (
       match pending frames (Some c.typed_continue_target) with
@@ -319,6 +320,7 @@ let expand (program : typed_program) =
       program with
       typed_functions =
         List.map
-          (fun (f : typed_function_decl) -> { f with typed_body = expand_function_body f.typed_body })
+          (fun (f : typed_function_decl) ->
+            { f with typed_body = expand_function_body f.typed_body })
           program.typed_functions;
     }

@@ -181,8 +181,11 @@ let analyze_function ~(category : value_type -> category)
               (Printf.sprintf "a value of type %s cannot be allocated in a region"
                  (Opal_integer.type_to_string stored))
         | _ -> ());
-        List.iter (fun (a : typed_call_argument) -> walk ~consume:false a.typed_argument_value) arguments
-    | Typed_tuple (elements, _, _) | Typed_array (elements, _, _) -> List.iter (walk ~consume:true) elements
+        List.iter
+          (fun (a : typed_call_argument) -> walk ~consume:false a.typed_argument_value)
+          arguments
+    | Typed_tuple (elements, _, _) | Typed_array (elements, _, _) ->
+        List.iter (walk ~consume:true) elements
     | Typed_debug_print (_, arguments, _) -> List.iter value arguments
     | Typed_unary_negate (e, _, _)
     | Typed_unary (_, e, _, _)
@@ -220,7 +223,8 @@ let analyze_function ~(category : value_type -> category)
         state := after_condition)
       c.typed_conditional_branches;
     let has_else =
-      List.exists (fun (b : typed_conditional_branch) -> b.typed_branch_condition = None)
+      List.exists
+        (fun (b : typed_conditional_branch) -> b.typed_branch_condition = None)
         c.typed_conditional_branches
     in
     if not has_else then ends := !state :: !ends;

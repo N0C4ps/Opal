@@ -260,7 +260,11 @@ type typed_expression =
       slice_span : Opal_span.t;
     }
   | Typed_slice_length of typed_expression * Opal_span.t
-  | Typed_view of { view_operand : typed_expression; view_type : value_type; view_span : Opal_span.t }
+  | Typed_view of {
+      view_operand : typed_expression;
+      view_type : value_type;
+      view_span : Opal_span.t;
+    }
   | Typed_deref of typed_expression * value_type * Opal_span.t
   | Typed_move of typed_expression * Opal_span.t
 

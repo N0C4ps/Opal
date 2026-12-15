@@ -12,8 +12,8 @@ let compare_diagnostic a b =
   | None, Some _ -> -1
   | Some _, None -> 1
 
-let analyze ?category ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted) ?(constants = [])
-    (program : Opal_ast.program) =
+let analyze ?category ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted)
+    ?(constants = []) (program : Opal_ast.program) =
   let program, constants, length_errors = Opal_semantic_array_lengths.resolve ~constants program in
   Opal_semantic_defer.seen := false;
   let ctx = Opal_semantic_context.create ~pointer_bits ~target ~constants program in
@@ -49,14 +49,17 @@ let analyze ?category ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hos
   let region_errors =
     if Opal_diagnostic.has_errors diagnostics then []
     else
-      Opal_semantic_slice_regions.check typed_program @ Opal_semantic_moves.check ?category typed_program
+      Opal_semantic_slice_regions.check typed_program
+      @ Opal_semantic_moves.check ?category typed_program
   in
   (* A deferred block is checked once per exit it is copied to; report each problem once. *)
   let region_errors =
     let seen = Hashtbl.create 8 in
     List.filter
       (fun (d : Opal_diagnostic.t) ->
-        let key = (d.code, Option.map (fun (s : Opal_span.t) -> s.start_pos.offset) d.span, d.message) in
+        let key =
+          (d.code, Option.map (fun (s : Opal_span.t) -> s.start_pos.offset) d.span, d.message)
+        in
         if Hashtbl.mem seen key then false
         else begin
           Hashtbl.replace seen key ();

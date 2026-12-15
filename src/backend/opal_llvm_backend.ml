@@ -167,9 +167,9 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
       let target_type = match typ with Opal_ir.View (_, inner) -> inner | other -> other in
       let pointer = view_address st place target_type in
       Some (operand "ptr" pointer)
-  | Opal_ir.Deref { view; typ; _ } -> (
+  | Opal_ir.Deref { view; typ; _ } ->
       let pointer = value_of (expression st view) in
-      if typ = Opal_ir.Void then None else Some (load_value st typ pointer.name))
+      if typ = Opal_ir.Void then None else Some (load_value st typ pointer.name)
   | Opal_ir.Region_op { op; arguments; typ; _ } -> region_op st op arguments typ
   | Opal_ir.Conditional c -> conditional st c
   | Opal_ir.Loop_expression l -> loop st l
@@ -186,7 +186,9 @@ and region_op st op (arguments : Opal_ir.call_argument list) typ : operand optio
         dst
     | None -> invalid_arg "region operation on a place without storage"
   in
-  let native name = Printf.sprintf "ptrtoint (ptr getelementptr (%s, ptr null, i32 1) to %s)" name w in
+  let native name =
+    Printf.sprintf "ptrtoint (ptr getelementptr (%s, ptr null, i32 1) to %s)" name w
+  in
   let size_native typ = native (llvm_type st.target typ) in
   let align_native typ = Printf.sprintf "%d" (alignment st.target typ) in
   let call_returning_pointer fmt =
@@ -198,7 +200,8 @@ and region_op st op (arguments : Opal_ir.call_argument list) typ : operand optio
       fmt
   in
   match (op, arguments) with
-  | Opal_ir.Region_new, _ -> Some (operand "ptr" (call_returning_pointer "call ptr @opal.region.new()"))
+  | Opal_ir.Region_new, _ ->
+      Some (operand "ptr" (call_returning_pointer "call ptr @opal.region.new()"))
   | Opal_ir.Region_with_capacity, [ capacity ] ->
       let capacity = value_of (expression st capacity.value) in
       Some
@@ -246,8 +249,8 @@ and region_op st op (arguments : Opal_ir.call_argument list) typ : operand optio
         else begin
           (* [n * size_of(T)] overflowing is a trap, like running out of memory. *)
           let product = State.fresh st in
-          instruction st.out "%s = call { %s, i1 } @llvm.umul.with.overflow.%s(%s %s, %s %s)" product
-            w w w count.name w (size_native element);
+          instruction st.out "%s = call { %s, i1 } @llvm.umul.with.overflow.%s(%s %s, %s %s)"
+            product w w w count.name w (size_native element);
           let bytes = State.fresh st and overflow = State.fresh st in
           instruction st.out "%s = extractvalue { %s, i1 } %s, 0" bytes w product;
           instruction st.out "%s = extractvalue { %s, i1 } %s, 1" overflow w product;
@@ -260,8 +263,8 @@ and region_op st op (arguments : Opal_ir.call_argument list) typ : operand optio
           label st.out continue;
           st.current_block <- continue;
           let base =
-            call_returning_pointer "call ptr @opal.region.alloc(ptr %s, %s %s, %s %s)" reg w bytes
-              w (align_native element)
+            call_returning_pointer "call ptr @opal.region.alloc(ptr %s, %s %s, %s %s)" reg w bytes w
+              (align_native element)
           in
           (* Every element starts as the given value. *)
           let before = st.current_block in
@@ -490,7 +493,8 @@ and place_pointer st (e : Opal_ir.expression) : string option =
    holds a dangling, aligned, non-null address. A constant is data in the program. *)
 and view_address st (place : Opal_ir.expression) target_type : string =
   let dangling () =
-    Printf.sprintf "inttoptr (i%d %d to ptr)" (Opal_target.pointer_bits st.target)
+    Printf.sprintf "inttoptr (i%d %d to ptr)"
+      (Opal_target.pointer_bits st.target)
       (alignment st.target target_type)
   in
   if target_type = Opal_ir.Void then begin
@@ -538,7 +542,9 @@ and constant_global st (e : Opal_ir.expression) : string option =
       let name = Printf.sprintf "@opal.const.%d" st.global_count in
       st.global_count <- st.global_count + 1;
       let prefix = llvm_type st.target typ ^ " " in
-      let initializer_ = String.sub text (String.length prefix) (String.length text - String.length prefix) in
+      let initializer_ =
+        String.sub text (String.length prefix) (String.length text - String.length prefix)
+      in
       Printf.bprintf st.globals "%s = private unnamed_addr constant %s %s, align %d\n" name
         (llvm_type st.target typ) initializer_ (alignment st.target typ);
       Some name
@@ -631,7 +637,8 @@ and slice_make st ~base ~lower ~upper ~inclusive ~typ : operand =
     | Opal_ir.Array (n, _) ->
         ( Option.value
             ~default:
-              (Printf.sprintf "inttoptr (i%d %d to ptr)" (Opal_target.pointer_bits st.target)
+              (Printf.sprintf "inttoptr (i%d %d to ptr)"
+                 (Opal_target.pointer_bits st.target)
                  (alignment st.target element))
             (static_address st base),
           string_of_int n )
@@ -1222,7 +1229,8 @@ let stack_guard (st : State.t) use =
     \  call void @llvm.trap()\n\
     \  unreachable\n\
      %s.fits:\n"
-    id id id ty id ty id ty id use id ty id id id (String.sub id 1 (String.length id - 1))
+    id id id ty id ty id ty id use id ty id id id
+    (String.sub id 1 (String.length id - 1))
     (String.sub id 1 (String.length id - 1))
     (String.sub id 1 (String.length id - 1))
     (String.sub id 1 (String.length id - 1))
@@ -1259,8 +1267,8 @@ let emit_function ?(guards = Hashtbl.create 1) (st : State.t) (fn : Opal_ir.func
       match parameter.typ with
       | _
         when parameter.owned_parameter
-             || ((match parameter.typ with Opal_ir.Slice _ | Opal_ir.View _ -> true | _ -> false)
-                && not parameter.mutable_parameter) ->
+             || (match parameter.typ with Opal_ir.Slice _ | Opal_ir.View _ -> true | _ -> false)
+                && not parameter.mutable_parameter ->
           let slot = local_slot parameter.local_id in
           Hashtbl.replace st.local_slots parameter.local_id slot;
           Hashtbl.replace st.local_types parameter.local_id parameter.typ;
@@ -1271,9 +1279,7 @@ let emit_function ?(guards = Hashtbl.create 1) (st : State.t) (fn : Opal_ir.func
       | _ -> ())
     fn.parameters;
   let entry_end = Buffer.length st.out in
-  (match Hashtbl.find_opt guards fn.name with
-  | Some use -> stack_guard st use
-  | None -> ());
+  (match Hashtbl.find_opt guards fn.name with Some use -> stack_guard st use | None -> ());
   statements st fn.body;
   if not st.terminated then
     instruction st.out (if fn.result = Opal_ir.Void then "ret void" else "unreachable");
@@ -1304,7 +1310,9 @@ let uses_array_index module_ =
     ~expression:(function Opal_ir.Array_index _ | Opal_ir.Slice_make _ -> true | _ -> false)
     ~statement:(function
       | Opal_ir.Assign_local { path; _ } ->
-          List.exists (function Opal_ir.Path_index _ -> true | Opal_ir.Path_field _ | Opal_ir.Path_deref -> false)
+          List.exists
+            (function
+              | Opal_ir.Path_index _ -> true | Opal_ir.Path_field _ | Opal_ir.Path_deref -> false)
             path
       | _ -> false)
     module_
@@ -1327,8 +1335,7 @@ let emit_for_target ?(runtime_checks = true) target (module_ : Opal_ir.module_) 
       if
         runtime_checks || uses_for_loop module_ || has_debug_read || uses_array_index module_
         || uses_region module_ || guarded
-      then
-        Buffer.add_string out Opal_llvm_runtime.trap_declaration;
+      then Buffer.add_string out Opal_llvm_runtime.trap_declaration;
       if has_debug_read then begin
         Buffer.add_string out Opal_llvm_runtime.debug_read_declarations;
         Buffer.add_string out Opal_llvm_runtime.debug_read_function

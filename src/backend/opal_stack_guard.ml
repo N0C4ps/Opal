@@ -34,13 +34,10 @@ let frame ~bits (fn : Opal_ir.function_) =
           Hashtbl.replace locals range.item_id range.item_type
       | _ -> ())
     ~statement:(function
-      | Opal_ir.Define_local { id; typ; _ } -> Hashtbl.replace locals id typ
-      | _ -> ());
+      | Opal_ir.Define_local { id; typ; _ } -> Hashtbl.replace locals id typ | _ -> ());
   let total = Hashtbl.fold (fun _ typ sum -> sum + size ~bits typ) locals 0 in
   let total =
-    List.fold_left
-      (fun sum (p : Opal_ir.parameter) -> sum + size ~bits p.typ)
-      total fn.parameters
+    List.fold_left (fun sum (p : Opal_ir.parameter) -> sum + size ~bits p.typ) total fn.parameters
   in
   frame_slack + (2 * total)
 
@@ -67,11 +64,11 @@ let analyze ~bits (module_ : Opal_ir.module_) : (string, int) Hashtbl.t =
       List.exists
         (fun next ->
           next = name
-          || ((not (Hashtbl.mem seen next))
+          || (not (Hashtbl.mem seen next))
              && begin
-                  Hashtbl.replace seen next ();
-                  reach next
-                end))
+               Hashtbl.replace seen next ();
+               reach next
+             end)
         (Hashtbl.find edges current)
     in
     reach name
@@ -93,8 +90,7 @@ let analyze ~bits (module_ : Opal_ir.module_) : (string, int) Hashtbl.t =
               else
                 let value = estimate callee in
                 if Hashtbl.mem guarded callee then best else max best value)
-            0
-            (Hashtbl.find edges name)
+            0 (Hashtbl.find edges name)
         in
         let value = frame ~bits fn + below in
         if is_recursive || value > free_headroom then Hashtbl.replace guarded name value;

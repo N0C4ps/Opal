@@ -153,8 +153,7 @@ let place_access ~root_mutable root path =
         match step with
         | Opal_ast.Step_deref -> (
             match view_parts term with
-            | Some (m, target) ->
-                walk target rest { writable = m; indirect = true; via = `View }
+            | Some (m, target) -> walk target rest { writable = m; indirect = true; via = `View }
             | None -> access)
         | Opal_ast.Step_field index -> (
             match tuple_elements term with
@@ -163,7 +162,8 @@ let place_access ~root_mutable root path =
             | _ -> access)
         | Opal_ast.Step_index _ -> (
             match (slice_parts term, array_parts term) with
-            | Some (m, element), _ -> walk element rest { writable = m; indirect = true; via = `Slice }
+            | Some (m, element), _ ->
+                walk element rest { writable = m; indirect = true; via = `Slice }
             | None, Some (_, element) -> walk element rest access
             | None, None -> access))
   in
