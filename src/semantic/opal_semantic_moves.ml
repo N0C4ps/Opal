@@ -194,7 +194,8 @@ let analyze_function ~(target : Opal_target.t) ~(category : value_type -> catego
                 | Unsigned (8 | 16 | 32) -> ()
                 | other ->
                     report ~code:"S0102" ~span
-                      ~notes:[ "a port access is 8, 16 or 32 bits wide: use a u8, u16 or u32 value" ]
+                      ~notes:
+                        [ "a port access is 8, 16 or 32 bits wide: use a u8, u16 or u32 value" ]
                       (Printf.sprintf "a port cannot be written with %s"
                          (Opal_integer.type_to_string other)))
             | _ -> ())

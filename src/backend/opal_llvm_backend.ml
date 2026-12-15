@@ -244,9 +244,8 @@ and hardware_op st op (arguments : Opal_ir.call_argument list) typ : operand opt
         | "i16" -> ("ax", "outw %ax, %dx")
         | _ -> ("eax", "outl %eax, %dx")
       in
-      instruction st.out
-        "call void asm sideeffect \"%s\", \"{%s},{dx},~{memory}\"(%s %s, i16 %s)" mnemonic
-        register written.ty written.name port.name;
+      instruction st.out "call void asm sideeffect \"%s\", \"{%s},{dx},~{memory}\"(%s %s, i16 %s)"
+        mnemonic register written.ty written.name port.name;
       None
   | Opal_ir.Null_pointer, [] -> Some (operand "ptr" "null")
   | Opal_ir.Slice_pointer, [ source ] -> (

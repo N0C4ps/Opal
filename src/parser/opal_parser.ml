@@ -622,16 +622,13 @@ let parse (tokens : Opal_token.t list) =
             name = "arch"
             && kind () = Symbol "."
             && !index + 3 < Array.length a
-            && a.(!index + 1).kind = Word "x86"
-            && a.(!index + 2).kind = Symbol "."
+            && a.(!index + 1).kind = Word "x86" && a.(!index + 2).kind = Symbol "."
             && match a.(!index + 3).kind with Word _ -> true | _ -> false
           then begin
             ignore (take ());
             ignore (take ());
             ignore (take ());
-            match take () with
-            | { kind = Word member; _ } -> "arch.x86." ^ member
-            | _ -> name
+            match take () with { kind = Word member; _ } -> "arch.x86." ^ member | _ -> name
           end
           else name
         in
