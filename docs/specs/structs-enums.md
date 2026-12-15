@@ -1,0 +1,116 @@
+# Tipos compostos nominais da Opal (v1): `struct`, `enum` e `type`
+
+**Status:** especificada, nada implementada ainda. Esta é a versão 1 de três:
+
+1. **Structs e enums** (este documento): dados e métodos iniciais.
+2. Métodos, polimorfismo e formalização: não anula que os métodos já existem na versão 1.
+3. Módulos e arquivos: dá utilidade a `pub`/`priv` além da própria struct.
+
+A inspiração é Zig, com partes próprias: sem `class`, sem herança, sem construtores ocultos, sem destrutores implícitos (RAII/`Drop`) e sem vtables.
+
+## 1. `struct`
+
+```
+struct Jogador {
+    id: Id,
+    priv pontos: i32 = 0,
+}
+```
+
+- Nomes: `PascalCase` para o tipo; `snake_case` para campos e métodos (o aviso de nomes GEM cobre os dois).
+- Uma struct define só campos e métodos, no mesmo bloco.
+- Campo: `campo: Tipo` ou `campo: Tipo = expr`. O padrão é avaliado a cada instanciação em que o campo é omitido; deve ser compatível com o contexto de efeitos (um padrão impuro só vale em construção feita em `fn!`).
+- Todo campo sem padrão deve ser dado na inicialização: não existe campo não inicializado.
+- `priv` em campo ou método restringe o acesso aos métodos da própria struct. Se existir qualquer campo `priv`, a construção literal `Nome { ... }` fora dos métodos da struct é erro (as invariantes passam por funções como `Nome.criar(...)`).
+
+## 2. Métodos
+
+Funções comuns (`fn`/`fn!`) declaradas no corpo da struct ou do enum.
+
+- Com receptor: o primeiro parâmetro é `self` (leitura), `mut self` (mutação no lugar) ou `move self` (consumo linear). O tipo é sempre o da própria struct/enum.
+- Sem receptor (função associada): `fn origem(): Ponto`, chamada como `Ponto.origem()`.
+- `obj.metodo(a)` é açúcar estático para `Nome.metodo(obj, a)` (com `mut obj` ou `move obj` conforme o receptor): chamada direta, sem indireção, elegível a inline.
+- Se `v` é `view Nome` ou `mut view Nome`, `v.metodo()` funciona sem `v.*`.
+- Método `mut self` exige `obj` ser `var` (ou `mut view`) e segue as regras de exclusividade lexical. Método `move self` consome `obj` e o invalida no escopo.
+
+## 3. Inicialização, acesso, layout
+
+- Nominal: `val p = Ponto { x: 10, y: 20 }`.
+- Atalho: `Ponto { x, y }` quando a variável local tem o nome do campo.
+- Inferida: `val p: Ponto = .{ x: 10 }`, quando o tipo é conhecido por anotação, parâmetro, retorno ou campo pai.
+- Acesso `p.x`, `obj.interno.campo`. Modificar exige `var`: `p.x = 30`, `p.x += 5`, `zerar(mut p.x)`.
+- **Posse:** a struct herda a categoria mais restritiva dos campos (Copy, Affine ou Linear).
+- **Igualdade:** `==` e `!=` derivadas, campo a campo na ordem declarada, se todos os campos suportam `==`.
+- **Layout:** por padrão o compilador reordena os campos para eliminar padding. `@repr_c struct ...` preserva a ordem e o alinhamento da ABI do alvo (para `extern "C"`).
+
+## 4. `enum`
+
+Uma só palavra-chave para enumeração simples e tipo soma.
+
+```
+enum Codigo : u8 { Ok = 0, Falha = 1 }
+
+enum Resposta {
+    Sucesso(i32),
+    Par(i32, i32),
+    Erro { codigo: u8, detalhe: str },
+    Vazio,
+
+    fn eh_sucesso(self): bool { ... }
+}
+```
+
+- `PascalCase` para o enum e as variantes; `snake_case` para campos nomeados e métodos.
+- Discriminantes explícitos (`= 0`) só em enum sem dados (compatível com `@repr_c`/FFI); tipo subjacente opcional.
+- Construção: `Resposta.Sucesso(42)` sempre com `.`, nunca `::`. Com tipo conhecido pelo contexto, `.Sucesso(42)`.
+- Layout: discriminante mínimo mais união alinhada da maior variante; nicho sem custo para `view T` e `bool`.
+- Posse: a mais restritiva entre as variantes. Igualdade derivada se os dados de todas as variantes suportam: compara a variante ativa e depois os dados.
+
+## 5. `type`, recursão e desestruturação
+
+- `type Id = u32`, `type Ponto2D = (f64, f64)`: apelido transparente, intercambiável com o original sem conversão.
+- Inclusão recursiva por valor (`struct No { prox: No }`) é erro (tamanho infinito). Recursão exige indireção finita: (1) `view No`/`mut view No` numa variante opcional de enum (estrutura temporária na pilha); (2) índices inteiros dentro de uma slice alocada numa `Region`.
+- Desestruturação: `val { x, y } = p`, `var { x, y } = p`; renomear `val { x: px, y: py } = p`; descartar `val { x, _ } = p`; aninhar `val { centro: { x, y }, raio } = c`.
+  - Fora dos métodos da struct, campo `priv` não pode ser extraído (só ignorado com `_`).
+  - Em struct linear a desestruturação é integral (sem `_` sobre campo linear) e transfere a posse dos campos.
+
+## 6. Exemplo
+
+```
+type Id = u32
+
+struct Jogador {
+    id: Id,
+    priv pontos: i32 = 0,
+
+    fn criar(id: Id): Jogador { return Jogador { id } }
+    fn adicionar_pontos(mut self, qtd: i32) { if qtd > 0 { self.pontos += qtd } }
+    fn obter_pontos(self): i32 { return self.pontos }
+}
+
+enum Evento { Pontuou(i32), FimDeJogo }
+
+fn! main(): u8 {
+    var j = Jogador.criar(1)
+    j.adicionar_pontos(50)
+    val { id, _ } = j
+    val ev: Evento = .Pontuou(j.obter_pontos())
+    if id == 1 and j.obter_pontos() == 50 { return 0 }
+    return 1
+}
+```
+
+## 7. Plano de implementação
+
+A. `type` e `struct` só com dados (declaração, literal nominal/atalho/inferido, acesso, atribuição, igualdade, posse, layout, LLVM nos 6 alvos).
+B. Valores padrão e `priv`.
+C. Métodos, funções associadas, auto-desreferência em `view`, `mut self`/`move self`.
+D. Desestruturação de struct.
+E. `enum` simples, depois tipo soma, `.Variante`, igualdade e nicho.
+F. Recursão válida (`view` em variante, índices em `Region`) e `@repr_c`.
+
+## 8. Dúvidas
+
+- **Falta como ler um enum com dados.** A spec não define `match` (nem `if let`). Sem isso, `Resposta.Par(a, b)` só pode ser construído, comparado e passado, nunca aberto. Preciso da sintaxe antes da etapa E.
+- **Ambiguidade de `{`:** em `if a == Nome { ... }` o parser não distingue o literal do bloco. Proposta: dentro da condição de `if`/`while`/`for`, o literal de struct exige parênteses.
+- **`mut self`:** os parâmetros mutáveis atuais são escritos `d: mut []i32`; o receptor usa o prefixo (`mut self`), como na spec. Implemento como está na spec.
