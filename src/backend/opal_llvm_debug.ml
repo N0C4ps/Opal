@@ -26,6 +26,7 @@ let c_format format arguments =
                 | Opal_ir.F32 | Opal_ir.F64 -> "%g"
                 | Opal_ir.Bool -> "%s"
                 | Opal_ir.Char -> "%u"
+                | Opal_ir.Str -> "%.*s"
                 | _ -> failwith "unsupported debug_print argument type"))
         pieces;
       Buffer.contents b
@@ -77,27 +78,38 @@ let print (st : State.t) ~evaluate format (arguments : Opal_ir.expression list) 
     end
   in
   let rendered =
-    List.map
+    List.concat_map
       (fun argument ->
         let value = Option.get (evaluate argument) in
         let typ = Opal_ir.expression_type argument in
         match typ with
-        | Opal_ir.Signed width -> widen_integer ~signed:true width value
-        | Opal_ir.Unsigned width -> widen_integer ~signed:false width value
+        | Opal_ir.Signed width -> [ widen_integer ~signed:true width value ]
+        | Opal_ir.Unsigned width -> [ widen_integer ~signed:false width value ]
         | Opal_ir.Isize | Opal_ir.Usize ->
-            widen_integer ~signed:(typ = Opal_ir.Isize) (Opal_target.pointer_bits st.target) value
+            [ widen_integer ~signed:(typ = Opal_ir.Isize) (Opal_target.pointer_bits st.target) value ]
         | Opal_ir.F32 ->
             let dst = State.fresh st in
             instruction out "%s = fpext float %s to double" dst value.name;
-            "double " ^ dst
-        | Opal_ir.F64 -> "double " ^ value.name
+            [ "double " ^ dst ]
+        | Opal_ir.F64 -> [ "double " ^ value.name ]
         | Opal_ir.Bool ->
             let yes = global_pointer "@.opal.debug.true" 5 in
             let no = global_pointer "@.opal.debug.false" 6 in
             let dst = State.fresh st in
             select out ~dst value.name "ptr" yes no;
-            "ptr " ^ dst
-        | Opal_ir.Char -> "i32 " ^ value.name
+            [ "ptr " ^ dst ]
+        | Opal_ir.Char -> [ "i32 " ^ value.name ]
+        | Opal_ir.Str ->
+            (* "%.*s" reads the length as an int, then the bytes. *)
+            let pointer = State.fresh st and length = State.fresh st and narrow = State.fresh st in
+            extract_value st.out ~dst:pointer value 0;
+            extract_value st.out ~dst:length value 1;
+            let bits = Opal_target.pointer_bits st.target in
+            if bits = 32 then [ "i32 " ^ length; "ptr " ^ pointer ]
+            else begin
+              instruction out "%s = trunc i64 %s to i32" narrow length;
+              [ "i32 " ^ narrow; "ptr " ^ pointer ]
+            end
         | _ -> failwith "unsupported debug_print argument type")
       arguments
   in

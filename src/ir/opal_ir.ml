@@ -533,7 +533,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
           (fun argument ->
             match expression_type argument with
             | (Signed n | Unsigned n) when n <= 64 -> ()
-            | Isize | Usize | F32 | F64 | Bool | Char -> ()
+            | Isize | Usize | F32 | F64 | Bool | Char | Str -> ()
             | typ -> error ("debug_print has unsupported value type " ^ value_type_name typ))
           arguments;
         ignore span

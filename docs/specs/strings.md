@@ -15,7 +15,7 @@ Complementa o [modelo de memória](memory-model.md). `str` é uma visão de text
 - `"..."` fica em `.rodata` (região `static`) e é validado como UTF-8 na compilação.
   - Escapes: `\n`, `\r`, `\t`, `\\`, `\"`, `\0`, `\xHH` (só `0x00..=0x7F`, para manter o UTF-8) e `\u{XXXXXX}` (valor escalar Unicode válido). Outro escape é `S0103`.
 - `"""..."""` é bruto: ignora a primeira quebra de linha depois de `"""`, mantém as quebras internas e não processa escapes.
-- `debug_print("...")` continua tratando o primeiro argumento literal como formato, não como `str`.
+- `debug_print("...")` continua tratando o primeiro argumento literal como formato; um `str` entra como valor no furo `{}` (imprime os bytes como texto UTF-8).
 - Concatenação estática: `const_str_concat(A, B)` com literais ou `const str` grava o texto já unido em `.rodata`, sem custo em execução.
 
 ## 3. Leitura, fatiamento e iteração
@@ -67,8 +67,6 @@ fn! main(): u8 {
 ## 6. Dúvidas
 
 - `try to str` (bytes para `str`) depende do sistema de erros. Até lá não existe forma de construir um `str` a partir de bytes arbitrários, só literais, fatias e `str_concat`.
-- `s.ptr` não é uma string C (sem NUL final). Para APIs que exigem `char *` terminada em NUL, falta uma conversão explícita.
-- `debug_print` só imprime números: falta um furo `{}` que aceite `str`.
 - `const_str_concat` fica restrita a literais e `const str`; fatiar `str` em tempo de compilação não está especificado.
 - `[]u8` e `str` não se convertem entre si, exceto `s.bytes`. Falta decidir se a volta (`[]u8` já validado) terá forma própria além do `try to`.
 

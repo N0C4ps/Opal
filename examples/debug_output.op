@@ -2,5 +2,6 @@ fn! main() {
     val answer = 42
     val enabled = true
     debug_print("answer = {}, enabled = {}\n", answer, enabled)
+    debug_print("name = {}\n", "opal")
     return 0
 }

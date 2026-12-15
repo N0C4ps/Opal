@@ -37,7 +37,7 @@ let check_debug_print_arguments (ctx : Opal_semantic_context.t) =
           | Some term -> (
               match Opal_types.resolve term with
               | Some (Signed n | Unsigned n) when n <= 64 -> ()
-              | Some (Isize | Usize | F32 | F64 | Bool | Char) -> ()
+              | Some (Isize | Usize | F32 | F64 | Bool | Char | Str) -> ()
               | Some typ ->
                   report ~code:"S0034" ~span:(expression_span arg)
                     ("debug_print does not support values of type "
