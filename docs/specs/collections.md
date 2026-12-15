@@ -287,7 +287,7 @@ Estas decisões foram derivadas dos critérios de [FILOSOFIA.md](../../FILOSOFIA
 
 ### Slices (visões contíguas)
 
-**Status:** implementada (v0.07) e testada em hospedeiro e nos 6 perfis bare-metal. Exemplo: `examples/slices.op`. Diagnósticos: `S0070`–`S0076`. Limitações atuais: a proteção de `for item in s` cobre apenas escritas por `s` (outras visões da mesma origem ainda não são rastreadas); fatias de constantes só são estáticas quando os elementos são literais escalares; o verificador de regiões é insensível ao fluxo (junção por variável).
+**Status:** implementada (v0.07) e testada em hospedeiro e nos 6 perfis bare-metal. Exemplo: `examples/slices.op`. Diagnósticos: `S0070`–`S0076`. `for item in s` rejeita (`S0077`) escritas no corpo por qualquer visão da mesma origem, e fatias de constantes (inclusive arrays aninhados e tuplas de escalares) viram dados estáticos e podem ser retornadas. Limitações atuais: o verificador de regiões é insensível ao fluxo (junção por variável); funções puras sem argumentos chamadas sozinhas numa condição de `if` são avaliadas em compilação e não podem passar `mut` (comportamento anterior aos slices).
 
 **Status:** especificação do autor registrada e confirmada, já com a correção da sintaxe de `mut`; nada implementado.
 

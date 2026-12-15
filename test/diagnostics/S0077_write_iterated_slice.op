@@ -1,0 +1,11 @@
+fn! main(): u8 {
+    var a = [1, 2, 3, 4]
+    val s = a[..]
+    val t = mut a[1..]
+    var total = 0
+    for item in s {
+        t[0] = item
+        total += item
+    }
+    return total wrap to u8
+}

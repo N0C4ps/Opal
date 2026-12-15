@@ -1,0 +1,8 @@
+S0077_mut_call_iterated_array.op:9:9: error[S0077]: the loop body cannot write storage that the loop is iterating
+  --> S0077_mut_call_iterated_array.op:9:9
+   |
+9 |         zero(mut a[2..])
+   |         ^^^^^^^^^^^^^^^^
+  = note: the loop reads this storage through the iterated slice
+opc: 1 error, 0 warnings
+exit: 1

@@ -178,6 +178,18 @@ let analyze_function
     a.root = b.root
     && match (a.range, b.range) with Some (x, y), Some (u, v) -> x < v && u < y | _ -> true
   in
+  (* Storage being iterated by enclosing [for item in s] loops; the body may not write it. *)
+  let iterating : origin list list ref = ref [] in
+  let check_iteration_write span written =
+    if
+      List.exists
+        (fun viewed -> List.exists (fun w -> List.exists (overlap w) viewed) written)
+        !iterating
+    then
+      report ~code:"S0077" ~span
+        ~notes:[ "the loop reads this storage through the iterated slice" ]
+        "the loop body cannot write storage that the loop is iterating"
+  in
   let check_call_aliasing span (arguments : typed_call_argument list) =
     let writable =
       List.mapi
@@ -206,7 +218,20 @@ let analyze_function
     match expr with
     | Typed_call (_, arguments, _, span) ->
         List.iter (fun (a : typed_call_argument) -> again a.typed_argument_value) arguments;
-        if final then check_call_aliasing span arguments
+        if final then begin
+          check_call_aliasing span arguments;
+          if !iterating <> [] then
+            List.iter
+              (fun (a : typed_call_argument) ->
+                let v = a.typed_argument_value in
+                let written =
+                  match type_of v with
+                  | Slice (true, _) -> origins_of v
+                  | _ -> []
+                in
+                check_iteration_write span written)
+              arguments
+        end
     | Typed_unary_negate (e, _, _)
     | Typed_unary (_, e, _, _)
     | Typed_convert (_, e, _, _)
@@ -263,6 +288,11 @@ let analyze_function
           (function Typed_element e -> walk_expression ~final depth e | Typed_field _ -> ())
           a.target_path;
         walk_expression ~final depth a.target_value;
+        if final && !iterating <> [] then
+          check_iteration_write a.target_span
+            (match Hashtbl.find_opt scope.origins a.target_id with
+            | Some origins when a.target_path <> [] -> origins
+            | _ -> []);
         if carries_slice (type_of a.target_value) then begin
           let value_rank = region a.target_value in
           let cap =
@@ -286,7 +316,22 @@ let analyze_function
             walk_expression ~final depth f.typed_end_value
         | Typed_while_loop c -> walk_expression ~final depth c
         | Typed_infinite_loop -> ());
-        walk_statements ~final (depth + 1) l.typed_loop_body
+        let viewed =
+          match l.typed_loop_kind with
+          | Typed_for_loop { typed_item_name = "_index"; typed_end_value; _ } -> (
+              match typed_end_value with
+              | Typed_slice_length (e, _) -> origins_of e
+              | Typed_array_length (e, _, _) -> (
+                  match place_root e with
+                  | Some root -> [ { root = root_id root; range = None } ]
+                  | None -> [])
+              | _ -> [])
+          | _ -> []
+        in
+        let saved = !iterating in
+        if viewed <> [] then iterating := viewed :: saved;
+        walk_statements ~final (depth + 1) l.typed_loop_body;
+        iterating := saved
     | Typed_break b -> Option.iter (walk_expression ~final depth) b.typed_break_value
     | Typed_continue _ -> ()
   in

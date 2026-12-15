@@ -369,26 +369,50 @@ and indexed_pointer st (e : Opal_ir.expression) : string option =
 
 (* A constant array is data in the program, so a slice of it may outlive the function. *)
 and static_address (st : State.t) (base : Opal_ir.expression) : string option =
+  (* The initializer of a constant of scalars, nested arrays and tuples of them. *)
+  let rec constant (e : Opal_ir.expression) : string option =
+    match e with
+    | Opal_ir.Integer_constant _ | Opal_ir.Float_constant _ | Opal_ir.Boolean_constant _
+    | Opal_ir.Character_constant _ ->
+        let v = value_of (expression st e) in
+        Some (v.ty ^ " " ^ v.name)
+    | Opal_ir.Array_construct { elements; typ; _ } ->
+        let items = List.map constant elements in
+        if List.exists Option.is_none items then None
+        else
+          Some
+            (Printf.sprintf "%s [%s]" (llvm_type st.target typ)
+               (String.concat ", " (List.map Option.get items)))
+    | Opal_ir.Tuple_construct { elements; typ; _ } ->
+        let items =
+          List.filter_map
+            (fun e -> if Opal_ir.expression_type e = Opal_ir.Void then None else Some (constant e))
+            elements
+        in
+        if List.exists Option.is_none items then None
+        else
+          Some
+            (Printf.sprintf "%s { %s }" (llvm_type st.target typ)
+               (String.concat ", " (List.map Option.get items)))
+    | _ -> None
+  in
   match base with
   | Opal_ir.Array_construct { elements; typ = Opal_ir.Array (_, element) as typ; _ }
-    when elements <> []
-         && List.for_all
-              (function
-                | Opal_ir.Integer_constant _ | Opal_ir.Float_constant _ | Opal_ir.Boolean_constant _
-                | Opal_ir.Character_constant _ ->
-                    true
-                | _ -> false)
-              elements
-         && element <> Opal_ir.Void ->
-      let element_type = llvm_type st.target element in
-      let items =
-        List.map (fun e -> element_type ^ " " ^ (value_of (expression st e)).name) elements
-      in
-      let name = Printf.sprintf "@opal.const.%d" st.global_count in
-      st.global_count <- st.global_count + 1;
-      Printf.bprintf st.globals "%s = private unnamed_addr constant %s [%s], align %d\n" name
-        (llvm_type st.target typ) (String.concat ", " items) (alignment st.target typ);
-      Some name
+    when elements <> [] && element <> Opal_ir.Void -> (
+      match constant base with
+      | Some text ->
+          let name = Printf.sprintf "@opal.const.%d" st.global_count in
+          st.global_count <- st.global_count + 1;
+          (* [text] is "<type> [items]"; the global takes the initializer only. *)
+          let initializer_ =
+            String.sub text
+              (String.length (llvm_type st.target typ) + 1)
+              (String.length text - String.length (llvm_type st.target typ) - 1)
+          in
+          Printf.bprintf st.globals "%s = private unnamed_addr constant %s %s, align %d\n" name
+            (llvm_type st.target typ) initializer_ (alignment st.target typ);
+          Some name
+      | None -> aggregate_address st base)
   | _ -> aggregate_address st base
 
 (* [slice[position]]: the bounds check against the runtime length, then the element address. *)

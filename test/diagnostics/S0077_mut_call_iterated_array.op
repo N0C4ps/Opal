@@ -1,0 +1,13 @@
+fn zero(d: mut []i32) {
+    d[0] = 0
+}
+
+fn! main(): u8 {
+    var a = [1, 2, 3, 4]
+    var total = 0
+    for item in a {
+        zero(mut a[2..])
+        total += item
+    }
+    return total wrap to u8
+}
