@@ -1,3 +1,9 @@
+S0077_write_iterated_slice.op:4:13: error[S0082]: this storage is borrowed and cannot be written meanwhile
+  --> S0077_write_iterated_slice.op:4:13
+   |
+4 |     val t = mut a[1..]
+   |             ^^^^^^^^^^
+  = note: 's' holds a read-only borrow of this storage and is used later
 S0077_write_iterated_slice.op:6:17: error[S0082]: this storage is mutably borrowed and cannot be accessed meanwhile
   --> S0077_write_iterated_slice.op:6:17
    |
@@ -10,5 +16,11 @@ S0077_write_iterated_slice.op:7:9: error[S0077]: the loop body cannot write stor
 7 |         t[0] = item
    |         ^^^^^^^^^^^
   = note: the loop reads this storage through the iterated slice
-opc: 2 errors, 0 warnings
+S0077_write_iterated_slice.op:7:9: error[S0082]: this storage is borrowed and cannot be written meanwhile
+  --> S0077_write_iterated_slice.op:7:9
+   |
+7 |         t[0] = item
+   |         ^^^^^^^^^^^
+  = note: 's' holds a read-only borrow of this storage and is used later
+opc: 4 errors, 0 warnings
 exit: 1

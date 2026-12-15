@@ -117,9 +117,9 @@ let source_for path expected =
         const GRID_TABLE: [][2]u8 = [[1, 2], [3, 4], [5, 6]][..]\n\
         fn grid_tail(): [][2]u8 { return GRID_TABLE[1..] }\n\
         fn flow_pick(a: []i32): []i32 { val spare = [9, 9] var s = spare[..] s = a[1..] return s }\n\
-        fn slice_probe(): bool { var v: [5]i32 = [1, 2, 3, 4, 5] val whole = v[..] val mid = \
-        whole[1..=3] zero(mut v[..2]) val rest = tail(whole) var cursor = whole cursor = \
-        cursor[2..] val edit = mut v[3..] edit[0] += 10 return total(whole) == 22 and total(mid) \
+        fn slice_probe(): bool { var v: [5]i32 = [1, 2, 3, 4, 5] zero(mut v[..2]) val edit = \
+        mut v[3..] edit[0] += 10 val whole = v[..] val mid = whole[1..=3] val rest = tail(whole) \
+        var cursor = whole cursor = cursor[2..] return total(whole) == 22 and total(mid) \
         == 17 and rest.len == 4 and cursor[0] == 3 and v[3] == 14 and whole[2..2].len == 0 and \
         whole[..2] == v[..2] and table_tail()[1] == 6 and table_tail().len == 2 and \
         grid_tail()[1][0] == 5 and flow_pick(whole)[0] == 0 }\n\
@@ -127,10 +127,12 @@ let source_for path expected =
         fn read_view(v: view i32): i32 { return v.* }\n\
         fn cell(mut t: (i32, u8)): mut view i32 { return mut view t.0 }\n\
         const VIEW_K: i32 = 7\n\
+        fn field_probe(): bool { var q: (i32, i32) = (1, 2) val low = mut view q.0 q.1 = 5 low.* \
+        = 3 return q.0 == 3 and q.1 == 5 }\n\
         fn view_probe(): bool { var x: i32 = 1 var pair: (i32, u8) = (2, 3) var grid: [2]u8 = \
         [4, 5] val m = mut view x bump_view(m) m.* += 10 val c = cell(mut pair) c.* = 20 val g = \
         mut view grid g.*[1] = 9 val k = view VIEW_K return read_view(view x) == 12 and pair.0 == \
-        20 and grid[1] == 9 and k.* == 7 }\n\
+        20 and grid[1] == 9 and k.* == 7 and field_probe() }\n\
         const LOOP_CHECK: bool = loop_sum() == 43\n\
         fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
         true } break give false } if found and conversion_probe() and arithmetic_probe() and \

@@ -47,7 +47,7 @@ let type_of = function
 
 (* The storage a slice of [base] points into: a root variable, with the constant range
    when it is known. *)
-type origin = { root : int; range : (int * int) option }
+type origin = { root : int; fields : int list; range : (int * int) option }
 
 (* The state at one program point: the region and origins of each slice-carrying variable. *)
 type state = {
@@ -62,13 +62,41 @@ let constant_value = function
   | Typed_integer ({ negative = false; digits; _ }, _) -> int_of_string_opt digits
   | _ -> None
 
-let rec place_root = function
-  | Typed_local (id, _, _, _) -> Some (`Local id)
-  | Typed_parameter (name, _, _) -> Some (`Parameter name)
-  | Typed_tuple_element (inner, _, _, _)
-  | Typed_index (inner, _, _, _)
-  | Typed_deref (inner, _, _) ->
-      place_root inner
+(* The variable a place is rooted in and the tuple fields leading to it. An array index closes
+   the path: what lies below an element is not told apart. *)
+let place_loc place =
+  let rec go = function
+    | Typed_local (id, _, _, _) -> Some (`Local id, [], false)
+    | Typed_parameter (name, _, _) -> Some (`Parameter name, [], false)
+    | Typed_tuple_element (inner, index, _, _) ->
+        Option.map
+          (fun (root, fields, closed) ->
+            if closed then (root, fields, closed) else (root, fields @ [ index ], closed))
+          (go inner)
+    | Typed_index (inner, _, _, _) ->
+        Option.map (fun (root, fields, _) -> (root, fields, true)) (go inner)
+    | Typed_deref (inner, _, _) -> go inner
+    | _ -> None
+  in
+  Option.map (fun (root, fields, _) -> (root, fields)) (go place)
+
+let place_root place = Option.map fst (place_loc place)
+
+let rec has_deref = function
+  | Typed_deref _ -> true
+  | Typed_tuple_element (inner, _, _, _) | Typed_index (inner, _, _, _) -> has_deref inner
+  | _ -> false
+
+let span_of = function
+  | Typed_view { view_span; _ } -> view_span
+  | Typed_slice { slice_span; _ } -> slice_span
+  | _ -> invalid_arg "span_of: not a borrow"
+
+(* A chain of tuple fields rooted at a plain variable: [p.0.1]. *)
+let rec field_chain = function
+  | Typed_local (id, _, _, _) -> Some (id, [])
+  | Typed_tuple_element (inner, index, _, _) ->
+      Option.map (fun (id, fields) -> (id, fields @ [ index ])) (field_chain inner)
   | _ -> None
 
 type event = {
@@ -76,6 +104,7 @@ type event = {
   path : (int * int) list; (* the branches taken: (conditional, branch) *)
   locs : origin list;
   actor : int option; (* the borrow variable the access goes through *)
+  write : bool;
   span : Opal_span.t;
 }
 
@@ -207,8 +236,8 @@ let analyze_function
         match type_of slice_base with
         | Slice _ -> origins_of slice_base
         | Array (length, _) -> (
-            match place_root slice_base with
-            | Some root ->
+            match place_loc slice_base with
+            | Some (root, fields) ->
                 let low = match slice_lower with None -> Some 0 | Some e -> constant_value e in
                 let high =
                   match slice_upper with
@@ -217,19 +246,19 @@ let analyze_function
                       Option.map (fun n -> if slice_inclusive then n + 1 else n) (constant_value e)
                 in
                 let range = match (low, high) with Some a, Some b -> Some (a, b) | _ -> None in
-                [ { root = root_id root; range } ]
+                [ { root = root_id root; fields; range } ]
             | None -> [])
         | _ -> [])
     | Typed_view { view_operand; _ } -> (
-        match place_root view_operand with
-        | Some root -> [ { root = root_id root; range = None } ]
+        match place_loc view_operand with
+        | Some (root, fields) -> [ { root = root_id root; fields; range = None } ]
         | None -> [])
     | Typed_deref (inner, _, _) -> origins_of inner
     | Typed_local (id, _, t, _) ->
         if carries_slice t then Option.value ~default:[] (Hashtbl.find_opt !current.views id)
         else []
     | Typed_parameter (name, t, _) ->
-        if carries_slice t then [ { root = parameter_origin_root name; range = None } ] else []
+        if carries_slice t then [ { root = parameter_origin_root name; fields = []; range = None } ] else []
     | Typed_call (_, arguments, result, _) ->
         List.concat_map
           (fun (a : typed_call_argument) ->
@@ -238,9 +267,9 @@ let analyze_function
             let from_place =
               if a.typed_argument_mutable && (match result with View _ | Slice _ -> true | _ -> false)
               then
-                match (type_of value, place_root value) with
+                match (type_of value, place_loc value) with
                 | (View _ | Slice _), _ | _, None -> []
-                | _, Some root -> [ { root = root_id root; range = None } ]
+                | _, Some (root, fields) -> [ { root = root_id root; fields; range = None } ]
               else []
             in
             from_place @ origins_of value)
@@ -251,8 +280,13 @@ let analyze_function
     | _ -> []
   in
   let overlap a b =
+    let rec prefix x y =
+      match (x, y) with [], _ | _, [] -> true | i :: xs, j :: ys -> i = j && prefix xs ys
+    in
     a.root = b.root
-    && match (a.range, b.range) with Some (x, y), Some (u, v) -> x < v && u < y | _ -> true
+    && prefix a.fields b.fields
+    && (a.fields <> b.fields
+       || match (a.range, b.range) with Some (x, y), Some (u, v) -> x < v && u < y | _ -> true)
   in
   (* Lexical exclusivity of [mut view] and [mut []T]. Every access to storage is an event; a
      mutable borrow held in a variable is live from its definition to its last use, and any
@@ -270,16 +304,16 @@ let analyze_function
   in
   let is_borrow_type = function View _ | Slice _ -> true | _ -> false in
   let is_mut_borrow = function View (true, _) | Slice (true, _) -> true | _ -> false in
-  let access ~actor span locs =
-    events := { t = tick (); path = !branch_path; locs; actor; span } :: !events
+  let access ?(write = false) ~actor span locs =
+    events := { t = tick (); path = !branch_path; locs; actor; write; span } :: !events
   in
   let latest id = match Hashtbl.find_opt holders id with Some { contents = h :: _ } -> Some h | _ -> None in
-  let use_holder span id =
+  let use_holder ?(write = false) span id =
     match latest id with
     | None -> ()
     | Some h ->
         let locs = Option.value ~default:h.origins (Hashtbl.find_opt !current.views id) in
-        access ~actor:(Some id) span locs;
+        access ~write ~actor:(Some id) span locs;
         h.uses <- (!time, !branch_path) :: h.uses;
         recent_holders := id :: !recent_holders
   in
@@ -320,14 +354,14 @@ let analyze_function
       (fun _ list ->
         List.iter
           (fun h ->
-            if h.mutable_borrow then
-              List.iter
+            List.iter
                 (fun e ->
                   let through_borrow =
                     match e.actor with Some a -> List.mem h.id (ancestors a) | None -> false
                   in
                   if
-                    (not through_borrow)
+                    (h.mutable_borrow || e.write)
+                    && (not through_borrow)
                     && e.t > h.def_time
                     && (not (exclusive e.path h.def_path))
                     && List.exists (fun o -> List.exists (overlap o) h.origins) e.locs
@@ -338,11 +372,13 @@ let analyze_function
                     report ~code:"S0082" ~span:e.span
                       ~notes:
                         [
-                          Printf.sprintf "'%s' holds a mutable borrow of this storage and is used \
-                                          later"
-                            h.name;
+                          Printf.sprintf "'%s' %s this storage and is used later" h.name
+                            (if h.mutable_borrow then "holds a mutable borrow of"
+                             else "holds a read-only borrow of");
                         ]
-                      "this storage is mutably borrowed and cannot be accessed meanwhile"
+                      (if h.mutable_borrow then
+                         "this storage is mutably borrowed and cannot be accessed meanwhile"
+                       else "this storage is borrowed and cannot be written meanwhile")
                   end)
                 !events)
           !list)
@@ -389,6 +425,17 @@ let analyze_function
     match expr with
     | Typed_call (_, arguments, _, span) ->
         List.iter (fun (a : typed_call_argument) -> again a.typed_argument_value) arguments;
+        if final then
+          List.iter
+            (fun (a : typed_call_argument) ->
+              let value = a.typed_argument_value in
+              if a.typed_argument_mutable && not (is_borrow_type (type_of value)) then
+                match place_loc value with
+                | Some (root, fields) when not (has_deref value) ->
+                    access ~write:true ~actor:None span
+                      [ { root = root_id root; fields; range = None } ]
+                | _ -> ())
+            arguments;
         if final then begin
           check_call_aliasing span arguments;
           if !iterating <> [] then
@@ -399,6 +446,25 @@ let analyze_function
                 check_iteration_write span written)
               arguments
         end
+    | (Typed_view { view_type = View (true, _); view_operand = place; _ } as creation)
+      when final ->
+        again place;
+        if
+          (not (has_deref place))
+          && match place_root place with Some (`Local id) -> latest id = None | _ -> true
+        then access ~write:true ~actor:None (span_of creation) (origins_of creation)
+    | Typed_slice { slice_type = Slice (true, _); slice_base; slice_lower; slice_upper; _ } as creation
+      when final ->
+        again slice_base;
+        Option.iter again slice_lower;
+        Option.iter again slice_upper;
+        (match type_of slice_base with
+        | Array _ when not (has_deref slice_base) ->
+            access ~write:true ~actor:None (span_of creation) (origins_of creation)
+        | _ -> ())
+    | Typed_tuple_element (_, _, _, span) as chain when final && field_chain chain <> None ->
+        let id, fields = Option.get (field_chain chain) in
+        access ~actor:None span [ { root = id; fields; range = None } ]
     | Typed_unary_negate (e, _, _)
     | Typed_unary (_, e, _, _)
     | Typed_convert (_, e, _, _)
@@ -417,12 +483,13 @@ let analyze_function
             (fun n -> (n, n + 1))
             (match position with Typed_integer _ -> constant_value position | _ -> None)
         in
-        access ~actor:None span [ { root = id; range } ]
+        access ~actor:None span [ { root = id; fields = []; range } ]
     | Typed_local (id, _, t, span) when final ->
         if is_borrow_type t then use_holder span id
-        else access ~actor:None span [ { root = id; range = None } ]
+        else access ~actor:None span [ { root = id; fields = []; range = None } ]
     | Typed_parameter (name, t, span) when final && not (is_borrow_type t) ->
-        access ~actor:None span [ { root = parameter_origin_root name; range = None } ]
+        access ~actor:None span
+          [ { root = parameter_origin_root name; fields = []; range = None } ]
     | Typed_binary (a, _, b, _, _) | Typed_index (a, b, _, _) ->
         again a;
         again b
@@ -537,15 +604,23 @@ let analyze_function
           if a.target_path = [] && target_borrow then
             register_holder a.target_id a.target_name a.target_type
               (origins_of a.target_value) parents
-          else if latest a.target_id <> None then use_holder a.target_span a.target_id
+          else if latest a.target_id <> None then use_holder ~write:true a.target_span a.target_id
           else
+            let rec leading = function
+              | Typed_field i :: rest ->
+                  let fields, remaining = leading rest in
+                  (i :: fields, remaining)
+              | rest -> ([], rest)
+            in
+            let fields, remaining = leading a.target_path in
             let range =
-              match a.target_path with
+              match remaining with
               | [ Typed_element (Typed_integer _ as position) ] ->
                   Option.map (fun n -> (n, n + 1)) (constant_value position)
               | _ -> None
             in
-            access ~actor:None a.target_span [ { root = a.target_id; range } ]
+            access ~write:true ~actor:None a.target_span
+              [ { root = a.target_id; fields; range } ]
         end;
         if final && !iterating <> [] then
           check_iteration_write a.target_span
@@ -582,8 +657,8 @@ let analyze_function
           match typed_end_value with
           | Typed_slice_length (e, _) -> origins_of e
           | Typed_array_length (e, _, _) -> (
-              match place_root e with
-              | Some root -> [ { root = root_id root; range = None } ]
+              match place_loc e with
+              | Some (root, fields) -> [ { root = root_id root; fields; range = None } ]
               | None -> [])
           | _ -> [])
       | _ -> []

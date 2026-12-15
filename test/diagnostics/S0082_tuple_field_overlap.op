@@ -1,0 +1,7 @@
+fn! main(): u8 {
+    var pair: (i32, i32) = (1, 2)
+    val first = mut view pair.0
+    pair.0 = 5
+    first.* = 3
+    return 0
+}

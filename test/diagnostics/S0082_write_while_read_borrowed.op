@@ -1,0 +1,6 @@
+fn! main(): u8 {
+    var cells: [3]i32 = [1, 2, 3]
+    val whole = cells[..]
+    cells[0] = 9
+    return whole[0] wrap to u8
+}
