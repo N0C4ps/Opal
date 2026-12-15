@@ -30,6 +30,8 @@ These `.op` examples use only syntax currently implemented by the compiler.
 
 `defer.op` demonstrates `defer`: deferred statements and blocks run in reverse order when the scope ends by falling through, `return`, `break` or `continue`. It exits with status `3`.
 
+`recursion.op` shows a recursive function; recursion is guarded against stack overflow. It exits with status `21`.
+
 `regions.op` demonstrates `Region`: `new_region`, `alloc`, `alloc_slice`, `in reg` on a returned slice and `free_region(move reg)`. It exits with status `3`.
 
 `loops.op` demonstrates descending ranges, labels, `continue`, loop expressions, and `break give`. It prints the sum and exits with status `42`.
@@ -67,6 +69,7 @@ dune exec opc -- check examples/views.op
 dune exec opc -- run examples/views.op
 dune exec opc -- check examples/defer.op
 dune exec opc -- run examples/defer.op
+dune exec opc -- run examples/recursion.op
 dune exec opc -- run examples/regions.op
 dune exec opc -- check examples/function_reinforcement.op
 dune exec opc -- run examples/function_reinforcement.op

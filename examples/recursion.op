@@ -1,0 +1,9 @@
+// Recursive functions get a stack guard: runaway recursion traps instead of corrupting memory.
+fn sum_to(n: u32): u32 {
+    if n == 0 { return 0 }
+    return n + sum_to(n - 1)
+}
+
+fn! main(): u8 {
+    return sum_to(6) wrap to u8
+}

@@ -6,7 +6,7 @@ let expected =
     ("arrays.op", 5); ("conditional_effects.op", 0); ("conditionals.op", 0); ("constants.op", 42);
     ("conversions.op", 0); ("debug_input.op", 123); ("debug_output.op", 0); ("defer.op", 3);
     ("exit_code.op", 42); ("function_reinforcement.op", 0); ("hello.op", 0); ("loops.op", 42);
-    ("operators.op", 42); ("orthogonality.op", 42); ("primitive-types.op", 42); ("regions.op", 3);
+    ("operators.op", 42); ("orthogonality.op", 42); ("primitive-types.op", 42); ("recursion.op", 21); ("regions.op", 3);
     ("slices.op", 5); ("tuples.op", 5); ("variables.op", 42); ("views.op", 4);
   ]
 
@@ -36,5 +36,17 @@ let () =
                incr failures;
                Printf.printf "example %s exited %d, expected %d\n" file got code
              end);
+  (* Runaway recursion must hit the stack guard, which traps with status 123. *)
+  let runaway = Filename.temp_file "opal-runaway-" ".op" in
+  let oc = open_out runaway in
+  output_string oc
+    "fn forever(n: u32): u32 { return forever(n + 1) + 1 }\nfn! main(): u8 { return forever(0) wrap to u8 }\n";
+  close_out oc;
+  let got = run opc runaway in
+  Sys.remove runaway;
+  if got <> 123 then begin
+    incr failures;
+    Printf.printf "runaway recursion exited %d, expected the stack guard trap (123)\n" got
+  end;
   if !failures > 0 then exit 1;
   print_endline "examples tests passed"

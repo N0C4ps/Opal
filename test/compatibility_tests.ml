@@ -150,6 +150,7 @@ let source_for path expected =
         region_fill(mut reg, 10) xs[9] = 4 val ok = cell.* == 6 and xs.len == 10 and xs[0] + xs[9] == 7 \
         reset_region(mut reg) val again = alloc(mut reg, (1, 2)) val fine = again.*.1 == 2 \
         free_region(move reg) return ok and fine }\n\
+        fn depth(n: u32): u32 { if n == 0 { return 0 } return depth(n - 1) + 1 }\n\
         fn view_probe(): bool { var x: i32 = 1 var pair: (i32, u8) = (2, 3) var grid: [2]u8 = \
         [4, 5] val m = mut view x bump_view(m) m.* += 10 val c = cell(mut pair) c.* = 20 val g = \
         mut view grid g.*[1] = 9 val k = view VIEW_K return read_view(view x) == 12 and pair.0 == \
@@ -157,7 +158,7 @@ let source_for path expected =
         const LOOP_CHECK: bool = loop_sum() == 43\n\
         fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
         true } break give false } if found and conversion_probe() and arithmetic_probe() and \
-        tuple_probe() and array_probe() and slice_probe() and view_probe() and move_probe() and defer_probe() and region_probe() and nested_probe() { var output: u8 = 0 \
+        tuple_probe() and array_probe() and slice_probe() and view_probe() and move_probe() and defer_probe() and region_probe() and depth(40) == 40 and nested_probe() { var output: u8 = 0 \
         while output < %d { output += 1 } return output } return 1 }\n"
        expected)
 

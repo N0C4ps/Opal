@@ -629,7 +629,12 @@ and slice_make st ~base ~lower ~upper ~inclusive ~typ : operand =
   let pointer, length =
     match Opal_ir.expression_type base with
     | Opal_ir.Array (n, _) ->
-        (Option.value ~default:"null" (static_address st base), string_of_int n)
+        ( Option.value
+            ~default:
+              (Printf.sprintf "inttoptr (i%d %d to ptr)" (Opal_target.pointer_bits st.target)
+                 (alignment st.target element))
+            (static_address st base),
+          string_of_int n )
     | _ ->
         let value = value_of (expression st base) in
         let pointer = State.fresh st and length = State.fresh st in
@@ -1202,7 +1207,27 @@ let allocate_locals (st : State.t) (fn : Opal_ir.function_) =
       instruction st.out "%s = alloca %s, align %d" slot (llvm_type st.target typ)
         (alignment st.target typ))
 
-let emit_function (st : State.t) (fn : Opal_ir.function_) =
+(* Traps before the body runs when the estimated stack use would pass the stack limit. *)
+let stack_guard (st : State.t) use =
+  let ty = Printf.sprintf "i%d" (Opal_target.pointer_bits st.target) in
+  let id = State.fresh st in
+  Printf.bprintf st.out
+    "  %s.sp = call ptr @llvm.frameaddress.p0(i32 0)\n\
+    \  %s.sp.int = ptrtoint ptr %s.sp to %s\n\
+    \  %s.low = load %s, ptr @opal.stack.low\n\
+    \  %s.need = add %s %s.low, %d\n\
+    \  %s.over = icmp ult %s %s.sp.int, %s.need\n\
+    \  br i1 %s.over, label %%%s.overflow, label %%%s.fits\n\
+     %s.overflow:\n\
+    \  call void @llvm.trap()\n\
+    \  unreachable\n\
+     %s.fits:\n"
+    id id id ty id ty id ty id use id ty id id id (String.sub id 1 (String.length id - 1))
+    (String.sub id 1 (String.length id - 1))
+    (String.sub id 1 (String.length id - 1))
+    (String.sub id 1 (String.length id - 1))
+
+let emit_function ?(guards = Hashtbl.create 1) (st : State.t) (fn : Opal_ir.function_) =
   State.start_function st;
   List.iter
     (fun (parameter : Opal_ir.parameter) ->
@@ -1246,6 +1271,9 @@ let emit_function (st : State.t) (fn : Opal_ir.function_) =
       | _ -> ())
     fn.parameters;
   let entry_end = Buffer.length st.out in
+  (match Hashtbl.find_opt guards fn.name with
+  | Some use -> stack_guard st use
+  | None -> ());
   statements st fn.body;
   if not st.terminated then
     instruction st.out (if fn.result = Opal_ir.Void then "ret void" else "unreachable");
@@ -1291,12 +1319,14 @@ let emit_for_target ?(runtime_checks = true) target (module_ : Opal_ir.module_) 
       Opal_llvm_debug.register_formats debug_formats module_;
       let st = State.create ~target ~runtime_checks ~functions:module_ ~debug_formats in
       let out = st.out in
+      let guards = Opal_stack_guard.analyze ~bits:(Opal_target.pointer_bits target) module_ in
+      let guarded = Hashtbl.length guards > 0 in
       let has_debug_read = Opal_llvm_debug.uses_read module_ in
       Buffer.add_string out Opal_llvm_runtime.header;
       Buffer.add_string out (Opal_llvm_runtime.target_preamble target);
       if
         runtime_checks || uses_for_loop module_ || has_debug_read || uses_array_index module_
-        || uses_region module_
+        || uses_region module_ || guarded
       then
         Buffer.add_string out Opal_llvm_runtime.trap_declaration;
       if has_debug_read then begin
@@ -1317,9 +1347,14 @@ let emit_for_target ?(runtime_checks = true) target (module_ : Opal_ir.module_) 
         Buffer.add_string out (Opal_llvm_runtime.debug_format_constants debug_formats);
         Buffer.add_string out Opal_llvm_runtime.debug_boolean_strings
       end;
-      List.iter (emit_function st) module_;
+      if guarded then
+        Buffer.add_string out
+          (Opal_llvm_runtime.stack_declarations ~bits:(Opal_target.pointer_bits target));
+      List.iter (emit_function ~guards st) module_;
       Buffer.add_buffer out st.globals;
-      Buffer.add_string out (Opal_llvm_runtime.entry_points target);
+      let entry = Opal_llvm_runtime.entry_points target in
+      Buffer.add_string out
+        (if guarded then Opal_llvm_runtime.with_stack_limit target entry else entry);
       Ok (Buffer.contents out)
 
 let emit module_ = emit_for_target Opal_target.Hosted module_
