@@ -64,3 +64,14 @@
     -o
     runtime_fuzz.exe)
    (system ./runtime_fuzz.exe))))
+
+; Every example runs and must exit with the status listed in examples_tests.ml.
+(test
+ (name examples_tests)
+ (modules examples_tests)
+ (libraries unix)
+ (deps
+  ../src/opc.exe
+  (glob_files ../examples/*.op))
+ (action
+  (run %{test} %{exe:../src/opc.exe} ../examples)))

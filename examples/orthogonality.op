@@ -1,21 +1,21 @@
 /// Passes a value through a pure function with globally inferred types.
-fn identity(value) {
+fn identity(value: u8): u8 {
     /* Nested comments are lexical trivia: /* this one is nested */ the return still belongs to the block. */
     {
         return value
     }
 }
 
-fn pass_through(value: u8) {
+fn pass_through(value: u8): u8 {
     return identity(value)
 }
 
-fn! effectful_bridge(value) {
+fn! effectful_bridge(value: u8): u8 {
     {
         return pass_through(value)
     }
 }
 
-fn! main() {
+fn! main(): u8 {
     return effectful_bridge(42)
 }
