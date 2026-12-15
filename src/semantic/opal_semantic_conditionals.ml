@@ -451,6 +451,7 @@ let install (ctx : Opal_semantic_context.t) =
           | If_statement c ->
               "ifstmt(" ^ String.concat ";" (List.map branch_key c.conditional_branches) ^ ")"
           | Nested_function f -> "nested-fn:" ^ f.name
+          | Defer (body, _) -> "defer(" ^ body_key body ^ ")"
           | Loop_statement _ -> "loopstmt"
           | Break _ -> "break"
           | Continue _ -> "continue"

@@ -112,7 +112,8 @@ let check (ctx : Opal_semantic_context.t) =
         | Nested_function _ -> []
         | Return (value, _) -> Option.fold ~none:[] ~some:calls_in_expression value
         | Expression (value, _) -> calls_in_expression value
-        | Block (body, _) | Loop_statement { loop_body = body; _ } -> calls_in_statements body
+        | Block (body, _) | Defer (body, _) | Loop_statement { loop_body = body; _ } ->
+            calls_in_statements body
         | Define declaration ->
             Option.fold ~none:[] ~some:calls_in_expression declaration.binding_initializer
         | Assign assignment -> calls_in_expression assignment.assignment_value

@@ -129,6 +129,14 @@ let source_for path expected =
         const VIEW_K: i32 = 7\n\
         fn field_probe(): bool { var q: (i32, i32) = (1, 2) val low = mut view q.0 q.1 = 5 low.* \
         = 3 return q.0 == 3 and q.1 == 5 }\n\
+        fn defer_push(mut log: i32, digit: i32) { log = log * 10 + digit }\n\
+        fn defer_work(mut log: i32, early: bool): i32 { defer defer_push(mut log, 1) defer { \
+        defer_push(mut log, 2) defer_push(mut log, 3) } if early { return 100 } \
+        defer_push(mut log, 9) return 200 }\n\
+        fn defer_probe(): bool { var a: i32 = 0 var b: i32 = 0 var c: i32 = 0 val first = \
+        defer_work(mut a, true) val second = defer_work(mut b, false) for i in 0..3 { defer \
+        defer_push(mut c, 7) if i == 1 { continue } defer_push(mut c, i) } return first == 100 \
+        and second == 200 and a == 231 and b == 9231 and c == 7727 }\n\
         fn take_view(move v: mut view i32) { v.* += 1 }\n\
         fn rebind(move v: mut view i32, other: mut view i32) { v.* += 1 v = mut view other.* \
         v.* += 10 }\n\
@@ -143,7 +151,7 @@ let source_for path expected =
         const LOOP_CHECK: bool = loop_sum() == 43\n\
         fn! main(): u8 { consume_unit(no_value()) val found = loop { if LOOP_CHECK { break give \
         true } break give false } if found and conversion_probe() and arithmetic_probe() and \
-        tuple_probe() and array_probe() and slice_probe() and view_probe() and move_probe() and nested_probe() { var output: u8 = 0 \
+        tuple_probe() and array_probe() and slice_probe() and view_probe() and move_probe() and defer_probe() and nested_probe() { var output: u8 = 0 \
         while output < %d { output += 1 } return output } return 1 }\n"
        expected)
 

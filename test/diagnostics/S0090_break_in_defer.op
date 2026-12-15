@@ -1,0 +1,10 @@
+fn! main(): u8 {
+    for i in 0..3 {
+        defer {
+            if i == 1 {
+                break
+            }
+        }
+    }
+    return 0
+}

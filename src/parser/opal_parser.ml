@@ -953,6 +953,11 @@ let parse (tokens : Opal_token.t list) =
               "Opal statements do not end with ';'; remove the semicolon"
         | _ -> ());
         result
+    | Word "defer" ->
+        let start = take () in
+        let deferred = statement () in
+        let body = match deferred with Block (body, _) -> body | other -> [ other ] in
+        Defer (body, cover start.span a.(!index - 1).span)
     | Word "fn" -> Nested_function (!function_decl_ref !current_function_scope [])
     | Word (("const" | "val" | "var") as keyword) ->
         let binding_kind =

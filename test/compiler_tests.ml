@@ -1401,4 +1401,15 @@ let () =
        ^ "fn! main(): u8 { val c: char = 'a' if debug_read_i32() == 1 { eat(move c) } return 0 }")
     = [ "S0088"; "S0088" ])
     "a linear value consumed in one branch only was accepted";
+  check
+    (linear_codes (eat ^ "fn! main(): u8 { val c: char = 'a' defer eat(move c) return 0 }")
+    = [ "S0088" ])
+    "a linear value consumed by a defer was rejected";
+  check
+    (linear_codes
+       (eat
+       ^ "fn! main(): u8 { val c: char = 'a' if debug_read_i32() == 1 { return 1 } defer \
+          eat(move c) return 0 }")
+    = [ "S0088"; "S0088" ])
+    "a return before the defer line with the resource active was accepted";
   print_endline "compiler infrastructure tests passed"

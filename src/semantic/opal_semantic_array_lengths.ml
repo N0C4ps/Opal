@@ -123,6 +123,7 @@ let resolve ~(constants : binding_decl list) (program : program) =
         Assign_tuple
           { assignment with tuple_value = map_expression environment assignment.tuple_value }
     | Nested_function declaration -> Nested_function (map_function environment declaration)
+    | Defer (body, span) -> Defer (List.map (map_statement environment) body, span)
     | If_statement conditional -> If_statement (map_conditional environment conditional)
     | Loop_statement loop -> Loop_statement (map_loop environment loop)
     | Break transfer ->

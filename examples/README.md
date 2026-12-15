@@ -28,6 +28,8 @@ These `.op` examples use only syntax currently implemented by the compiler.
 
 `views.op` demonstrates views: `view T` and `mut view T`, creating them with `view place`, reading and writing through `.*`, `mut view` parameters and returning a view derived from a `mut` parameter and handing a view over with `move`. It exits with status `4`.
 
+`defer.op` demonstrates `defer`: deferred statements and blocks run in reverse order when the scope ends by falling through, `return`, `break` or `continue`. It exits with status `3`.
+
 `loops.op` demonstrates descending ranges, labels, `continue`, loop expressions, and `break give`. It prints the sum and exits with status `42`.
 
 `function_reinforcement.op` demonstrates typed parameters, direct recursion evaluated by `const`, explicit mutable arguments, inferred returns, explicit result discard, and early return. It exits with status `0`.
@@ -61,6 +63,8 @@ dune exec opc -- check examples/slices.op
 dune exec opc -- run examples/slices.op
 dune exec opc -- check examples/views.op
 dune exec opc -- run examples/views.op
+dune exec opc -- check examples/defer.op
+dune exec opc -- run examples/defer.op
 dune exec opc -- check examples/function_reinforcement.op
 dune exec opc -- run examples/function_reinforcement.op
 dune exec opc -- emit-llvm examples/exit_code.op

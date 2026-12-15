@@ -235,7 +235,7 @@ let inspect_constants (ctx : Opal_semantic_context.t) =
   let rec inspect_statement = function
     | Nested_function _ -> ()
     | Return (Some expr, _) | Expression (expr, _) -> inspect_constants expr
-    | Block (body, _) -> List.iter inspect_statement body
+    | Block (body, _) | Defer (body, _) -> List.iter inspect_statement body
     | Define declaration -> Option.iter inspect_constants declaration.binding_initializer
     | If_statement conditional ->
         List.iter

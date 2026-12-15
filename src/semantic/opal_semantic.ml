@@ -15,6 +15,7 @@ let compare_diagnostic a b =
 let analyze ?category ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted) ?(constants = [])
     (program : Opal_ast.program) =
   let program, constants, length_errors = Opal_semantic_array_lengths.resolve ~constants program in
+  Opal_semantic_defer.seen := false;
   let ctx = Opal_semantic_context.create ~pointer_bits ~target ~constants program in
   ctx.diagnostics := List.rev_append length_errors !(ctx.diagnostics);
   Opal_semantic_expressions.install ctx;
@@ -44,10 +45,24 @@ let analyze ?category ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hos
       { Opal_ast.typed_constants = []; typed_functions = [] }
     else Opal_semantic_typed.build ctx
   in
+  let typed_program = Opal_semantic_defer.expand typed_program in
   let region_errors =
     if Opal_diagnostic.has_errors diagnostics then []
     else
       Opal_semantic_slice_regions.check typed_program @ Opal_semantic_moves.check ?category typed_program
+  in
+  (* A deferred block is checked once per exit it is copied to; report each problem once. *)
+  let region_errors =
+    let seen = Hashtbl.create 8 in
+    List.filter
+      (fun (d : Opal_diagnostic.t) ->
+        let key = (d.code, Option.map (fun (s : Opal_span.t) -> s.start_pos.offset) d.span, d.message) in
+        if Hashtbl.mem seen key then false
+        else begin
+          Hashtbl.replace seen key ();
+          true
+        end)
+      region_errors
   in
   let diagnostics = List.stable_sort compare_diagnostic (diagnostics @ region_errors) in
   let typed_program =

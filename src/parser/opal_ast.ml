@@ -194,6 +194,7 @@ and statement =
       tuple_span : Opal_span.t;
     }
   | Nested_function of function_decl
+  | Defer of statement list * Opal_span.t
   | If_statement of conditional
   | Loop_statement of loop
   | Break of {
@@ -331,6 +332,7 @@ and typed_statement =
       typed_break_span : Opal_span.t;
     }
   | Typed_continue of { typed_continue_target : int; typed_continue_span : Opal_span.t }
+  | Typed_defer of typed_statement list * Opal_span.t
 
 type typed_parameter = {
   typed_name : string;

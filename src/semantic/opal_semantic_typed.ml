@@ -249,6 +249,9 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     List.concat_map
       (function
         | Nested_function _ -> []
+        | Defer (body, span) ->
+            Opal_semantic_defer.seen := true;
+            [ Typed_defer (typed_statements body, span) ]
         | Return (value, span) -> [ Typed_return (Option.map typed_expression value, span) ]
         | Expression (value, span) -> [ Typed_expression (typed_expression value, span) ]
         | Block (body, span) -> [ Typed_block (typed_statements body, span) ]

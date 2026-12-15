@@ -237,6 +237,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
             value = Option.map expression transfer.typed_break_value;
             span = transfer.typed_break_span;
           }
+    | Opal_ast.Typed_defer _ -> invalid_arg "a 'defer' block reached lowering: it must be expanded"
     | Opal_ast.Typed_continue transfer ->
         Opal_ir.Continue
           { target_id = transfer.typed_continue_target; span = transfer.typed_continue_span }

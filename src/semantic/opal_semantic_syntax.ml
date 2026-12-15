@@ -30,7 +30,7 @@ let expression_span = function
   | Binary node -> node.span
 
 let statement_span = function
-  | Return (_, s) | Block (_, s) | Expression (_, s) -> s
+  | Return (_, s) | Block (_, s) | Expression (_, s) | Defer (_, s) -> s
   | Define d -> d.binding_span
   | Nested_function f -> f.span
   | Assign a -> a.assignment_span
@@ -102,7 +102,7 @@ and statement_writes name = function
       target_writes assignment.tuple_targets || expression_writes name assignment.tuple_value
   | Return (value, _) -> Option.fold ~none:false ~some:(expression_writes name) value
   | Expression (value, _) -> expression_writes name value
-  | Block (body, _) -> statements_write name body
+  | Block (body, _) | Defer (body, _) -> statements_write name body
   | Define declaration ->
       Option.fold ~none:false ~some:(expression_writes name) declaration.binding_initializer
   | Define_pattern declaration -> expression_writes name declaration.pattern_initializer
@@ -165,7 +165,7 @@ and statement_uses_views = function
   | Assign_tuple assignment -> expression_uses_views assignment.tuple_value
   | Return (value, _) -> Option.fold ~none:false ~some:expression_uses_views value
   | Expression (value, _) -> expression_uses_views value
-  | Block (body, _) -> statements_use_views body
+  | Block (body, _) | Defer (body, _) -> statements_use_views body
   | Define declaration ->
       Option.fold ~none:false ~some:expression_uses_views declaration.binding_initializer
   | Define_pattern declaration -> expression_uses_views declaration.pattern_initializer
@@ -202,3 +202,34 @@ and expression_uses_views expression =
   | Loop_expression loop -> statements_use_views loop.loop_body
   | Integer _ | Float _ | Boolean _ | Character _ | Format_string _ | Name _ | Float_constant _ ->
       false
+
+(* The first [return], [break] or [continue] in [body] that leaves it. A deferred block runs at
+   scope exit, so it cannot change where the scope exits to; loops inside it are its own. *)
+let defer_escape body =
+  let rec statement ~labels ~inside = function
+    | Return (_, span) -> Some (span, "return")
+    | Break transfer -> (
+        match transfer.break_label with
+        | None -> if inside then None else Some (transfer.break_span, "break")
+        | Some (name, _) ->
+            if List.mem name labels then None else Some (transfer.break_span, "break"))
+    | Continue transfer -> (
+        match transfer.continue_label with
+        | None -> if inside then None else Some (transfer.continue_span, "continue")
+        | Some (name, _) ->
+            if List.mem name labels then None else Some (transfer.continue_span, "continue"))
+    | Block (inner, _) | Defer (inner, _) -> first ~labels ~inside inner
+    | If_statement conditional ->
+        List.find_map
+          (fun branch -> first ~labels ~inside branch.branch_body)
+          conditional.conditional_branches
+    | Loop_statement loop ->
+        let labels =
+          match loop.loop_label with Some (name, _) -> name :: labels | None -> labels
+        in
+        first ~labels ~inside:true loop.loop_body
+    | _ -> None
+  and first ~labels ~inside statements =
+    List.find_map (statement ~labels ~inside) statements
+  in
+  first ~labels:[] ~inside:false body

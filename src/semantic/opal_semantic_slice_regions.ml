@@ -566,7 +566,7 @@ let analyze_function
     current := after
   and walk_statement ~final depth statement =
     match statement with
-    | Typed_block (body, _) -> walk_statements ~final (depth + 1) body
+    | Typed_block (body, _) | Typed_defer (body, _) -> walk_statements ~final (depth + 1) body
     | Typed_return (value, span) ->
         Option.iter
           (fun v ->

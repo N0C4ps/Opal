@@ -1,0 +1,8 @@
+S0090_return_in_defer.op:3:9: error[S0090]: 'return' cannot leave a 'defer' block
+  --> S0090_return_in_defer.op:3:9
+   |
+3 |         return 1
+   |         ^^^^^^^^
+  = note: a deferred block runs when its scope ends and cannot change how it ends
+opc: 1 error, 0 warnings
+exit: 1

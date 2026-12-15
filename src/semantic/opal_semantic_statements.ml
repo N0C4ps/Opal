@@ -151,6 +151,15 @@ let install (ctx : Opal_semantic_context.t) =
             "unreachable statement after an unconditional return";
         match statement with
         | Nested_function _ -> ()
+        | Defer (body, span) ->
+            (match Opal_semantic_syntax.defer_escape body with
+            | Some (escape_span, keyword) ->
+                report ~code:"S0090" ~span:escape_span
+                  ~notes:[ "a deferred block runs when its scope ends and cannot change how it ends" ]
+                  (Printf.sprintf "'%s' cannot leave a 'defer' block" keyword)
+            | None -> ());
+            ignore span;
+            ignore (statements info (Hashtbl.copy environment) false body)
         | Return (value, span) ->
             (match value with
             | None ->

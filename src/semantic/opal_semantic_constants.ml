@@ -116,6 +116,7 @@ let compile_time_argument (ctx : Opal_semantic_context.t) =
     | Nested_function _ -> true
     | Return (value, _) -> Option.fold ~none:true ~some:(compile_time_argument environment) value
     | Block (body, _) -> List.for_all (compile_time_statement environment) body
+    | Defer _ -> false
     | Define declaration ->
         Option.fold ~none:true
           ~some:(compile_time_argument environment)
@@ -184,7 +185,7 @@ let expand_known_constants (ctx : Opal_semantic_context.t) =
             }
       | expr -> expr
     and aux_statement seen = function
-      | Nested_function _ as statement -> statement
+      | (Nested_function _ | Defer _) as statement -> statement
       | Return (value, span) -> Return (Option.map (aux seen) value, span)
       | Expression (value, span) -> Expression (aux seen value, span)
       | Block (body, span) -> Block (List.map (aux_statement seen) body, span)

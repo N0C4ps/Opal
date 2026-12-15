@@ -1,0 +1,10 @@
+fn termina(): i32 {
+    defer {
+        return 1
+    }
+    return 2
+}
+
+fn! main(): u8 {
+    return 0
+}

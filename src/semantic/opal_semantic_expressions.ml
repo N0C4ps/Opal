@@ -661,7 +661,7 @@ let install (ctx : Opal_semantic_context.t) =
                       | None -> [])
                     @ referenced_locals assignment.place_value
                 | Assign_tuple assignment -> referenced_locals assignment.tuple_value
-                | Block (body, _) | Loop_statement { loop_body = body; _ } ->
+                | Block (body, _) | Defer (body, _) | Loop_statement { loop_body = body; _ } ->
                     List.concat_map referenced_statement body
                 | If_statement conditional ->
                     List.concat_map

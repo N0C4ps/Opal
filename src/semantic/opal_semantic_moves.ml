@@ -251,7 +251,7 @@ let analyze_function ~(category : value_type -> category)
     state := join frame.breaks (if infinite then None else after_head)
   and walk_statements statements = List.iter walk_statement statements
   and walk_statement = function
-    | Typed_block (body, _) -> walk_statements body
+    | Typed_block (body, _) | Typed_defer (body, _) -> walk_statements body
     | Typed_return (value, span) ->
         Option.iter (walk ~consume:true) value;
         check_linear_exit span;

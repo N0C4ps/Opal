@@ -428,6 +428,7 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
         | Continue transfer :: _ ->
             raise (Compile_time_continue (Option.map fst transfer.continue_label))
         | Nested_function _ :: rest -> evaluate_statement_sequence local_values rest
+        | Defer _ :: _ -> None
       and evaluate_loop local_values loop =
         let own_label = Option.map fst loop.loop_label in
         let catches label = label = None || label = own_label in

@@ -1,0 +1,41 @@
+// `defer` runs a statement or block when its scope ends, whichever way the scope ends:
+// falling off the end, `return`, `break` or `continue`. Deferred blocks run last-in, first-out.
+fn push(mut log: i32, digit: i32) {
+    log = log * 10 + digit
+}
+
+fn work(mut log: i32, early: bool): i32 {
+    defer push(mut log, 1)
+    defer {
+        push(mut log, 2)
+        push(mut log, 3)
+    }
+    if early {
+        return 100
+    }
+    push(mut log, 9)
+    return 200
+}
+
+fn! main(): u8 {
+    var early: i32 = 0
+    var late: i32 = 0
+    val first = work(mut early, true)
+    val second = work(mut late, false)
+
+    // A defer in a loop body runs at the end of every iteration, `continue` included.
+    var loops: i32 = 0
+    for i in 0..3 {
+        defer push(mut loops, 7)
+        if i == 1 {
+            continue
+        }
+        push(mut loops, i)
+    }
+
+    var checks: u8 = 0
+    if first == 100 and early == 231 { checks += 1 }
+    if second == 200 and late == 9231 { checks += 1 }
+    if loops == 7727 { checks += 1 }
+    return checks
+}
