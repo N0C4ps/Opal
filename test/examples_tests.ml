@@ -26,6 +26,9 @@ let expected =
     ("views.op", 4);
   ]
 
+(* A trap exits with 123 on Linux and Windows and with 103 on macOS. *)
+let is_trap code = code = 123 || code = 103
+
 let run opc file =
   let null = Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0 in
   let pid = Unix.create_process opc [| opc; "run"; file |] null null null in
@@ -48,11 +51,11 @@ let () =
           Printf.printf "example %s is not registered in examples_tests.ml\n" file
       | Some code ->
           let got = run opc (Filename.concat directory file) in
-          if got <> code then begin
+          if got <> code && not (is_trap code && is_trap got) then begin
             incr failures;
             Printf.printf "example %s exited %d, expected %d\n" file got code
           end);
-  (* Runaway recursion must hit the stack guard, which traps with status 123. *)
+  (* Runaway recursion must hit the stack guard, which traps with status 123 (103 on macOS). *)
   let runaway = Filename.temp_file "opal-runaway-" ".op" in
   let oc = open_out runaway in
   output_string oc
@@ -61,9 +64,9 @@ let () =
   close_out oc;
   let got = run opc runaway in
   Sys.remove runaway;
-  if got <> 123 then begin
+  if not (is_trap got) then begin
     incr failures;
-    Printf.printf "runaway recursion exited %d, expected the stack guard trap (123)\n" got
+    Printf.printf "runaway recursion exited %d, expected the stack guard trap (123 or 103)\n" got
   end;
   if !failures > 0 then exit 1;
   print_endline "examples tests passed"
