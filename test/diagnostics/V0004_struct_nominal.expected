@@ -1,0 +1,7 @@
+V0004_struct_nominal.op:5:5: error[V0004]: initializer for 'p': incompatible types Outro and Ponto
+  --> V0004_struct_nominal.op:5:5
+   |
+5 |     val p: Ponto = Outro { x: 1, y: 2 }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+opc: 1 error, 0 warnings
+exit: 1

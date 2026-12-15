@@ -1,5 +1,6 @@
 let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
   let rec value_type = function
+    | Opal_ast.Named name -> invalid_arg ("nominal type reached lowering: " ^ name)
     | Opal_ast.Signed width -> Opal_ir.Signed width
     | Opal_ast.Unsigned width -> Opal_ir.Unsigned width
     | Opal_ast.Isize -> Opal_ir.Isize

@@ -7,6 +7,7 @@ let rec supports_equality = function
   | Opal_ast.Tuple elements -> List.for_all supports_equality elements
   | Opal_ast.Array (_, element) | Opal_ast.Slice (_, element) -> supports_equality element
   | Opal_ast.Void | Opal_ast.Str -> true
+  | Opal_ast.Named _ as named -> supports_equality (Opal_nominal.expand named)
   | typ ->
       Opal_semantic_type_rules.(is_integer typ || is_float typ)
       || typ = Opal_ast.Bool || typ = Opal_ast.Char

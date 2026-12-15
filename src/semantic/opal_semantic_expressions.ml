@@ -23,6 +23,7 @@ let install (ctx : Opal_semantic_context.t) =
     constant_references;
     conversion_constant_references;
     debug_print_calls;
+    inferred_literals;
     conversions;
     all_locals;
     captured_parent_ids;
@@ -276,6 +277,28 @@ let install (ctx : Opal_semantic_context.t) =
                        index)
                     ~notes:[ "add a type annotation to the value" ];
                   Opal_types.Variable (fresh ())))
+      | Field_access (inner, field, span) -> (
+          let actual = expression caller environment inner in
+          match Opal_types.resolve actual with
+          | Some (Named name) when Opal_nominal.find_struct name <> None -> (
+              let fields = Option.get (Opal_nominal.find_struct name) in
+              match Opal_nominal.field_index fields field with
+              | Some (_, typ) -> Opal_types.normalize (Opal_types.Primitive typ)
+              | None ->
+                  report ~code:"S0108" ~span
+                    (Printf.sprintf "struct '%s' has no field '%s'" name field);
+                  Opal_types.Variable (fresh ()))
+          | Some typ ->
+              report ~code:"S0054" ~span
+                (Printf.sprintf "'.%s' needs a struct, but the value has type %s" field
+                   (Opal_integer.type_to_string typ));
+              Opal_types.Variable (fresh ())
+          | None ->
+              report ~code:"S0055" ~span
+                (Printf.sprintf "cannot access '.%s' on a value whose type is not known yet" field)
+                ~notes:[ "add a type annotation to the value" ];
+              Opal_types.Variable (fresh ()))
+      | Struct_literal literal -> struct_literal caller environment literal
       | Array_expression (elements, _) ->
           let element = Opal_types.Variable (fresh ()) in
           List.iter
@@ -894,7 +917,7 @@ let install (ctx : Opal_semantic_context.t) =
                   let read =
                     List.concat_map
                       (function
-                        | Step_index e -> referenced_locals e | Step_field _ | Step_deref -> [])
+                        | Step_index e -> referenced_locals e | Step_field _ | Step_name _ | Step_deref -> [])
                       path
                   in
                   List.iteri
@@ -952,5 +975,55 @@ let install (ctx : Opal_semantic_context.t) =
     in
     Expression_table.replace expression_types expr inferred;
     inferred
+  (* [Name { field: value, ... }]: every field exactly once, each of the declared type. *)
+  and struct_literal caller environment (literal : Opal_ast.struct_literal) =
+    let span = literal.literal_span in
+    match literal.literal_type with
+    | None ->
+        List.iter
+          (fun (_, value, _) -> ignore (expression caller environment value))
+          literal.literal_fields;
+        let variable = Opal_types.Variable (fresh ()) in
+        inferred_literals := (variable, literal) :: !inferred_literals;
+        variable
+    | Some name -> (
+        match Opal_nominal.find_struct name with
+        | None ->
+            report ~code:"S0107" ~span (Printf.sprintf "'%s' is not a struct" name);
+            List.iter
+              (fun (_, value, _) -> ignore (expression caller environment value))
+              literal.literal_fields;
+            Opal_types.Variable (fresh ())
+        | Some fields ->
+            let seen = Hashtbl.create 8 in
+            List.iter
+              (fun (field, value, field_span) ->
+                let actual = expression caller environment value in
+                if Hashtbl.mem seen field then
+                  report ~code:"S0109" ~span:field_span
+                    (Printf.sprintf "field '%s' is given twice" field)
+                else Hashtbl.add seen field ();
+                match Opal_nominal.field_index fields field with
+                | None ->
+                    report ~code:"S0108" ~span:field_span
+                      (Printf.sprintf "struct '%s' has no field '%s'" name field)
+                | Some (_, typ) ->
+                    constrain ~code:"S0112" (expression_span value)
+                      (Printf.sprintf "field '%s'" field)
+                      actual
+                      (Opal_types.normalize (Opal_types.Primitive typ)))
+              literal.literal_fields;
+            let missing =
+              List.filter
+                (fun (f : Opal_nominal.field) ->
+                  (not (Hashtbl.mem seen f.field_name)) && f.field_default = None)
+                fields
+            in
+            if missing <> [] then
+              report ~code:"S0110" ~span
+                (Printf.sprintf "struct '%s' needs %s" name
+                   (String.concat ", "
+                      (List.map (fun (f : Opal_nominal.field) -> "'" ^ f.field_name ^ "'") missing)));
+            Opal_types.Primitive (Named name))
   in
   ctx.expression_hook := expression

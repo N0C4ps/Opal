@@ -13,7 +13,8 @@ let compare_diagnostic a b =
   | Some _, None -> 1
 
 let analyze ?category ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted)
-    ?(constants = []) (program : Opal_ast.program) =
+    ?(constants = []) ?(types = []) (program : Opal_ast.program) =
+  Opal_nominal.install types;
   let program, constants, length_errors = Opal_semantic_array_lengths.resolve ~constants program in
   Opal_semantic_defer.seen := false;
   let ctx = Opal_semantic_context.create ~pointer_bits ~target ~constants program in
@@ -23,8 +24,10 @@ let analyze ?category ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hos
   Opal_semantic_loops.install ctx;
   Opal_semantic_statements.install ctx;
   Opal_semantic_declarations.check ctx;
+  Opal_semantic_types.check ctx types;
   Opal_semantic_constants.declare_globals ctx;
   Opal_semantic_functions.check ctx;
+  Opal_semantic_types.resolve_inferred ctx;
   Opal_semantic_functions.check_unevaluated_constants ctx;
   Opal_semantic_usage.warn_unused ctx;
   Opal_semantic_literals.infer_defaults ctx;

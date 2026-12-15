@@ -15,12 +15,14 @@ let expression_span = function
   | Mut_argument (_, span)
   | Tuple_expression (_, span)
   | Tuple_access (_, _, span)
+  | Field_access (_, _, span)
   | Array_expression (_, span)
   | Array_repeat (_, _, span)
   | Index (_, _, span)
   | Array_length (_, span)
   | Slice_expression { span; _ }
   | View_expression { span; _ }
+  | Struct_literal { literal_span = span; _ }
   | Deref (_, span)
   | Move_expression (_, span) ->
       span
@@ -49,6 +51,10 @@ let rec place_path = function
       Option.map
         (fun (name, span, path) -> (name, span, path @ [ Step_field index ]))
         (place_path inner)
+  | Field_access (inner, field, _) ->
+      Option.map
+        (fun (name, span, path) -> (name, span, path @ [ Step_name field ]))
+        (place_path inner)
   | Index (inner, position, _) ->
       Option.map
         (fun (name, span, path) -> (name, span, path @ [ Step_index position ]))
@@ -68,6 +74,7 @@ let rec steps_overlap first second =
   match (first, second) with
   | [], _ | _, [] -> true
   | Step_field a :: rest_a, Step_field b :: rest_b -> a = b && steps_overlap rest_a rest_b
+  | Step_name a :: rest_a, Step_name b :: rest_b -> a = b && steps_overlap rest_a rest_b
   | Step_index a :: rest_a, Step_index b :: rest_b -> (
       match (constant_index a, constant_index b) with
       | Some x, Some y -> x = y && steps_overlap rest_a rest_b
@@ -136,6 +143,7 @@ and expression_writes name expression =
   | Convert (_, inner, _, _)
   | Mut_argument (inner, _)
   | Tuple_access (inner, _, _)
+  | Field_access (inner, _, _)
   | Deref (inner, _)
   | Move_expression (inner, _)
   | View_expression { operand = inner; _ }
@@ -143,6 +151,8 @@ and expression_writes name expression =
       again inner
   | Binary node -> again node.left || again node.right
   | Tuple_expression (elements, _) | Array_expression (elements, _) -> List.exists again elements
+  | Struct_literal { literal_fields; _ } ->
+      List.exists (fun (_, value, _) -> again value) literal_fields
   | Array_repeat (value, count, _) -> again value || again count
   | Index (array, position, _) -> again array || again position
   | Slice_expression { base; lower; upper; _ } ->
@@ -192,10 +202,13 @@ and expression_uses_views expression =
   | Unary (_, inner, _)
   | Convert (_, inner, _, _)
   | Tuple_access (inner, _, _)
+  | Field_access (inner, _, _)
   | Array_length (inner, _) ->
       again inner
   | Binary node -> again node.left || again node.right
   | Tuple_expression (elements, _) | Array_expression (elements, _) -> List.exists again elements
+  | Struct_literal { literal_fields; _ } ->
+      List.exists (fun (_, value, _) -> again value) literal_fields
   | Array_repeat (value, count, _) -> again value || again count
   | Index (array, position, _) -> again array || again position
   | If_expression conditional -> conditional_uses_views conditional

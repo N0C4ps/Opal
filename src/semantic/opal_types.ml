@@ -45,6 +45,11 @@ let rec normalize = function
   | Primitive (Opal_ast.View (m, target)) -> View_term (m, normalize (Primitive target))
   | Primitive (Opal_ast.Mmio (m, target)) -> Mmio_term (m, normalize (Primitive target))
   | Primitive (Opal_ast.Raw_pointer (m, target)) -> Raw_term (m, normalize (Primitive target))
+  | Primitive (Opal_ast.Named _ as named) -> (
+      (* An alias is the type it stands for; a struct stays nominal. *)
+      match Opal_nominal.unalias named with
+      | Opal_ast.Named _ as same -> Primitive same
+      | other -> normalize (Primitive other))
   | term -> term
 
 let rec resolve term =
@@ -173,6 +178,16 @@ let place_access ~root_mutable root path =
             match tuple_elements term with
             | Some elements when index < List.length elements ->
                 walk (List.nth elements index) rest access
+            | _ -> access)
+        | Opal_ast.Step_name field -> (
+            match resolve term with
+            | Some (Opal_ast.Named name) -> (
+                match Opal_nominal.find_struct name with
+                | Some fields -> (
+                    match Opal_nominal.field_index fields field with
+                    | Some (_, typ) -> walk (normalize (Primitive typ)) rest access
+                    | None -> access)
+                | None -> access)
             | _ -> access)
         | Opal_ast.Step_index _ -> (
             match (slice_parts term, array_parts term) with

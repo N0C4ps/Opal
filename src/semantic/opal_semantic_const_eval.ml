@@ -116,7 +116,7 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                   (fold_integer_constant
                      (Binary { left; operator; right = rhs; operator_span = span; span }))
             | _, None -> None)
-        | Step_deref :: _ -> None
+        | (Step_deref | Step_name _) :: _ -> None
         | Step_field index :: rest -> (
             match current with
             | Some (Tuple_expression (elements, tuple_span)) when index < List.length elements ->

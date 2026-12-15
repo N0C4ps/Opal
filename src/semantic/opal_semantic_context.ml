@@ -111,6 +111,8 @@ type t = {
   constant_references : expression Expression_table.t;
   conversion_constant_references : expression Expression_table.t;
   debug_print_calls : (string * expression list * Opal_debug_format.piece list) Expression_table.t;
+  (* [.{ ... }] literals whose struct comes from the context, with the type they were given. *)
+  inferred_literals : (Opal_types.term * Opal_ast.struct_literal) list ref;
   conversions :
     (conversion_policy * Opal_types.term * expression * value_type * Opal_span.t) list ref;
   all_locals : local_info list ref;
@@ -216,6 +218,7 @@ let create ~pointer_bits ~target ~constants (program : Opal_ast.program) =
   let constant_references = Expression_table.create 32 in
   let conversion_constant_references = Expression_table.create 32 in
   let debug_print_calls = Expression_table.create 16 in
+  let inferred_literals = ref [] in
   let conversions = ref [] in
   let all_locals = ref [] in
   let assignment_targets = Hashtbl.create 32 in
@@ -290,6 +293,7 @@ let create ~pointer_bits ~target ~constants (program : Opal_ast.program) =
     constant_references;
     conversion_constant_references;
     debug_print_calls;
+    inferred_literals;
     conversions;
     all_locals;
     assignment_targets;

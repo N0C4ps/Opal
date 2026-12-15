@@ -3,6 +3,7 @@ open Opal_ast
 
 type result = {
   program : Opal_ast.program;
+  types : Opal_nominal.declaration list;
   constants : Opal_ast.binding_decl list;
   diagnostics : Opal_diagnostic.t list;
 }
@@ -44,6 +45,7 @@ let parse (tokens : Opal_token.t list) =
     raise (Parse_error (Opal_diagnostic.error ~code ~span message))
   in
   let fail ?(code = "P0001") message = fail_at ~code (current ()).span message in
+  let accept_word w = if kind () = Word w then (ignore (take ()); true) else false in
   let accept_symbol s = if kind () = Symbol s then Some (take ()) else None in
   let parse_conditional_ref : (unit -> Opal_ast.conditional) ref = ref (fun () -> assert false) in
   let parse_loop_ref : ((string * Opal_span.t) option -> Opal_ast.loop) ref =
@@ -108,6 +110,10 @@ let parse (tokens : Opal_token.t list) =
       "Region";
       "str";
       "extern";
+      "type";
+      "struct";
+      "enum";
+      "priv";
       "mmio";
       "raw_ptr";
       "repeat";
@@ -140,6 +146,9 @@ let parse (tokens : Opal_token.t list) =
     | { kind = Word "void"; _ } -> Void
     | { kind = Word "Region"; _ } -> Region
     | { kind = Word "str"; _ } -> Str
+    | { kind = Word name; _ }
+      when (not (List.mem name reserved)) && name <> "" && name.[0] >= 'A' && name.[0] <= 'Z' ->
+        Named name
     | { kind = Word "mut"; _ } when kind () = Word "mmio" ->
         ignore (take ());
         Mmio (true, value_type ())
@@ -417,6 +426,9 @@ let parse (tokens : Opal_token.t list) =
     | Word "or" -> Some (Logical_or, 20)
     | _ -> None
   in
+  (* True inside the condition of [if]/[while]/[for]: [Name {] there opens the body, so a struct
+     literal needs parentheses. *)
+  let no_struct_literal = ref false in
   let rec parse_expression minimum =
     let left = parse_prefix () in
     parse_tail left minimum
@@ -458,6 +470,12 @@ let parse (tokens : Opal_token.t list) =
         ignore (take ());
         let property = take () in
         parse_postfix (Array_length (expression, cover (expression_span expression) property.span))
+    | Symbol ".", Word name when not (List.mem name reserved) ->
+        (* [p.x]: a struct field, resolved by the semantic phase once the type is known. *)
+        ignore (take ());
+        let property = take () in
+        parse_postfix
+          (Field_access (expression, name, cover (expression_span expression) property.span))
     | Symbol ".*", _ ->
         let star = take () in
         parse_postfix (Deref (expression, cover (expression_span expression) star.span))
@@ -488,6 +506,35 @@ let parse (tokens : Opal_token.t list) =
             parse_postfix
               (Index (expression, position, cover (expression_span expression) close.span))
     | _ -> expression
+  (* [Name { x: 1, y }] or [.{ x: 1 }], with [{] as the current token. Parentheses, call arguments
+     and brackets allow it again inside a condition. *)
+  and struct_literal type_name start =
+    let saved = !no_struct_literal in
+    no_struct_literal := false;
+    ignore (expect_symbol "{");
+    let rec fields acc =
+      match kind () with
+      | Symbol "}" -> List.rev acc
+      | Eof -> fail ~code:"P0005" "expected '}' before end of file"
+      | _ -> (
+          let name_token = current () in
+          let name = identifier () in
+          let field =
+            if accept_symbol ":" <> None then (name, parse_expression 0, name_token.span)
+            else (name, Name (name, name_token.span), name_token.span)
+          in
+          match kind () with
+          | Symbol "," ->
+              ignore (take ());
+              fields (field :: acc)
+          | Symbol "}" -> List.rev (field :: acc)
+          | _ -> fail ~code:"P0090" "expected ',' or '}' in a struct literal")
+    in
+    let literal_fields = fields [] in
+    let close = expect_symbol "}" in
+    no_struct_literal := saved;
+    Struct_literal
+      { literal_type = type_name; literal_fields; literal_span = cover start close.span }
   and parse_primary () =
     match take () with
     | { kind = Symbol "-"; span } ->
@@ -512,6 +559,8 @@ let parse (tokens : Opal_token.t list) =
         if kind () = Symbol ")" then
           fail_at ~code:"P0070" span
             "'()' is not a value; the unit type is 'void' and tuples need at least two elements";
+        let saved_literals = !no_struct_literal in
+        no_struct_literal := false;
         let first = parse_expression 0 in
         match kind () with
         | Symbol "," ->
@@ -527,10 +576,13 @@ let parse (tokens : Opal_token.t list) =
             in
             let elements = rest [ first ] in
             let close = expect_symbol ")" in
+            no_struct_literal := saved_literals;
             Tuple_expression (elements, cover span close.span)
         | _ ->
             let close = expect_symbol ")" in
+            no_struct_literal := saved_literals;
             Grouped (first, cover span close.span))
+    | { kind = Symbol "."; span } when kind () = Symbol "{" -> struct_literal None span
     | { kind = Symbol "["; span } -> (
         if kind () = Symbol "]" then
           let close = take () in
@@ -654,9 +706,16 @@ let parse (tokens : Opal_token.t list) =
                 | Symbol ")" -> List.rev (arg :: acc)
                 | _ -> fail ~code:"P0013" "expected ',' or ')' after call argument")
           in
+          let saved_literals = !no_struct_literal in
+          no_struct_literal := false;
           let args = arguments [] in
+          no_struct_literal := saved_literals;
           let close = expect_symbol ")" in
           Call (name, args, cover span close.span)
+        else if
+          (not !no_struct_literal) && kind () = Symbol "{" && name <> "" && name.[0] >= 'A'
+          && name.[0] <= 'Z'
+        then struct_literal (Some name) span
         else Name (name, span)
     | token ->
         fail_at ~code:"P0014" token.span
@@ -744,6 +803,7 @@ let parse (tokens : Opal_token.t list) =
     | Call (_, _, s)
     | Tuple_expression (_, s)
     | Tuple_access (_, _, s)
+    | Field_access (_, _, s)
     | Array_expression (_, s)
     | Array_repeat (_, _, s)
     | Index (_, _, s)
@@ -752,6 +812,7 @@ let parse (tokens : Opal_token.t list) =
         s
     | Slice_expression { span; _ } -> span
     | View_expression { span; _ } -> span
+    | Struct_literal { literal_span; _ } -> literal_span
     | Deref (_, s) | Move_expression (_, s) -> s
     | If_expression conditional -> conditional.conditional_span
     | Loop_expression loop -> loop.loop_span
@@ -783,10 +844,13 @@ let parse (tokens : Opal_token.t list) =
         | Call (_, arguments, _) -> List.iter validate_regions arguments
         | Tuple_expression (elements, _) -> List.iter validate_regions elements
         | Tuple_access (inner, _, _)
+        | Field_access (inner, _, _)
         | Array_length (inner, _)
         | Deref (inner, _)
         | Move_expression (inner, _) ->
             collect inner
+        | Struct_literal { literal_fields; _ } ->
+            List.iter (fun (_, value, _) -> validate_regions value) literal_fields
         | View_expression { operand; _ } -> collect operand
         | Array_expression (elements, _) -> List.iter validate_regions elements
         | Array_repeat (value, count, _) ->
@@ -1094,13 +1158,17 @@ let parse (tokens : Opal_token.t list) =
         in
         let rec rooted_place = function
           | Name (name, _) -> name <> "_"
-          | Tuple_access (inner, _, _) | Index (inner, _, _) | Deref (inner, _) ->
+          | Tuple_access (inner, _, _)
+          | Field_access (inner, _, _)
+          | Index (inner, _, _)
+          | Deref (inner, _) ->
               rooted_place inner
           | _ -> false
         in
         let rec target_of = function
           | Name ("_", span) -> Target_discard span
-          | (Name _ | Tuple_access _ | Index _ | Deref _) as place when rooted_place place ->
+          | (Name _ | Tuple_access _ | Field_access _ | Index _ | Deref _) as place
+            when rooted_place place ->
               Target_place place
           | Tuple_expression (elements, span) -> Target_tuple (List.map target_of elements, span)
           | other ->
@@ -1122,7 +1190,8 @@ let parse (tokens : Opal_token.t list) =
                 assignment_value = rhs;
                 assignment_span = cover name_span (expression_span rhs);
               }
-        | (Tuple_access _ | Index _ | Deref _) when assignment_follows () && rooted_place value ->
+        | (Tuple_access _ | Field_access _ | Index _ | Deref _)
+          when assignment_follows () && rooted_place value ->
             let operator = take_operator () in
             let rhs = expression () in
             if kind () = Symbol "=" then
@@ -1171,6 +1240,13 @@ let parse (tokens : Opal_token.t list) =
           (Printf.sprintf "expected a declaration, assignment, return, or nested block, found %s"
              (Opal_token.describe (kind ())))
   in
+  let condition_expression () =
+    let saved = !no_struct_literal in
+    no_struct_literal := true;
+    let value = try expression () with e -> no_struct_literal := saved; raise e in
+    no_struct_literal := saved;
+    value
+  in
   let parse_conditional () =
     let first = take () in
     let parse_branch start branch_condition =
@@ -1204,7 +1280,7 @@ let parse (tokens : Opal_token.t list) =
         close_span )
     in
     if first.kind <> Word "if" then fail_at ~code:"P0050" first.span "expected 'if'";
-    let first_condition = expression () in
+    let first_condition = condition_expression () in
     let first_branch, first_close = parse_branch first.span (Some first_condition) in
     let rec remaining branches last_span =
       match kind () with
@@ -1213,7 +1289,7 @@ let parse (tokens : Opal_token.t list) =
           match kind () with
           | Word "if" ->
               let if_token = take () in
-              let condition = expression () in
+              let condition = condition_expression () in
               let branch, close_span = parse_branch if_token.span (Some condition) in
               remaining (branch :: branches) close_span
           | Symbol "{" ->
@@ -1233,14 +1309,14 @@ let parse (tokens : Opal_token.t list) =
     let loop_kind =
       match keyword.kind with
       | Word "loop" -> Infinite_loop
-      | Word "while" -> While_loop (expression ())
+      | Word "while" -> While_loop (condition_expression ())
       | Word "for" -> (
           let item_token = current () in
           let item_name = identifier () in
           (match take () with
           | { kind = Word "in"; _ } -> ()
           | token -> fail_at ~code:"P0062" token.span "expected 'in' after for-loop item");
-          let start_value = expression () in
+          let start_value = condition_expression () in
           (match kind () with Symbol (".." | "..=") -> None | _ -> Some start_value) |> function
           | Some array ->
               (* [for item in array]: an index loop that binds [item] from [array[index]]. A
@@ -1248,7 +1324,10 @@ let parse (tokens : Opal_token.t list) =
               let item_span = item_token.span in
               let rec is_place = function
                 | Name _ -> true
-                | Tuple_access (inner, _, _) | Index (inner, _, _) | Deref (inner, _) ->
+                | Tuple_access (inner, _, _)
+                | Field_access (inner, _, _)
+                | Index (inner, _, _)
+                | Deref (inner, _) ->
                     is_place inner
                 | _ -> false
               in
@@ -1301,11 +1380,11 @@ let parse (tokens : Opal_token.t list) =
                     ignore (take ());
                     true
               in
-              let end_value = expression () in
+              let end_value = condition_expression () in
               let step_value =
                 if kind () = Word "step" then (
                   ignore (take ());
-                  Some (expression ()))
+                  Some (condition_expression ()))
                 else None
               in
               For_loop
@@ -1459,15 +1538,63 @@ let parse (tokens : Opal_token.t list) =
   in
   function_decl_ref := function_decl;
   let synchronize () =
-    while kind () <> Eof && kind () <> Word "fn" && kind () <> Word "const" do
+    while
+      kind () <> Eof
+      && kind () <> Word "fn"
+      && kind () <> Word "const"
+      && kind () <> Word "type"
+      && kind () <> Word "struct"
+    do
       ignore (take ())
     done
+  in
+  let types = ref [] in
+  let type_declaration () =
+    let keyword = take () in
+    let name_token = current () in
+    let name = identifier () in
+    if keyword.kind = Word "type" then begin
+      ignore (expect_symbol "=");
+      let target = value_type () in
+      types :=
+        Opal_nominal.Alias { name; target; span = cover keyword.span name_token.span } :: !types
+    end
+    else begin
+      ignore (expect_symbol "{");
+      let rec fields acc =
+        match kind () with
+        | Symbol "}" -> List.rev acc
+        | Eof -> fail ~code:"P0005" "expected '}' before end of file"
+        | _ ->
+            let field_private = accept_word "priv" in
+            let field_token = current () in
+            let field_name = identifier () in
+            ignore (expect_symbol ":");
+            let field_type = value_type () in
+            let field_default =
+              if accept_symbol "=" <> None then Some (parse_expression 0) else None
+            in
+            let field =
+              { Opal_nominal.field_name; field_type; field_default; field_private;
+                field_span = field_token.span }
+            in
+            (match kind () with
+            | Symbol "," -> ignore (take ())
+            | Symbol "}" -> ()
+            | _ -> fail ~code:"P0092" "expected ',' or '}' after a struct field");
+            fields (field :: acc)
+      in
+      let fields = fields [] in
+      let close = expect_symbol "}" in
+      types := Opal_nominal.Struct { name; fields; span = cover keyword.span close.span } :: !types
+    end
   in
   let rec declarations docs acc constants =
     match kind () with
     | Eof ->
         {
           program = List.rev acc;
+          types = List.rev !types;
           constants = List.rev constants;
           diagnostics = List.rev !diagnostics;
         }
@@ -1495,6 +1622,14 @@ let parse (tokens : Opal_token.t list) =
             fail_at ~code:"P0082" extern_token.span "'extern \"C\"' must be followed by 'fn!'";
           let f = function_decl ~extern_abi:abi [] (List.rev docs) in
           declarations [] (f :: acc) constants
+        with Parse_error d ->
+          diagnostics := d :: !diagnostics;
+          synchronize ();
+          declarations [] acc constants)
+    | Word ("type" | "struct") -> (
+        try
+          type_declaration ();
+          declarations [] acc constants
         with Parse_error d ->
           diagnostics := d :: !diagnostics;
           synchronize ();

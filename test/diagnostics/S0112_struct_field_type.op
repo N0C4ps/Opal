@@ -1,0 +1,6 @@
+struct Ponto { x: i32, y: i32 }
+
+fn! main(): u8 {
+    val p = Ponto { x: true, y: 2 }
+    return p.y wrap to u8
+}

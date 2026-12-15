@@ -1,0 +1,7 @@
+S0112_struct_field_type.op:4:24: error[S0112]: field 'x': incompatible types bool and i32
+  --> S0112_struct_field_type.op:4:24
+   |
+4 |     val p = Ponto { x: true, y: 2 }
+   |                        ^^^^
+opc: 1 error, 0 warnings
+exit: 1

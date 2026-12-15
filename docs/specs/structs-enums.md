@@ -1,6 +1,6 @@
 # Tipos compostos nominais da Opal (v1): `struct`, `enum` e `type`
 
-**Status:** especificada, nada implementada ainda. Esta é a versão 1 de três:
+**Status:** etapa A implementada (ver "Estado da implementação" no fim). Esta é a versão 1 de três:
 
 1. **Structs e enums** (este documento): dados e métodos iniciais.
 2. Métodos, polimorfismo e formalização: não anula que os métodos já existem na versão 1.
@@ -140,7 +140,34 @@ D. Desestruturação de struct.
 E. `enum` simples, depois tipo soma, `.Variante`, igualdade e nicho; `match` e `is`.
 F. Recursão válida (`view` em variante, índices em `Region`) e `@repr_c`.
 
-## 8. Dúvidas
+## 8. Abrir um enum: `match` e `is`
 
-- **Ambiguidade de `{`:** em `if a == Nome { ... }` o parser não distingue o literal do bloco. Proposta: dentro da condição de `if`/`while`/`for`, o literal de struct exige parênteses.
-- **`mut self`:** os parâmetros mutáveis atuais são escritos `d: mut []i32`; o receptor usa o prefixo (`mut self`), como na spec. Implemento como está na spec.
+**Literal de struct em condição:** dentro da condição de `if`, `else if`, `while` e `for`, o literal exige parênteses: `if a == (Nome { x: 1, y: 2 }) { ... }`. O parser fica sem backtracking.
+
+**`match`** (comando, ou expressão com `give`), exaustivo:
+
+```
+val pontos: i32 = match evento {
+    .Pontuou(qtd) => { give qtd }
+    .FimDeJogo => { give 0 }
+}
+```
+
+- Braço de uma só expressão pode omitir `{ give ... }`: `.Pontuou(qtd) => qtd`, `.FimDeJogo => 0`. Bloco com várias linhas usa `give valor` (ou `return` divergente).
+- Padrões: `.Sucesso(v)`, `.Par(a, b)`, `.Erro { codigo, detalhe }`, `.Erro { codigo, _ }` e `_` (as variantes restantes).
+- Faltou variante e não há `_`: erro de compilação.
+- Posse: `match e` lê, `match mut e` permite `.Pontuou(mut qtd) => { qtd += 10 }`, `match move e` consome (enum linear).
+
+**`is`** (um caso só): `if evento is .Pontuou(qtd) { ... }`. O nome nasce como `val` dentro do bloco, e também à direita de `and` na mesma condição: `if evento is .Pontuou(qtd) and qtd > 10 { ... }`. Mutação: `if mut evento is .Pontuou(mut qtd) { qtd += 5 }`.
+
+## 9. Dúvidas
+
+- `mut self`: os parâmetros mutáveis atuais são escritos `d: mut []i32`; o receptor usa o prefixo (`mut self`), como na spec. Implemento como está na spec.
+
+## 10. Estado da implementação
+
+**Etapa A (feita):** `type`, `struct` com campos, literal nominal, atalho de campo e `.{ ... }` inferido (o tipo vem de anotação, parâmetro, retorno ou campo pai), `p.x`, `p.a.b`, atribuição e `+=` em campos, igualdade derivada, posse herdada, structs em tuplas, arrays e parâmetros. Literal de struct em condição de `if`/`while`/`for` exige parênteses.
+
+- Internamente a semântica mantém o tipo nominal (`Named`); a AST tipada já o traz expandido para a tupla dos campos, então IR e backend não mudam e funcionam nos 6 alvos.
+- Diagnósticos: S0107 (não é struct), S0108 (campo inexistente), S0109 (campo repetido), S0110 (campo faltando), S0111 (`.{}` sem tipo), S0112 (tipo do campo), S0113 (tipo declarado duas vezes), S0114 (tipo desconhecido), S0115 (campo repetido na declaração), S0116 (tipo contém a si mesmo), S0117 (struct sem campos).
+- Fica para depois: reordenação de campos por padrão (hoje a ordem é a declarada, sem padding extra além do que o LLVM já faz), valores padrão e `priv` (etapa B), métodos (C), desestruturação (D), `enum`, `match` e `is` (E), `@repr_c` e recursão por `view`/índices (F).

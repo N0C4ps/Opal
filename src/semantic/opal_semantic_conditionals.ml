@@ -49,7 +49,7 @@ let install (ctx : Opal_semantic_context.t) =
       | Some Bool -> Some `Bool
       | Some Char -> Some `Char
       | Some Void -> Some `Void
-      | Some (Region | Str) -> None
+      | Some (Region | Str | Named _) -> None
       | Some (Tuple _ | Array _ | Slice _ | View _ | Mmio _ | Raw_pointer _ | Array_pending _) ->
           None
       | None -> None
@@ -358,6 +358,14 @@ let install (ctx : Opal_semantic_context.t) =
           | Mut_argument (e, _) -> "mut(" ^ expr_key e ^ ")"
           | Tuple_expression (es, _) -> "tuple(" ^ String.concat "," (List.map expr_key es) ^ ")"
           | Tuple_access (e, i, _) -> "element:" ^ string_of_int i ^ "(" ^ expr_key e ^ ")"
+          | Field_access (e, f, _) -> "field:" ^ f ^ "(" ^ expr_key e ^ ")"
+          | Struct_literal l ->
+              "struct:"
+              ^ Option.value ~default:"" l.literal_type
+              ^ "{"
+              ^ String.concat ","
+                  (List.map (fun (n, e, _) -> n ^ "=" ^ expr_key e) l.literal_fields)
+              ^ "}"
           | Array_expression (es, _) -> "array(" ^ String.concat "," (List.map expr_key es) ^ ")"
           | Array_repeat (e, n, _) -> "repeat(" ^ expr_key e ^ "," ^ expr_key n ^ ")"
           | Index (a, i, _) -> "index(" ^ expr_key a ^ "," ^ expr_key i ^ ")"

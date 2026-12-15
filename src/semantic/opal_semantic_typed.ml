@@ -2,6 +2,15 @@
 open Opal_ast
 open Opal_semantic_context
 
+(* Every type that leaves this module is structural: a struct is the tuple of its fields and an
+   alias is its target, so the passes after the semantic phase never see [Named]. *)
+module Opal_types = struct
+  include Opal_types
+
+  let resolve_nominal = resolve
+  let resolve term = Option.map Opal_nominal.expand (resolve term)
+end
+
 let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
   let {
     pointer_bits;
@@ -48,6 +57,15 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
            (Typed_tuple_element (current, index, element_type, span), element_type))
          (base, base_type) path)
   in
+  (* The struct a place expression has (aliases followed), with its fields. *)
+  let struct_fields_of expression =
+    match Expression_table.find_opt expression_types expression with
+    | Some term -> (
+        match Option.map Opal_nominal.unalias (Opal_types.resolve_nominal term) with
+        | Some (Named name) -> Opal_nominal.find_struct name
+        | _ -> None)
+    | None -> None
+  in
   let rec typed_expression expr =
     let typ =
       match Expression_table.find_opt expression_types expr with
@@ -87,6 +105,41 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     | Mut_argument (operand, _) -> typed_expression operand
     | Tuple_expression (elements, span) ->
         Typed_tuple (List.map typed_expression elements, typ, span)
+    | Field_access (inner, field, span) ->
+        let index =
+          match struct_fields_of inner with
+          | Some fields -> (
+              match Opal_nominal.field_index fields field with Some (i, _) -> i | None -> 0)
+          | None -> 0
+        in
+        Typed_tuple_element (typed_expression inner, index, typ, span)
+    | Struct_literal literal -> (
+        let named =
+          match literal.literal_type with
+          | Some name -> Some name
+          | None -> (
+              match Expression_table.find_opt expression_types expr with
+              | Some term -> (
+                  match Option.map Opal_nominal.unalias (Opal_types.resolve_nominal term) with
+                  | Some (Named name) -> Some name
+                  | _ -> None)
+              | None -> None)
+        in
+        match named with
+        | Some name ->
+            let fields = Option.value ~default:[] (Opal_nominal.find_struct name) in
+            let values =
+              List.map
+                (fun (f : Opal_nominal.field) ->
+                  match
+                    List.find_opt (fun (n, _, _) -> n = f.field_name) literal.literal_fields
+                  with
+                  | Some (_, value, _) -> typed_expression value
+                  | None -> invalid_arg "struct literal without a value for a field")
+                fields
+            in
+            Typed_tuple (values, typ, literal.literal_span)
+        | None -> invalid_arg "an inferred struct literal reached the typed AST")
     | Tuple_access (inner, index, span) ->
         Typed_tuple_element (typed_expression inner, index, typ, span)
     | Array_expression (elements, span) ->
@@ -296,12 +349,45 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
       typed_loop_result_type =
         Option.value ~default:Void (Opal_types.resolve metadata.semantic_type);
     }
-  and typed_steps steps =
+  and typed_steps ?root steps =
+    (* [current] is the nominal type the next step starts from, when it is known. *)
+    let current = ref (Option.map Opal_nominal.unalias root) in
     List.map
       (function
-        | Step_field index -> Typed_field index
-        | Step_index position -> Typed_element (typed_expression position)
-        | Step_deref -> Typed_deref_step)
+        | Step_field index ->
+            current :=
+              (match !current with
+              | Some (Tuple elements) when index < List.length elements ->
+                  Some (Opal_nominal.unalias (List.nth elements index))
+              | _ -> None);
+            Typed_field index
+        | Step_name field -> (
+            let found =
+              match !current with
+              | Some (Named name) ->
+                  Option.bind (Opal_nominal.find_struct name) (fun fields ->
+                      Opal_nominal.field_index fields field)
+              | _ -> None
+            in
+            match found with
+            | Some (index, typ) ->
+                current := Some (Opal_nominal.unalias typ);
+                Typed_field index
+            | None ->
+                current := None;
+                Typed_field 0)
+        | Step_index position ->
+            current :=
+              (match !current with
+              | Some (Array (_, element) | Slice (_, element)) -> Some (Opal_nominal.unalias element)
+              | _ -> None);
+            Typed_element (typed_expression position)
+        | Step_deref ->
+            current :=
+              (match !current with
+              | Some (View (_, target)) -> Some (Opal_nominal.unalias target)
+              | _ -> None);
+            Typed_deref_step)
       steps
   and typed_statements statements =
     List.concat_map
@@ -413,7 +499,13 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                       target_value = typed_expression a.place_value;
                       target_type = type_of_place a.place;
                       target_span = a.place_span;
-                      target_path = typed_steps path;
+                      target_path =
+                        typed_steps
+                          ?root:
+                            (Option.bind
+                               (Hashtbl.find_opt assignment_targets name_span.start_pos.offset)
+                               (fun binding -> Opal_types.resolve_nominal binding.local_type))
+                          path;
                     };
                 ])
         | Assign_tuple a ->

@@ -75,8 +75,10 @@ let compile_time_argument (ctx : Opal_semantic_context.t) =
     | Format_string _ -> false
     | Mut_argument _ -> false
     | Tuple_expression (elements, _) -> List.for_all (compile_time_argument environment) elements
-    | Tuple_access (inner, _, _) | Array_length (inner, _) ->
+    | Tuple_access (inner, _, _) | Field_access (inner, _, _) | Array_length (inner, _) ->
         compile_time_argument environment inner
+    | Struct_literal { literal_fields; _ } ->
+        List.for_all (fun (_, value, _) -> compile_time_argument environment value) literal_fields
     | Array_expression (elements, _) -> List.for_all (compile_time_argument environment) elements
     | Array_repeat (value, count, _) ->
         compile_time_argument environment value && compile_time_argument environment count

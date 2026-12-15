@@ -62,6 +62,7 @@ type value_type =
   | Void
   | Region
   | Str (* UTF-8 text: a read-only view of valid bytes, laid out like []u8 *)
+  | Named of string (* a [struct] or [type] alias, resolved through [Opal_nominal] *)
   | Tuple of value_type list
   | Array of int * value_type
   (* [[]T] when false, [mut []T] when true: a view of contiguous elements. *)
@@ -107,6 +108,8 @@ type expression =
   | Float_constant of value_type * string * Opal_span.t
   | Tuple_expression of expression list * Opal_span.t
   | Tuple_access of expression * int * Opal_span.t
+  | Field_access of expression * string * Opal_span.t
+  | Struct_literal of struct_literal
   | Array_expression of expression list * Opal_span.t
   | Array_repeat of expression * expression * Opal_span.t
   | Index of expression * expression * Opal_span.t
@@ -122,6 +125,13 @@ type expression =
       mutable_view : bool;
       span : Opal_span.t;
     }
+
+(* [Name { x: 1, y }] or the inferred [.{ x: 1 }]; a shorthand field carries [Name field]. *)
+and struct_literal = {
+  literal_type : string option;
+  literal_fields : (string * expression * Opal_span.t) list;
+  literal_span : Opal_span.t;
+}
 
 and binding_decl = {
   binding_kind : binding_kind;
@@ -162,7 +172,7 @@ and loop = {
 }
 
 (* One step from a name to the element an assignment or [mut] argument designates. *)
-and step = Step_field of int | Step_index of expression | Step_deref
+and step = Step_field of int | Step_name of string | Step_index of expression | Step_deref
 
 (* Destructuring patterns for [val]/[var] definitions. *)
 and pattern =

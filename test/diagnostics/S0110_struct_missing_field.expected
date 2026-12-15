@@ -1,0 +1,7 @@
+S0110_struct_missing_field.op:4:13: error[S0110]: struct 'Ponto' needs 'y'
+  --> S0110_struct_missing_field.op:4:13
+   |
+4 |     val p = Ponto { x: 1 }
+   |             ^^^^^^^^^^^^^^
+opc: 1 error, 0 warnings
+exit: 1

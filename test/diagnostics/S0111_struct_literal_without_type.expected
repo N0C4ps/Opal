@@ -1,0 +1,12 @@
+S0111_struct_literal_without_type.op:4:9: warning[W0001]: 'p' is never used
+  --> S0111_struct_literal_without_type.op:4:9
+   |
+4 |     val p = .{ x: 1, y: 2 }
+   |         ^
+S0111_struct_literal_without_type.op:4:13: error[S0111]: the type of '.{ ... }' is not known here; name the struct or annotate the value
+  --> S0111_struct_literal_without_type.op:4:13
+   |
+4 |     val p = .{ x: 1, y: 2 }
+   |             ^^^^^^^^^^^^^^^
+opc: 1 error, 1 warning
+exit: 1

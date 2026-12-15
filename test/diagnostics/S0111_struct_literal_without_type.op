@@ -1,0 +1,6 @@
+struct Ponto { x: i32, y: i32 }
+
+fn! main(): u8 {
+    val p = .{ x: 1, y: 2 }
+    return 0
+}

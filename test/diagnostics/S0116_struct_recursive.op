@@ -1,0 +1,8 @@
+struct No {
+    valor: i32,
+    prox: No,
+}
+
+fn! main(): u8 {
+    return 0
+}

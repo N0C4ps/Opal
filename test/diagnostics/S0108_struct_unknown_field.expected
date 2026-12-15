@@ -1,0 +1,7 @@
+S0108_struct_unknown_field.op:4:33: error[S0108]: struct 'Ponto' has no field 'z'
+  --> S0108_struct_unknown_field.op:4:33
+   |
+4 |     val p = Ponto { x: 1, y: 2, z: 3 }
+   |                                 ^
+opc: 1 error, 0 warnings
+exit: 1

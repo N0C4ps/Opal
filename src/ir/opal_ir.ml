@@ -312,7 +312,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
   let valid_float = function F32 | F64 -> true | _ -> false in
   let rec valid_type = function
     | Void -> true
-    | Tuple elements -> List.length elements >= 2 && List.for_all valid_type elements
+    | Tuple elements -> List.length elements >= 1 && List.for_all valid_type elements
     | Array (length, element) -> length >= 0 && valid_type element
     | Slice (_, element) -> valid_type element
     | View (_, target) -> valid_type target

@@ -1,0 +1,8 @@
+S0116_struct_recursive.op:3:5: error[S0116]: struct 'No' contains itself by value
+  --> S0116_struct_recursive.op:3:5
+   |
+3 |     prox: No,
+   |     ^^^^
+  = note: a recursive type needs an indirection: a 'view', or integer indices into a slice
+opc: 1 error, 0 warnings
+exit: 1

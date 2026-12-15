@@ -19,7 +19,7 @@ let compile_source ?(target = Opal_target.Hosted) ~file source =
     let diagnostics = l.diagnostics @ p.diagnostics in
     let s =
       Opal_semantic.analyze ~target ~pointer_bits:(Opal_target.pointer_bits target)
-        ~constants:p.constants p.program
+        ~constants:p.constants ~types:p.types p.program
     in
     let diagnostics = diagnostics @ s.diagnostics in
     if Opal_diagnostic.has_errors diagnostics then

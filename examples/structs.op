@@ -1,0 +1,37 @@
+// Structs: nominal records with named fields, nesting, inferred literals and derived equality.
+type Id = u32
+
+struct Ponto {
+    x: i32,
+    y: i32,
+}
+
+struct Jogador {
+    id: Id,
+    pos: Ponto,
+    vivo: bool,
+}
+
+fn soma(p: Ponto): i32 {
+    return p.x + p.y
+}
+
+fn dobra(p: Ponto): Ponto {
+    return .{ x: p.x * 2, y: p.y * 2 }
+}
+
+fn! main(): u8 {
+    val x: i32 = 10
+    var p = Ponto { x, y: 20 }
+    p.x += 5
+    var j = Jogador { id: 7, pos: p, vivo: true }
+    j.pos.y = 30
+    var pontos: [2]Ponto = [Ponto { x: 1, y: 1 }, .{ x: 2, y: 2 }]
+    pontos[1].x = 9
+    val d = dobra(pontos[1])
+    val esperado: Ponto = .{ x: 15, y: 30 }
+    if j.pos == esperado and j.id == 7 and soma(d) == 22 and j.vivo {
+        return 42
+    }
+    return 1
+}
