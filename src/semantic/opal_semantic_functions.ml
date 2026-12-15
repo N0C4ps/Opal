@@ -73,7 +73,9 @@ let check (ctx : Opal_semantic_context.t) =
               {
                 local_id = fresh_local_id ();
                 local_name = parameter.name;
-                local_kind = (if parameter.mutable_parameter then Mutable else Immutable);
+                local_kind =
+                  (if parameter.mutable_parameter || parameter.move_parameter then Mutable
+                   else Immutable);
                 local_type = Opal_types.Variable info.parameter_types.(i);
                 initialized = true;
                 assigned = false;
@@ -90,7 +92,9 @@ let check (ctx : Opal_semantic_context.t) =
               (Opal_flow.Declare
                  {
                    id = binding.local_id;
-                   kind = (if parameter.mutable_parameter then Opal_flow.Var else Opal_flow.Val);
+                   kind =
+                     (if parameter.mutable_parameter || parameter.move_parameter then Opal_flow.Var
+                      else Opal_flow.Val);
                    initialized = true;
                    span = parameter.span;
                  }))

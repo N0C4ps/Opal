@@ -253,6 +253,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
                 Opal_ir.name = p.typed_name;
                 typ = value_type p.typed_type;
                 mutable_parameter = p.typed_mutable;
+                owned_parameter = p.typed_move;
                 local_id = p.typed_local_id;
                 span = p.typed_span;
               })

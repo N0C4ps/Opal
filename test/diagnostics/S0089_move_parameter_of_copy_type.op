@@ -1,0 +1,6 @@
+fn consume(move n: i32) {
+}
+
+fn! main(): u8 {
+    return 0
+}

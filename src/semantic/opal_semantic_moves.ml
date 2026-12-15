@@ -66,7 +66,7 @@ type loop_frame = {
   mutable breaks : state;
 }
 
-let analyze_function
+let analyze_function ~(category : value_type -> category)
     ~(report : code:string -> span:Opal_span.t -> notes:string list -> string -> unit)
     (fn : typed_function_decl) =
   let report ?(notes = []) ~code ~span message = report ~code ~span ~notes message in
@@ -79,6 +79,10 @@ let analyze_function
     (fun (p : typed_parameter) ->
       Hashtbl.replace parameter_ids p.typed_name p;
       declared := Id_set.add p.typed_local_id !declared;
+      if p.typed_move && category p.typed_type = Copy then
+        report ~code:"S0089" ~span:p.typed_span
+          ~notes:[ "only 'mut view', 'mut []T' and linear values change owner" ]
+          (Printf.sprintf "'%s' can be copied, so it cannot be a 'move' parameter" p.typed_name);
       if category p.typed_type = Linear && not p.typed_mutable then
         linear := (p.typed_local_id, p.typed_name, p.typed_span) :: !linear)
     fn.typed_parameters;
@@ -184,6 +188,7 @@ let analyze_function
         ()
   and walk_conditional ~consume (c : typed_conditional) =
     let outcome = ref None in
+    let ends = ref [] in
     List.iter
       (fun (b : typed_conditional_branch) ->
         Option.iter (walk ~consume:false) b.typed_branch_condition;
@@ -191,12 +196,24 @@ let analyze_function
         walk_statements b.typed_branch_body;
         Option.iter (walk ~consume) b.typed_branch_result;
         outcome := join !outcome !state;
+        ends := !state :: !ends;
         state := after_condition)
       c.typed_conditional_branches;
     let has_else =
       List.exists (fun (b : typed_conditional_branch) -> b.typed_branch_condition = None)
         c.typed_conditional_branches
     in
+    if not has_else then ends := !state :: !ends;
+    (* A linear value must be consumed on every path: all branches or none. *)
+    let live = List.filter_map Fun.id !ends in
+    List.iter
+      (fun (id, name, _) ->
+        let consumed = List.filter (Ids.mem id) live in
+        if consumed <> [] && List.length consumed <> List.length live then
+          report ~code:"S0088" ~span:c.typed_conditional_span
+            ~notes:[ "a linear value must be moved or consumed exactly once on every path" ]
+            (Printf.sprintf "'%s' is consumed in only some branches" name))
+      !linear;
     state := if has_else then !outcome else join !outcome !state
   and walk_loop (l : typed_loop) =
     let entry = moved_now () in
@@ -268,10 +285,11 @@ let analyze_function
   walk_statements fn.typed_body;
   check_linear_exit fn.typed_span
 
-let check (program : typed_program) =
+(* [category] is a parameter so the linear rules can be exercised before a linear type exists. *)
+let check ?(category = category) (program : typed_program) =
   let diagnostics = ref [] in
   let report ~code ~span ~notes message =
     diagnostics := Opal_diagnostic.error ~code ~span ~notes message :: !diagnostics
   in
-  List.iter (analyze_function ~report) program.typed_functions;
+  List.iter (analyze_function ~category ~report) program.typed_functions;
   List.rev !diagnostics

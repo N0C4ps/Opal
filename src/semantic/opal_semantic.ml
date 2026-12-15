@@ -12,7 +12,7 @@ let compare_diagnostic a b =
   | None, Some _ -> -1
   | Some _, None -> 1
 
-let analyze ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted) ?(constants = [])
+let analyze ?category ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted) ?(constants = [])
     (program : Opal_ast.program) =
   let program, constants, length_errors = Opal_semantic_array_lengths.resolve ~constants program in
   let ctx = Opal_semantic_context.create ~pointer_bits ~target ~constants program in
@@ -47,7 +47,7 @@ let analyze ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted) ?(con
   let region_errors =
     if Opal_diagnostic.has_errors diagnostics then []
     else
-      Opal_semantic_slice_regions.check typed_program @ Opal_semantic_moves.check typed_program
+      Opal_semantic_slice_regions.check typed_program @ Opal_semantic_moves.check ?category typed_program
   in
   let diagnostics = List.stable_sort compare_diagnostic (diagnostics @ region_errors) in
   let typed_program =

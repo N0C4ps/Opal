@@ -1,0 +1,13 @@
+S0089_move_parameter_of_copy_type.op:1:17: warning[W0001]: 'n' is never used
+  --> S0089_move_parameter_of_copy_type.op:1:17
+   |
+1 | fn consume(move n: i32) {
+   |                 ^^^^^^
+S0089_move_parameter_of_copy_type.op:1:17: error[S0089]: 'n' can be copied, so it cannot be a 'move' parameter
+  --> S0089_move_parameter_of_copy_type.op:1:17
+   |
+1 | fn consume(move n: i32) {
+   |                 ^^^^^^
+  = note: only 'mut view', 'mut []T' and linear values change owner
+opc: 1 error, 1 warning
+exit: 1

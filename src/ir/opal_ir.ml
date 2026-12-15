@@ -178,6 +178,7 @@ type parameter = {
   name : string;
   typ : value_type;
   mutable_parameter : bool;
+  owned_parameter : bool; (* a [move] parameter: a by-value local the function may assign *)
   local_id : int;
   span : Opal_span.t;
 }
@@ -913,6 +914,13 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
             error ("duplicate IR parameter '" ^ parameter.name ^ "'");
           Hashtbl.replace parameters parameter.name parameter.typ;
           (match parameter.typ with
+          | _ when parameter.owned_parameter ->
+              Hashtbl.replace locals parameter.local_id
+                {
+                  local_type = parameter.typ;
+                  local_kind = Opal_ast.Mutable;
+                  local_initialized = true;
+                }
           | (Slice _ | View _) when not parameter.mutable_parameter ->
               (* Elements of a mutable slice parameter are written through a slot. *)
               Hashtbl.replace locals parameter.local_id

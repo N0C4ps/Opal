@@ -577,6 +577,7 @@ let () =
             Opal_ir.name = "count";
             typ = Opal_ir.Signed 32;
             mutable_parameter = false;
+            owned_parameter = false;
             local_id = -1;
             span = warning_span;
           };
@@ -728,6 +729,7 @@ let () =
             Opal_ir.name = "value";
             typ = Opal_ir.Unsigned 16;
             mutable_parameter = false;
+            owned_parameter = false;
             local_id = -1;
             span = warning_span;
           };
@@ -1372,4 +1374,31 @@ let () =
             (fun d -> d.Opal_diagnostic.code = Some "V0016")
             exhausted_constant.diagnostics))
     "compile-time loop fuel exhaustion did not produce one focused diagnostic";
+  (* The linear rules, exercised by calling a char a linear resource. *)
+  let linear_codes source =
+    let parsed = Opal_parser.parse (Opal_lexer.lex ~file:"linear.op" source).tokens in
+    let category = function
+      | Opal_ast.Char -> Opal_semantic_moves.Linear
+      | t -> Opal_semantic_moves.category t
+    in
+    let analyzed = Opal_semantic.analyze ~category parsed.program in
+    List.filter_map
+      (fun d -> if d.Opal_diagnostic.severity = Opal_diagnostic.Error then d.Opal_diagnostic.code else None)
+      analyzed.diagnostics
+  in
+  (* [eat] has no way to consume its parameter, so it reports once by itself. *)
+  let eat = "fn eat(move c: char) { } " in
+  check
+    (linear_codes "fn! main(): u8 { val c: char = 'a' return 0 }" = [ "S0088" ])
+    "a linear value that is never consumed was accepted";
+  check
+    (linear_codes (eat ^ "fn! main(): u8 { val c: char = 'a' eat(move c) return 0 }")
+    = [ "S0088" ])
+    "a linear value that is consumed was rejected";
+  check
+    (linear_codes
+       (eat
+       ^ "fn! main(): u8 { val c: char = 'a' if debug_read_i32() == 1 { eat(move c) } return 0 }")
+    = [ "S0088"; "S0088" ])
+    "a linear value consumed in one branch only was accepted";
   print_endline "compiler infrastructure tests passed"

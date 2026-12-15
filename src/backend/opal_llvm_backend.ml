@@ -1110,7 +1110,10 @@ let emit_function (st : State.t) (fn : Opal_ir.function_) =
   List.iter
     (fun (parameter : Opal_ir.parameter) ->
       match parameter.typ with
-      | (Opal_ir.Slice _ | Opal_ir.View _) when not parameter.mutable_parameter ->
+      | _
+        when parameter.owned_parameter
+             || ((match parameter.typ with Opal_ir.Slice _ | Opal_ir.View _ -> true | _ -> false)
+                && not parameter.mutable_parameter) ->
           let slot = local_slot parameter.local_id in
           Hashtbl.replace st.local_slots parameter.local_id slot;
           Hashtbl.replace st.local_types parameter.local_id parameter.typ;

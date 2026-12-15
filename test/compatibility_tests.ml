@@ -130,9 +130,12 @@ let source_for path expected =
         fn field_probe(): bool { var q: (i32, i32) = (1, 2) val low = mut view q.0 q.1 = 5 low.* \
         = 3 return q.0 == 3 and q.1 == 5 }\n\
         fn take_view(move v: mut view i32) { v.* += 1 }\n\
+        fn rebind(move v: mut view i32, other: mut view i32) { v.* += 1 v = mut view other.* \
+        v.* += 10 }\n\
         fn move_probe(): bool { var x: i32 = 1 val a = mut view x val b = move a \
         take_view(move b) var y: i32 = 5 var c = mut view x c = mut view y take_view(move c) c = \
-        mut view x take_view(move c) return x == 3 and y == 6 }\n\
+        mut view x take_view(move c) var p: i32 = 1 var q: i32 = 2 val pv = mut view p val qv = mut view q \
+        rebind(move pv, qv) return x == 3 and y == 6 and p == 2 and q == 12 }\n\
         fn view_probe(): bool { var x: i32 = 1 var pair: (i32, u8) = (2, 3) var grid: [2]u8 = \
         [4, 5] val m = mut view x bump_view(m) m.* += 10 val c = cell(mut pair) c.* = 20 val g = \
         mut view grid g.*[1] = 9 val k = view VIEW_K return read_view(view x) == 12 and pair.0 == \
