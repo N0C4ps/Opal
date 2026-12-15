@@ -15,6 +15,11 @@ fn left(mut pair: (i32, i32)): mut view i32 {
     return mut view pair.0
 }
 
+// `move` hands a view over: the caller cannot use it afterwards, so it is never aliased.
+fn finish(move target: mut view i32) {
+    target.* += 1
+}
+
 fn! main(): u8 {
     var counter: i32 = 1
     var pair: (i32, i32) = (10, 20)
@@ -30,9 +35,12 @@ fn! main(): u8 {
     val all = mut view cells
     all.*[2] = 9
 
+    val last = mut view counter
+    finish(move last)
+
     val limit = view LIMIT
     var checks: u8 = 0
-    if read(view counter) == 10 { checks += 1 }
+    if read(view counter) == 11 { checks += 1 }
     if pair.0 == 7 { checks += 1 }
     if cells[2] == 9 { checks += 1 }
     if limit.* == 100 { checks += 1 }

@@ -1,0 +1,10 @@
+fn look(v: mut view i32) {
+    v.* = 1
+}
+
+fn! main(): u8 {
+    var x: i32 = 1
+    val a = mut view x
+    look(move a)
+    return 0
+}

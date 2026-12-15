@@ -26,7 +26,7 @@ These `.op` examples use only syntax currently implemented by the compiler.
 
 `slices.op` demonstrates slices: `[]T` and `mut []T`, range slicing (`a..b`, `a..=b`, `..b`, `a..`), `.len`, `mut` slice parameters, returning a slice of a slice parameter and slices of constants. It prints the number of passed checks and exits with status `5`.
 
-`views.op` demonstrates views: `view T` and `mut view T`, creating them with `view place`, reading and writing through `.*`, `mut view` parameters and returning a view derived from a `mut` parameter. It exits with status `4`.
+`views.op` demonstrates views: `view T` and `mut view T`, creating them with `view place`, reading and writing through `.*`, `mut view` parameters and returning a view derived from a `mut` parameter and handing a view over with `move`. It exits with status `4`.
 
 `loops.op` demonstrates descending ranges, labels, `continue`, loop expressions, and `break give`. It prints the sum and exits with status `42`.
 

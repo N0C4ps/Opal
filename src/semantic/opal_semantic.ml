@@ -46,7 +46,8 @@ let analyze ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted) ?(con
   in
   let region_errors =
     if Opal_diagnostic.has_errors diagnostics then []
-    else Opal_semantic_slice_regions.check typed_program
+    else
+      Opal_semantic_slice_regions.check typed_program @ Opal_semantic_moves.check typed_program
   in
   let diagnostics = List.stable_sort compare_diagnostic (diagnostics @ region_errors) in
   let typed_program =

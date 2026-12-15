@@ -82,7 +82,7 @@ let compile_time_argument (ctx : Opal_semantic_context.t) =
         compile_time_argument environment value && compile_time_argument environment count
     | Index (array, position, _) ->
         compile_time_argument environment array && compile_time_argument environment position
-    | Slice_expression _ | View_expression _ | Deref _ -> false
+    | Slice_expression _ | View_expression _ | Deref _ | Move_expression _ -> false
     | Name (name, _) -> (
         match Hashtbl.find_opt environment name with
         | Some binding ->

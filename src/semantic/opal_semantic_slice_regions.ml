@@ -17,7 +17,7 @@ let rec carries_slice = function
   | Array (_, element) -> carries_slice element
   | _ -> false
 
-let type_of = function
+let rec type_of = function
   | Typed_integer (_, t)
   | Typed_float (_, t)
   | Typed_unary_negate (_, t, _)
@@ -37,6 +37,7 @@ let type_of = function
   | Typed_slice { slice_type; _ } -> slice_type
   | Typed_view { view_type; _ } -> view_type
   | Typed_deref (_, t, _) -> t
+  | Typed_move (inner, _) -> type_of inner
   | Typed_if_expression c -> c.typed_conditional_type
   | Typed_loop_expression l -> l.typed_loop_result_type
   | Typed_boolean _ -> Bool
@@ -206,6 +207,7 @@ let analyze_function
         match type_of slice_base with Slice _ -> region slice_base | _ -> place_region slice_base)
     | Typed_view { view_operand; _ } -> place_region view_operand
     | Typed_deref (inner, _, _) -> region inner
+    | Typed_move (inner, _) -> region inner
     | Typed_local (id, _, t, _) -> if carries_slice t then rank_of_variable id else static_region
     | Typed_parameter (name, t, _) ->
         if carries_slice t then
@@ -254,6 +256,7 @@ let analyze_function
         | Some (root, fields) -> [ { root = root_id root; fields; range = None } ]
         | None -> [])
     | Typed_deref (inner, _, _) -> origins_of inner
+    | Typed_move (inner, _) -> origins_of inner
     | Typed_local (id, _, t, _) ->
         if carries_slice t then Option.value ~default:[] (Hashtbl.find_opt !current.views id)
         else []
@@ -473,6 +476,7 @@ let analyze_function
     | Typed_array_length (e, _, _)
     | Typed_slice_length (e, _)
     | Typed_deref (e, _, _)
+    | Typed_move (e, _)
     | Typed_view { view_operand = e; _ } ->
         again e
     | Typed_index (Typed_local (id, _, (Array _ as array_type), span), position, _, _)

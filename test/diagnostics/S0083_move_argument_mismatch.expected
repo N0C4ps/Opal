@@ -1,0 +1,7 @@
+S0083_move_argument_mismatch.op:8:10: error[S0083]: parameter 'v' takes ownership; pass the argument as 'move'
+  --> S0083_move_argument_mismatch.op:8:10
+   |
+8 |     take(a)
+   |          ^
+opc: 1 error, 0 warnings
+exit: 1

@@ -285,6 +285,15 @@ let install (ctx : Opal_semantic_context.t) =
               report ~code:"S0080" ~span:(expression_span operand)
                 "a view needs a place: a variable, a tuple element, an array element or '.*'");
           Opal_types.View_term (mutable_view, actual)
+      | Move_expression (operand, span) ->
+          (match operand with
+          | Name (name, _) -> (
+              match Hashtbl.find_opt environment name with
+              | Some binding -> binding.used <- true
+              | None -> ())
+          | _ -> ());
+          ignore span;
+          expression caller environment operand
       | Deref (operand, span) -> (
           let actual = expression caller environment operand in
           match Opal_types.view_parts actual with
@@ -499,7 +508,10 @@ let install (ctx : Opal_semantic_context.t) =
       | Call (name, args, span) as call -> (
           let arguments =
             List.map
-              (function Mut_argument (value, _) -> (true, value) | value -> (false, value))
+              (function
+                | Mut_argument (value, _) -> (true, value)
+                | Move_expression _ as value -> (false, value)
+                | value -> (false, value))
               args
           in
           let argument_types =
@@ -537,6 +549,17 @@ let install (ctx : Opal_semantic_context.t) =
                       (Printf.sprintf "argument %d to '%s'" (i + 1) name)
                       argument_type_array.(i)
                       (Opal_types.Variable callee.parameter_types.(i));
+                    (match (argument_array.(i), parameter.move_parameter) with
+                    | Move_expression _, false ->
+                        report ~code:"S0083" ~span:arg_span
+                          (Printf.sprintf "parameter '%s' does not take ownership; remove 'move'"
+                             parameter.name)
+                    | (Move_expression _), true -> ()
+                    | _, true ->
+                        report ~code:"S0083" ~span:arg_span
+                          (Printf.sprintf "parameter '%s' takes ownership; pass the argument as 'move'"
+                             parameter.name)
+                    | _, false -> ());
                     if mutable_argument <> parameter.mutable_parameter then
                       report ~code:"S0041" ~span:arg_span
                         (if parameter.mutable_parameter then
@@ -588,7 +611,10 @@ let install (ctx : Opal_semantic_context.t) =
                   | Convert (_, value, _, _)
                   | Mut_argument (value, _) ->
                       referenced_locals value
-                  | Tuple_access (value, _, _) | Array_length (value, _) | Deref (value, _) ->
+                  | Tuple_access (value, _, _)
+                  | Array_length (value, _)
+                  | Deref (value, _)
+                  | Move_expression (value, _) ->
                       referenced_locals value
                   | View_expression v -> referenced_locals v.operand
                   | Slice_expression s ->

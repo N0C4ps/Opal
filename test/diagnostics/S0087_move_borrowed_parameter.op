@@ -1,0 +1,8 @@
+fn keep(v: mut view i32) {
+    val mine = move v
+    mine.* = 1
+}
+
+fn! main(): u8 {
+    return 0
+}

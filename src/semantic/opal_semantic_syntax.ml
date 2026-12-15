@@ -19,7 +19,10 @@ let expression_span = function
   | Array_repeat (_, _, span)
   | Index (_, _, span)
   | Array_length (_, span)
-  | Slice_expression { span; _ } | View_expression { span; _ } | Deref (_, span) ->
+  | Slice_expression { span; _ }
+  | View_expression { span; _ }
+  | Deref (_, span)
+  | Move_expression (_, span) ->
       span
   | If_expression conditional -> conditional.conditional_span
   | Loop_expression loop -> loop.loop_span
@@ -134,6 +137,7 @@ and expression_writes name expression =
   | Mut_argument (inner, _)
   | Tuple_access (inner, _, _)
   | Deref (inner, _)
+  | Move_expression (inner, _)
   | View_expression { operand = inner; _ }
   | Array_length (inner, _) ->
       again inner
@@ -181,7 +185,7 @@ and conditional_uses_views conditional =
 and expression_uses_views expression =
   let again = expression_uses_views in
   match expression with
-  | Mut_argument _ | Slice_expression _ | View_expression _ | Deref _ -> true
+  | Mut_argument _ | Slice_expression _ | View_expression _ | Deref _ | Move_expression _ -> true
   | Call (_, arguments, _) -> List.exists again arguments
   | Grouped (inner, _)
   | Unary_negate (inner, _)

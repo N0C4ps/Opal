@@ -1,0 +1,13 @@
+S0087_move_copy_value.op:3:9: warning[W0001]: 'm' is never used
+  --> S0087_move_copy_value.op:3:9
+   |
+3 |     val m = move n
+   |         ^
+S0087_move_copy_value.op:3:13: error[S0087]: 'n' can be copied, so it cannot be moved
+  --> S0087_move_copy_value.op:3:13
+   |
+3 |     val m = move n
+   |             ^^^^^^
+  = note: only values that cannot be copied are moved
+opc: 1 error, 1 warning
+exit: 1

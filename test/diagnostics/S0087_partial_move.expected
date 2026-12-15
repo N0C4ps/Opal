@@ -1,0 +1,18 @@
+S0087_partial_move.op:3:9: warning[W0002]: var 'pair' is never reassigned; consider val
+  --> S0087_partial_move.op:3:9
+   |
+3 |     var pair = (mut view x, 2)
+   |         ^^^^
+S0087_partial_move.op:4:9: warning[W0001]: 'first' is never used
+  --> S0087_partial_move.op:4:9
+   |
+4 |     val first = move pair.0
+   |         ^^^^^
+S0087_partial_move.op:4:17: error[S0087]: only a whole variable can be moved
+  --> S0087_partial_move.op:4:17
+   |
+4 |     val first = move pair.0
+   |                 ^^^^^^^^^^^
+  = note: a value is moved as a whole variable, never by parts
+opc: 1 error, 2 warnings
+exit: 1

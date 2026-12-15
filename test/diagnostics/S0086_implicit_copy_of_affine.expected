@@ -1,0 +1,8 @@
+S0086_implicit_copy_of_affine.op:4:13: error[S0086]: 'a' cannot be used as a value without 'move'
+  --> S0086_implicit_copy_of_affine.op:4:13
+   |
+4 |     val b = a
+   |             ^
+  = note: a 'mut view' or 'mut []T' is never copied; borrow it or hand it over with 'move'
+opc: 1 error, 0 warnings
+exit: 1

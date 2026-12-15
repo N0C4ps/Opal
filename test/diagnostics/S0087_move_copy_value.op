@@ -1,0 +1,5 @@
+fn! main(): u8 {
+    val n: i32 = 4
+    val m = move n
+    return 0
+}

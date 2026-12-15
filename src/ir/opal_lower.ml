@@ -134,6 +134,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Typed_view v ->
         Opal_ir.View_make
           { place = expression v.view_operand; typ = value_type v.view_type; span = v.view_span }
+    | Opal_ast.Typed_move (inner, _) -> expression inner
     | Opal_ast.Typed_deref (view, typ, span) ->
         Opal_ir.Deref { view = expression view; typ = value_type typ; span }
     | Opal_ast.Typed_slice_length (slice, span) ->

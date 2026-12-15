@@ -1,0 +1,14 @@
+fn take(move v: mut view i32) {
+    v.* = 1
+}
+
+fn! main(): u8 {
+    val ready: bool = true
+    var x: i32 = 1
+    val a = mut view x
+    if ready {
+        take(move a)
+    }
+    a.* = 2
+    return 0
+}

@@ -108,6 +108,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     | View_expression v ->
         Typed_view { view_operand = typed_expression v.operand; view_type = typ; view_span = v.span }
     | Deref (inner, span) -> Typed_deref (typed_expression inner, typ, span)
+    | Move_expression (inner, span) -> Typed_move (typed_expression inner, span)
     | Array_length (inner, span)
       when match Expression_table.find_opt expression_types inner with
            | Some term -> (
@@ -459,6 +460,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                   typed_name = parameter.name;
                   typed_type = resolve info.parameter_types.(i);
                   typed_mutable = parameter.mutable_parameter;
+                  typed_move = parameter.move_parameter;
                   typed_local_id = Option.fold ~none:(-1) ~some:(fun local -> local.local_id) local;
                   typed_span = parameter.span;
                 })

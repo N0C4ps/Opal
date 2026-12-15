@@ -1,0 +1,8 @@
+S0087_move_borrowed_parameter.op:2:16: error[S0087]: 'v' is borrowed from the caller and cannot be moved
+  --> S0087_move_borrowed_parameter.op:2:16
+   |
+2 |     val mine = move v
+   |                ^^^^^^
+  = note: declare it 'move v' to take ownership
+opc: 1 error, 0 warnings
+exit: 1

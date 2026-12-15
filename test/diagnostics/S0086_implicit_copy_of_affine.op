@@ -1,0 +1,7 @@
+fn! main(): u8 {
+    var x: i32 = 1
+    val a = mut view x
+    val b = a
+    b.* = 2
+    return 0
+}

@@ -577,6 +577,9 @@ let parse (tokens : Opal_token.t list) =
     | { kind = Word "view"; span } ->
         let operand = parse_prefix () in
         View_expression { operand; mutable_view = false; span = cover span (expression_span operand) }
+    | { kind = Word "move"; span } ->
+        let operand = parse_prefix () in
+        Move_expression (operand, cover span (expression_span operand))
     | { kind = Word "mut"; span } -> (
         let value = parse_expression 0 in
         match value with
@@ -705,7 +708,7 @@ let parse (tokens : Opal_token.t list) =
         s
     | Slice_expression { span; _ } -> span
     | View_expression { span; _ } -> span
-    | Deref (_, s) -> s
+    | Deref (_, s) | Move_expression (_, s) -> s
     | If_expression conditional -> conditional.conditional_span
     | Loop_expression loop -> loop.loop_span
     | Convert (_, _, _, span) -> span
@@ -735,7 +738,8 @@ let parse (tokens : Opal_token.t list) =
         | Grouped (inner, _) -> validate_regions inner
         | Call (_, arguments, _) -> List.iter validate_regions arguments
         | Tuple_expression (elements, _) -> List.iter validate_regions elements
-        | Tuple_access (inner, _, _) | Array_length (inner, _) | Deref (inner, _) -> collect inner
+        | Tuple_access (inner, _, _) | Array_length (inner, _) | Deref (inner, _) | Move_expression (inner, _) ->
+            collect inner
         | View_expression { operand; _ } -> collect operand
         | Array_expression (elements, _) -> List.iter validate_regions elements
         | Array_repeat (value, count, _) ->
@@ -1307,12 +1311,15 @@ let parse (tokens : Opal_token.t list) =
       | Symbol ")" -> List.rev acc
       | Eof -> fail ~code:"P0008" "expected ')' after function parameters"
       | _ -> (
-          let mutable_parameter =
+          let mutable_parameter, move_parameter =
             match kind () with
             | Word "mut" ->
                 ignore (take ());
-                true
-            | _ -> false
+                (true, false)
+            | Word "move" ->
+                ignore (take ());
+                (false, true)
+            | _ -> (false, false)
           in
           let name_token = current () in
           let pname = identifier () in
@@ -1327,6 +1334,7 @@ let parse (tokens : Opal_token.t list) =
               name = pname;
               typ;
               mutable_parameter;
+              move_parameter;
               span =
                 (match typ with
                 | None -> name_token.span

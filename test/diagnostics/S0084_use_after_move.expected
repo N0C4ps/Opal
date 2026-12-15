@@ -1,0 +1,8 @@
+S0084_use_after_move.op:9:5: error[S0084]: use of moved value 'a'
+  --> S0084_use_after_move.op:9:5
+   |
+9 |     a.* = 2
+   |     ^^^^^^^
+  = note: 'a' was moved earlier and has not been assigned again
+opc: 1 error, 0 warnings
+exit: 1

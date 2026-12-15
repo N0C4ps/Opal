@@ -1,0 +1,6 @@
+fn! main(): u8 {
+    var x: i32 = 1
+    var pair = (mut view x, 2)
+    val first = move pair.0
+    return 0
+}

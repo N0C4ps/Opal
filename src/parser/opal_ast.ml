@@ -72,6 +72,7 @@ type parameter = {
   name : string;
   typ : value_type option;
   mutable_parameter : bool;
+  move_parameter : bool;
   span : Opal_span.t;
 }
 
@@ -106,6 +107,7 @@ type expression =
   | Array_length of expression * Opal_span.t
   | View_expression of { operand : expression; mutable_view : bool; span : Opal_span.t }
   | Deref of expression * Opal_span.t
+  | Move_expression of expression * Opal_span.t
   | Slice_expression of {
       base : expression;
       lower : expression option;
@@ -257,6 +259,7 @@ type typed_expression =
   | Typed_slice_length of typed_expression * Opal_span.t
   | Typed_view of { view_operand : typed_expression; view_type : value_type; view_span : Opal_span.t }
   | Typed_deref of typed_expression * value_type * Opal_span.t
+  | Typed_move of typed_expression * Opal_span.t
 
 (* One step of a typed place: a tuple field or an array element. *)
 and typed_step = Typed_field of int | Typed_element of typed_expression | Typed_deref_step
@@ -333,6 +336,7 @@ type typed_parameter = {
   typed_name : string;
   typed_type : value_type;
   typed_mutable : bool;
+  typed_move : bool;
   typed_local_id : int;
   typed_span : Opal_span.t;
 }

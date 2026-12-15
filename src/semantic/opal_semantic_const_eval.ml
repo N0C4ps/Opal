@@ -75,6 +75,7 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
               }
         | View_expression v -> View_expression { v with operand = substitute v.operand }
         | Deref (inner, sp) -> Deref (substitute inner, sp)
+        | Move_expression (inner, sp) -> Move_expression (substitute inner, sp)
         | Tuple_access (value, index, sp) -> (
             match substitute value with
             | Tuple_expression (elements, _) when index < List.length elements ->

@@ -370,6 +370,7 @@ let install (ctx : Opal_semantic_context.t) =
           | View_expression v ->
               (if v.mutable_view then "mutview(" else "view(") ^ expr_key v.operand ^ ")"
           | Deref (e, _) -> "deref(" ^ expr_key e ^ ")"
+          | Move_expression (e, _) -> "move(" ^ expr_key e ^ ")"
           | Grouped (e, _) -> "group(" ^ expr_key e ^ ")"
           | Unary_negate (e, _) -> "neg(" ^ expr_key e ^ ")"
           | Unary (op, e, _) ->

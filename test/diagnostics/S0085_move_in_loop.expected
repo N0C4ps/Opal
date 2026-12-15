@@ -1,0 +1,8 @@
+S0085_move_in_loop.op:9:14: error[S0085]: this value is moved in a loop and would be used again by the next iteration
+  --> S0085_move_in_loop.op:9:14
+   |
+9 |         take(move a)
+   |              ^^^^^^
+  = note: assign the variable again before the iteration ends
+opc: 1 error, 0 warnings
+exit: 1
