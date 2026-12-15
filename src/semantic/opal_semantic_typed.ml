@@ -260,7 +260,10 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                Typed_call
                  ( "opal.str.boundary",
                    [
-                     { typed_argument_mutable = false; typed_argument_value = typed_expression inner };
+                     {
+                       typed_argument_mutable = false;
+                       typed_argument_value = typed_expression inner;
+                     };
                      {
                        typed_argument_mutable = false;
                        typed_argument_value =

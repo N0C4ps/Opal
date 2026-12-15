@@ -273,8 +273,7 @@ let analyze_function ~(target : Opal_target.t) ~(category : value_type -> catego
     | Typed_if_expression c -> walk_conditional ~consume c
     | Typed_loop_expression l -> walk_loop l
     | Typed_integer _ | Typed_float _ | Typed_boolean _ | Typed_character _ | Typed_string _
-    | Typed_float_constant _
-    | Typed_debug_read_i32 _ ->
+    | Typed_float_constant _ | Typed_debug_read_i32 _ ->
         ()
   and walk_conditional ~consume (c : typed_conditional) =
     let outcome = ref None in

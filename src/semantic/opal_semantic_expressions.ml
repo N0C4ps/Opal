@@ -88,7 +88,8 @@ let install (ctx : Opal_semantic_context.t) =
               Primitive Void )
       | "memory_fence" -> Some ([], Primitive Void)
       | "opal.str.bytes" ->
-          Some ([ ("text", false, false, Primitive Str) ], Slice_term (false, Primitive (Unsigned 8)))
+          Some
+            ([ ("text", false, false, Primitive Str) ], Slice_term (false, Primitive (Unsigned 8)))
       | "const_str_concat" ->
           Some
             ( [ ("first", false, false, Primitive Str); ("second", false, false, Primitive Str) ],
@@ -118,7 +119,8 @@ let install (ctx : Opal_semantic_context.t) =
               | Some (m, element), _ | None, Some (m, element) ->
                   Some ([ ("source", false, false, source) ], Raw_term (m, element))
               | None, None when resolve source = Some Str ->
-                  Some ([ ("source", false, false, source) ], Raw_term (false, Primitive (Unsigned 8)))
+                  Some
+                    ([ ("source", false, false, source) ], Raw_term (false, Primitive (Unsigned 8)))
               | None, None ->
                   report ~code:"S0100" ~span
                     ~notes:[ "a slice or a view has an address; other values do not" ]
@@ -185,9 +187,7 @@ let install (ctx : Opal_semantic_context.t) =
               symbol_name = symbol;
               parent_path = [];
               name_span = span;
-              permission =
-                (if name = "opal.str.bytes" then Pure
-                 else General_effects);
+              permission = (if name = "opal.str.bytes" then Pure else General_effects);
               parameters =
                 List.map
                   (fun (pname, mutable_parameter, move_parameter, _) ->
@@ -312,8 +312,9 @@ let install (ctx : Opal_semantic_context.t) =
           constrain ~code:"S0064" (expression_span position) "array index" position_type
             (Opal_types.Primitive Usize);
           match (Opal_types.slice_parts actual, Opal_types.array_parts actual) with
-          | None, None when Opal_types.resolve actual = Some Str
-                    && (match position with Name ("_index", _) -> true | _ -> false) ->
+          | None, None
+            when Opal_types.resolve actual = Some Str
+                 && match position with Name ("_index", _) -> true | _ -> false ->
               Opal_types.Primitive Char
           | None, None when Opal_types.resolve actual = Some Str ->
               report ~code:"S0105" ~span
@@ -711,8 +712,7 @@ let install (ctx : Opal_semantic_context.t) =
               if
                 !constant_depth > 0
                 && callee.declaration.permission = General_effects
-                && name <> "const_str_concat"
-                && not !checking_unreachable_branch
+                && name <> "const_str_concat" && not !checking_unreachable_branch
               then
                 report ~code:"V0013" ~span
                   (Printf.sprintf "compile-time constant cannot call effectful function '%s'" name);

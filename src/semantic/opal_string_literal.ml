@@ -77,12 +77,24 @@ let decode raw : (string, error) result =
     else if i + 1 >= n then Error (Bad_escape "\\")
     else
       match raw.[i + 1] with
-      | 'n' -> Buffer.add_char out '\n'; go (i + 2)
-      | 'r' -> Buffer.add_char out '\r'; go (i + 2)
-      | 't' -> Buffer.add_char out '\t'; go (i + 2)
-      | '\\' -> Buffer.add_char out '\\'; go (i + 2)
-      | '"' -> Buffer.add_char out '"'; go (i + 2)
-      | '0' -> Buffer.add_char out '\000'; go (i + 2)
+      | 'n' ->
+          Buffer.add_char out '\n';
+          go (i + 2)
+      | 'r' ->
+          Buffer.add_char out '\r';
+          go (i + 2)
+      | 't' ->
+          Buffer.add_char out '\t';
+          go (i + 2)
+      | '\\' ->
+          Buffer.add_char out '\\';
+          go (i + 2)
+      | '"' ->
+          Buffer.add_char out '"';
+          go (i + 2)
+      | '0' ->
+          Buffer.add_char out '\000';
+          go (i + 2)
       | 'x' -> (
           if i + 3 >= n then Error (Bad_escape "\\x")
           else

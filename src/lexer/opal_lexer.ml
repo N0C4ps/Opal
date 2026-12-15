@@ -178,7 +178,8 @@ let lex ~file source =
                   ~span:{ Opal_span.file; start_pos = start; end_pos = position () }
                   "unterminated raw string"
                 :: !diagnostics
-            else if !i + 2 < n + 0 && source.[!i] = '"' && source.[!i + 1] = '"' && source.[!i + 2] = '"'
+            else if
+              !i + 2 < n + 0 && source.[!i] = '"' && source.[!i + 1] = '"' && source.[!i + 2] = '"'
             then begin
               for _ = 1 to 3 do
                 ignore (advance ())

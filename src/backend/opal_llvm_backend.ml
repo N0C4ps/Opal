@@ -217,8 +217,9 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
               if c >= ' ' && c <= '~' && c <> '"' && c <> '\\' then Buffer.add_char escaped c
               else Buffer.add_string escaped (Printf.sprintf "\\%02X" (Char.code c)))
             text;
-          Printf.bprintf st.globals "%s = private unnamed_addr constant [%d x i8] c\"%s\", align 1\n"
-            name (String.length text) (Buffer.contents escaped);
+          Printf.bprintf st.globals
+            "%s = private unnamed_addr constant [%d x i8] c\"%s\", align 1\n" name
+            (String.length text) (Buffer.contents escaped);
           name
         end
       in
@@ -285,8 +286,8 @@ and string_op st op (arguments : Opal_ir.call_argument list) : operand option =
       compare_integers st.out ~dst:wrapped "ult" w total fl;
       State.trap_if_required st wrapped;
       let base = State.fresh st in
-      instruction st.out "%s = call ptr @opal.region.alloc(ptr %s, %s %s, %s 1)" base handle w
-        total w;
+      instruction st.out "%s = call ptr @opal.region.alloc(ptr %s, %s %s, %s 1)" base handle w total
+        w;
       let widen name =
         if Opal_target.pointer_bits st.target = 64 then name
         else begin
@@ -1577,8 +1578,7 @@ let uses_hardware module_ =
 let uses_str_compare module_ =
   Opal_ir_walk.exists_in_module
     ~expression:(function
-      | Opal_ir.Binary { left; _ } -> Opal_ir.expression_type left = Opal_ir.Str
-      | _ -> false)
+      | Opal_ir.Binary { left; _ } -> Opal_ir.expression_type left = Opal_ir.Str | _ -> false)
     module_
 
 let uses_char_at module_ =
@@ -1589,8 +1589,7 @@ let uses_char_at module_ =
 let uses_region module_ =
   Opal_ir_walk.exists_in_module
     ~expression:(function
-      | Opal_ir.Region_op _ | Opal_ir.String_op { op = Opal_ir.Str_concat; _ } -> true
-      | _ -> false)
+      | Opal_ir.Region_op _ | Opal_ir.String_op { op = Opal_ir.Str_concat; _ } -> true | _ -> false)
     ~statement:(fun _ -> false)
     module_
 
@@ -1631,7 +1630,8 @@ let emit_for_target ?(runtime_checks = true) ?(windows = false) target (module_ 
       end;
       Buffer.add_string out Opal_llvm_runtime.memory_declarations;
       if uses_str_compare module_ then
-        Buffer.add_string out (Opal_llvm_runtime.str_compare ~bits:(Opal_target.pointer_bits target));
+        Buffer.add_string out
+          (Opal_llvm_runtime.str_compare ~bits:(Opal_target.pointer_bits target));
       if uses_char_at module_ then Buffer.add_string out Opal_llvm_runtime.str_char_at;
       if uses_region module_ then begin
         Buffer.add_string out "declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n";
