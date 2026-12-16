@@ -182,11 +182,17 @@ let expand_known_constants (ctx : Opal_semantic_context.t) =
       | Unary (op, value, span) -> Unary (op, aux seen value, span)
       | Binary node -> Binary { node with left = aux seen node.left; right = aux seen node.right }
       | Call (name, args, span) -> Call (name, List.map (aux seen) args, span)
-      | Enum_literal e -> Enum_literal
-          { e with enum_payload = (match e.enum_payload with
-            | Payload_none -> Payload_none
-            | Payload_positional l -> Payload_positional (List.map (aux seen) l)
-            | Payload_named l -> Payload_named (List.map (fun (n, v, s) -> (n, (aux seen) v, s)) l)) }
+      | Enum_literal e ->
+          Enum_literal
+            {
+              e with
+              enum_payload =
+                (match e.enum_payload with
+                | Payload_none -> Payload_none
+                | Payload_positional l -> Payload_positional (List.map (aux seen) l)
+                | Payload_named l ->
+                    Payload_named (List.map (fun (n, v, s) -> (n, (aux seen) v, s)) l));
+            }
       | Method_call m ->
           Method_call
             {

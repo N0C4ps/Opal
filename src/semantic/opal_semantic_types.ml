@@ -15,8 +15,9 @@ let check (ctx : Opal_semantic_context.t) (declarations : Opal_nominal.declarati
     | Opal_nominal.Private_method _ -> assert false
   in
   let name_of = function
-    | Opal_nominal.Alias { name; _ } | Opal_nominal.Struct { name; _ } | Opal_nominal.Enum { name; _ }
-      ->
+    | Opal_nominal.Alias { name; _ }
+    | Opal_nominal.Struct { name; _ }
+    | Opal_nominal.Enum { name; _ } ->
         name
     | Opal_nominal.Private_method name -> name
   in
@@ -120,7 +121,8 @@ let check (ctx : Opal_semantic_context.t) (declarations : Opal_nominal.declarati
               else Hashtbl.add seen_variants v.variant_name ();
               if v.variant_discriminant <> None && not simple then
                 report ~code:"S0136" ~span:v.variant_span
-                  ~notes:[ "explicit discriminants are only for an enum whose variants carry no data" ]
+                  ~notes:
+                    [ "explicit discriminants are only for an enum whose variants carry no data" ]
                   (Printf.sprintf "variant '%s' has a discriminant, but enum '%s' carries data"
                      v.variant_name name);
               if simple then
@@ -186,11 +188,13 @@ let literal_extras (ctx : Opal_semantic_context.t) caller ~span name fields seen
    and each value has the type of its field. *)
 let check_variant (ctx : Opal_semantic_context.t) ~span name variants (e : enum_literal) =
   let { Opal_semantic_context.report; constrain; expression_types; _ } = ctx in
-  match List.find_opt (fun (v : Opal_nominal.variant) -> v.variant_name = e.enum_variant) variants with
+  match
+    List.find_opt (fun (v : Opal_nominal.variant) -> v.variant_name = e.enum_variant) variants
+  with
   | None ->
       report ~code:"S0132" ~span
         (Printf.sprintf "enum '%s' has no variant '%s'" name e.enum_variant)
-  | Some v ->
+  | Some v -> (
       let give ~field value (f : Opal_nominal.field) =
         match Opal_semantic_context.Expression_table.find_opt expression_types value with
         | Some actual ->
@@ -202,16 +206,17 @@ let check_variant (ctx : Opal_semantic_context.t) ~span name variants (e : enum_
         | None -> ()
       in
       let wrong what =
-        report ~code:"S0131" ~span
-          (Printf.sprintf "variant '%s.%s' %s" name v.variant_name what)
+        report ~code:"S0131" ~span (Printf.sprintf "variant '%s.%s' %s" name v.variant_name what)
       in
-      (match (e.enum_payload, v.variant_fields, v.variant_positional) with
+      match (e.enum_payload, v.variant_fields, v.variant_positional) with
       | Payload_none, [], _ -> ()
       | Payload_none, _, _ -> wrong "needs its data"
       | (Payload_positional _ | Payload_named _), [], _ -> wrong "carries no data"
       | Payload_positional values, fields, true ->
           if List.length values <> List.length fields then
-            wrong (Printf.sprintf "carries %d value(s), not %d" (List.length fields) (List.length values))
+            wrong
+              (Printf.sprintf "carries %d value(s), not %d" (List.length fields)
+                 (List.length values))
           else
             List.iteri
               (fun i (value, f) -> give ~field:(Printf.sprintf "value %d" (i + 1)) value f)
@@ -229,7 +234,9 @@ let check_variant (ctx : Opal_semantic_context.t) ~span name variants (e : enum_
                   report ~code:"S0108" ~span:field_span
                     (Printf.sprintf "variant '%s.%s' has no field '%s'" name v.variant_name field)
               | Some (_, _) ->
-                  give ~field:(Printf.sprintf "field '%s'" field) value
+                  give
+                    ~field:(Printf.sprintf "field '%s'" field)
+                    value
                     (List.find (fun (f : Opal_nominal.field) -> f.field_name = field) fields))
             values;
           let missing =
@@ -247,7 +254,16 @@ let check_variant (ctx : Opal_semantic_context.t) ~span name variants (e : enum_
    fields like a named literal. A literal can sit inside another, so repeat until nothing
    changes. *)
 let resolve_inferred (ctx : Opal_semantic_context.t) =
-  let { Opal_semantic_context.report; constrain; expression_types; inferred_literals; inferred_variants; _ } = ctx in
+  let {
+    Opal_semantic_context.report;
+    constrain;
+    expression_types;
+    inferred_literals;
+    inferred_variants;
+    _;
+  } =
+    ctx
+  in
   let pending = ref (List.rev !inferred_literals) in
   let pending_variants = ref (List.rev !inferred_variants) in
   let progress = ref true in

@@ -374,10 +374,13 @@ let install (ctx : Opal_semantic_context.t) =
           | Tuple_expression (es, _) -> "tuple(" ^ String.concat "," (List.map expr_key es) ^ ")"
           | Tuple_access (e, i, _) -> "element:" ^ string_of_int i ^ "(" ^ expr_key e ^ ")"
           | Method_call m -> expr_key (method_expression m)
-          | Is_expression i -> "is:" ^ i.is_pattern.pattern_variant ^ "(" ^ expr_key i.is_operand ^ ")"
+          | Is_expression i ->
+              "is:" ^ i.is_pattern.pattern_variant ^ "(" ^ expr_key i.is_operand ^ ")"
           | Match_expression m -> expr_key (match_form m)
           | Enum_literal e ->
-              "variant:" ^ e.enum_variant ^ "(" ^ String.concat "," (List.map expr_key (enum_arguments e)) ^ ")"
+              "variant:" ^ e.enum_variant ^ "("
+              ^ String.concat "," (List.map expr_key (enum_arguments e))
+              ^ ")"
           | Field_access (e, f, _) -> "field:" ^ f ^ "(" ^ expr_key e ^ ")"
           | Struct_literal l ->
               "struct:"

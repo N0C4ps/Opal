@@ -32,8 +32,8 @@ let rec iter_expression ~expression ~statement e =
   | Deref { view; _ } -> again view
   | Conditional c -> iter_conditional ~expression ~statement c
   | Loop_expression l -> iter_loop ~expression ~statement l
-  | Integer_constant _ | Float_constant _ | Boolean_constant _ | Character_constant _
-  | Zero_value _ | String_constant _ | Parameter _ | Local_variable _ | Debug_read_i32 _ ->
+  | Integer_constant _ | Float_constant _ | Boolean_constant _ | Character_constant _ | Zero_value _
+  | String_constant _ | Parameter _ | Local_variable _ | Debug_read_i32 _ ->
       ()
 
 and iter_conditional ~expression ~statement (c : conditional) =

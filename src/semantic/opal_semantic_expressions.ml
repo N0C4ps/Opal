@@ -1180,8 +1180,7 @@ let install (ctx : Opal_semantic_context.t) =
                   let writable =
                     match root with
                     | Some root ->
-                        (Opal_types.place_access
-                           ~root_mutable:(root.local_kind = Mutable)
+                        (Opal_types.place_access ~root_mutable:(root.local_kind = Mutable)
                            root.local_type steps)
                           .writable
                     | None -> false
@@ -1213,7 +1212,8 @@ let install (ctx : Opal_semantic_context.t) =
                       else if List.length binders <> List.length variant.variant_fields then
                         wrong
                           (Printf.sprintf "carries %d value(s), not %d"
-                             (List.length variant.variant_fields) (List.length binders))
+                             (List.length variant.variant_fields)
+                             (List.length binders))
                       else List.mapi (fun index b -> (index, b)) binders
                   | Pattern_fields (named, rest) ->
                       if variant.variant_positional || variant.variant_fields = [] then
@@ -1260,7 +1260,10 @@ let install (ctx : Opal_semantic_context.t) =
                 List.iteri
                   (fun index (f : Opal_nominal.field) ->
                     let bound_here =
-                      List.exists (fun (j, b) -> j = index && match b with Bind _ -> true | Ignore _ -> false) bound
+                      List.exists
+                        (fun (j, b) ->
+                          j = index && match b with Bind _ -> true | Ignore _ -> false)
+                        bound
                     in
                     if (not bound_here) && Opal_nominal.is_linear f.field_type then
                       report ~code:"S0126" ~span:pattern.pattern_variant_span
@@ -1330,8 +1333,7 @@ let install (ctx : Opal_semantic_context.t) =
                  (Opal_integer.type_to_string typ));
             boolean
         | None ->
-            report ~code:"S0055" ~span
-              "cannot test a value whose type is not known yet"
+            report ~code:"S0055" ~span "cannot test a value whose type is not known yet"
               ~notes:[ "add a type annotation to the value" ];
             boolean)
   (* [match e { ... }] becomes a chain of [is] tests over [e] (a hidden copy when [e] is not a
@@ -1371,7 +1373,9 @@ let install (ctx : Opal_semantic_context.t) =
               binding_name_span = span;
               binding_type = None;
               binding_initializer =
-                Some (if m.match_mode = Match_move then Move_expression (scrutinee, span) else scrutinee);
+                Some
+                  (if m.match_mode = Match_move then Move_expression (scrutinee, span)
+                   else scrutinee);
               binding_span = span;
             }
         in
@@ -1522,11 +1526,11 @@ let install (ctx : Opal_semantic_context.t) =
             Opal_semantic_types.literal_extras ctx caller ~span name fields seen;
             Opal_types.Primitive (Named name))
   in
-  match_hook :=
-    (fun caller environment m ->
-      match match_parts caller environment m with
-      | None -> []
-      | Some ([], conditional) -> [ If_statement conditional ]
-      | Some (defines, conditional) ->
-          [ Block (defines @ [ If_statement conditional ], m.match_span) ]);
+  (match_hook :=
+     fun caller environment m ->
+       match match_parts caller environment m with
+       | None -> []
+       | Some ([], conditional) -> [ If_statement conditional ]
+       | Some (defines, conditional) ->
+           [ Block (defines @ [ If_statement conditional ], m.match_span) ]);
   ctx.expression_hook := expression

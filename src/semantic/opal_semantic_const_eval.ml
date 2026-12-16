@@ -59,11 +59,17 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                     conditional.conditional_branches;
               }
         | Call (fn, args, sp) -> Call (fn, List.map substitute args, sp)
-        | Enum_literal e -> Enum_literal
-          { e with enum_payload = (match e.enum_payload with
-            | Payload_none -> Payload_none
-            | Payload_positional l -> Payload_positional (List.map substitute l)
-            | Payload_named l -> Payload_named (List.map (fun (n, v, s) -> (n, substitute v, s)) l)) }
+        | Enum_literal e ->
+            Enum_literal
+              {
+                e with
+                enum_payload =
+                  (match e.enum_payload with
+                  | Payload_none -> Payload_none
+                  | Payload_positional l -> Payload_positional (List.map substitute l)
+                  | Payload_named l ->
+                      Payload_named (List.map (fun (n, v, s) -> (n, substitute v, s)) l));
+              }
         | Method_call m ->
             Method_call
               {

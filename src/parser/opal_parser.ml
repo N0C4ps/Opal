@@ -501,11 +501,7 @@ let parse (tokens : Opal_token.t list) =
           (Pattern_fields (listed, rest), close.span)
       | _ -> (Pattern_unit, variant_token.span)
     in
-    {
-      pattern_variant;
-      pattern_payload;
-      pattern_variant_span = cover start.span last_span;
-    }
+    { pattern_variant; pattern_payload; pattern_variant_span = cover start.span last_span }
   in
   (* True inside the condition of [if]/[while]/[for]: [Name {] there opens the body, so a struct
      literal needs parentheses. *)
@@ -553,9 +549,11 @@ let parse (tokens : Opal_token.t list) =
         parse_postfix (Array_length (expression, cover (expression_span expression) property.span))
     | Symbol ".", Word variant
       when (match expression with
-           | Name (n, _) -> n <> "" && n.[0] >= 'A' && n.[0] <= 'Z'
-           | _ -> false)
-           && variant <> "" && variant.[0] >= 'A' && variant.[0] <= 'Z'
+             | Name (n, _) -> n <> "" && n.[0] >= 'A' && n.[0] <= 'Z'
+             | _ -> false)
+           && variant <> ""
+           && variant.[0] >= 'A'
+           && variant.[0] <= 'Z'
            && not (List.mem variant reserved) ->
         (* [Type.Variant...]: a variant of an enum. *)
         ignore (take ());
@@ -1593,8 +1591,7 @@ let parse (tokens : Opal_token.t list) =
               | _ -> body (statement () :: acc)
             in
             body []
-        | _ ->
-            if is_statement then ([ statement () ], None) else ([], Some (expression ()))
+        | _ -> if is_statement then ([ statement () ], None) else ([], Some (expression ()))
       in
       (match kind () with Symbol "," -> ignore (take ()) | _ -> ());
       {

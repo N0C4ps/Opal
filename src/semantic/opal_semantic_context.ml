@@ -77,11 +77,7 @@ exception Compile_time_fuel_exhausted
 
 (* What an [is] test found: the enum, the variant (by position) and the names it binds, each with
    the tuple element of the enum value that holds its data. *)
-type is_result = {
-  is_enum : string;
-  is_variant : int;
-  is_bound : (local_info * int) list;
-}
+type is_result = { is_enum : string; is_variant : int; is_bound : (local_info * int) list }
 
 (* A name bound by [is]: it reads, and (when [mut]) writes, [alias_expr], a place inside the
    tested value. [alias_root]/[alias_steps] describe that place for writes. *)
@@ -159,7 +155,10 @@ type t = {
   with_constant : 'a. (unit -> 'a) -> 'a;
   (* Forward references that tie the mutually recursive checkers together. *)
   match_hook :
-    (function_info -> (string, local_info) Hashtbl.t -> Opal_ast.match_expression -> Opal_ast.statement list)
+    (function_info ->
+    (string, local_info) Hashtbl.t ->
+    Opal_ast.match_expression ->
+    Opal_ast.statement list)
     ref;
   expression_hook :
     (function_info -> (string, local_info) Hashtbl.t -> expression -> Opal_types.term) ref;

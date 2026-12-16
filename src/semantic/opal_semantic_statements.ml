@@ -277,7 +277,8 @@ let install (ctx : Opal_semantic_context.t) =
         | Expression (Match_expression ({ match_is_statement = true; _ } as m), _) ->
             let stmts = !match_hook info environment m in
             m.match_statements <- stmts;
-            if statements info environment (unreachable || !terminated) stmts then terminated := true
+            if statements info environment (unreachable || !terminated) stmts then
+              terminated := true
         | Expression (value, span) ->
             let actual = expression info environment value in
             discarded_results := (actual, span) :: !discarded_results
@@ -303,8 +304,7 @@ let install (ctx : Opal_semantic_context.t) =
                   let scoped = Hashtbl.copy environment in
                   List.iter
                     (fun (name, binding) -> Hashtbl.replace scoped name binding)
-                    (Option.value ~default:[]
-                       (Hashtbl.find_opt branch_bindings branch.branch_span));
+                    (Option.value ~default:[] (Hashtbl.find_opt branch_bindings branch.branch_span));
                   let exits =
                     statements info scoped (unreachable || !terminated) branch.branch_body
                   in

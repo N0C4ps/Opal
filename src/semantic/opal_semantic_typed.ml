@@ -138,7 +138,9 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
               if Opal_nominal.enum_is_simple variants then typed_expression operand
               else Typed_tuple_element (typed_expression operand, 0, tag_type, i.is_span)
             in
-            let discriminant = List.nth (Opal_nominal.enum_discriminants variants) result.is_variant in
+            let discriminant =
+              List.nth (Opal_nominal.enum_discriminants variants) result.is_variant
+            in
             Typed_binary
               ( tag,
                 Equal,
@@ -192,7 +194,9 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
               let slots, assignment = Opal_nominal.enum_slots variants in
               let slot_of_field = List.nth assignment index in
               let values = Array.make (List.length slots) None in
-              let place field_index value = values.(List.nth slot_of_field field_index) <- Some value in
+              let place field_index value =
+                values.(List.nth slot_of_field field_index) <- Some value
+              in
               (match e.enum_payload with
               | Payload_none -> ()
               | Payload_positional list ->
@@ -379,7 +383,11 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                 Option.map
                   (fun c ->
                     in_condition := true;
-                    let typed = Fun.protect ~finally:(fun () -> in_condition := false) (fun () -> typed_expression c) in
+                    let typed =
+                      Fun.protect
+                        ~finally:(fun () -> in_condition := false)
+                        (fun () -> typed_expression c)
+                    in
                     typed)
                   branch.branch_condition
             in

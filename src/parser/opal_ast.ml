@@ -145,7 +145,9 @@ and variant_payload =
   | Payload_named of (string * expression * Opal_span.t) list
 
 (* A name a variant pattern binds, or [_]. [mut] makes the name a write-through alias of the data. *)
-and binder = Bind of { bind_name : string; bind_mutable : bool; bind_span : Opal_span.t } | Ignore of Opal_span.t
+and binder =
+  | Bind of { bind_name : string; bind_mutable : bool; bind_span : Opal_span.t }
+  | Ignore of Opal_span.t
 
 and variant_pattern_payload =
   | Pattern_unit
@@ -161,12 +163,7 @@ and variant_pattern = {
 
 (* [value is .Variant(x)]: true when [value] holds that variant; [x] names its data in the block
    that follows and to the right of an [and]. *)
-and is_expression = {
-  is_operand : expression;
-  is_pattern : variant_pattern;
-  is_span : Opal_span.t;
-}
-
+and is_expression = { is_operand : expression; is_pattern : variant_pattern; is_span : Opal_span.t }
 and match_mode = Match_read | Match_mutable | Match_move
 
 and match_arm = {

@@ -45,8 +45,12 @@ let install declarations =
 
 let is_private_method name = Hashtbl.mem private_methods name
 let find name = Hashtbl.find_opt table name
+
 let find_enum name =
-  match find name with Some (Enum { underlying; variants; _ }) -> Some (underlying, variants) | _ -> None
+  match find name with
+  | Some (Enum { underlying; variants; _ }) -> Some (underlying, variants)
+  | _ -> None
+
 let find_struct name = match find name with Some (Struct s) -> Some s.fields | _ -> None
 
 (* Aliases are transparent: follow them (a cycle stops at the first repeated name). *)
@@ -94,7 +98,8 @@ let enum_slots variants =
           (fun f ->
             let rec find i = function
               | [] -> None
-              | t :: rest -> if t = f.field_type && not (List.mem i !used) then Some i else find (i + 1) rest
+              | t :: rest ->
+                  if t = f.field_type && not (List.mem i !used) then Some i else find (i + 1) rest
             in
             let index =
               match find 0 !slots with
