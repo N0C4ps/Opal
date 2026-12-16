@@ -63,7 +63,9 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     | Some term -> (
         let nominal = Opal_types.resolve_nominal term in
         (* A view reads the fields of what it views. *)
-        let nominal = match nominal with Some (View (_, target)) -> Some target | other -> other in
+        let nominal =
+          match nominal with Some (View (_, target)) -> Some target | other -> other
+        in
         match Option.map Opal_nominal.unalias nominal with
         | Some (Named name) -> Opal_nominal.find_struct name
         | _ -> None)

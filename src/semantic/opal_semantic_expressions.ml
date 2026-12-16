@@ -328,7 +328,8 @@ let install (ctx : Opal_semantic_context.t) =
                   (match Opal_types.resolve actual with
                   | Some typ ->
                       report ~code:"S0122" ~span
-                        (Printf.sprintf "'.%s(...)' needs a struct or enum, but the value has type %s"
+                        (Printf.sprintf
+                           "'.%s(...)' needs a struct or enum, but the value has type %s"
                            m.method_name (Opal_integer.type_to_string typ))
                   | None ->
                       report ~code:"S0055" ~span
@@ -357,14 +358,15 @@ let install (ctx : Opal_semantic_context.t) =
                                 (* A linear owner: [self] is a view of the receiver. *)
                                 View_expression { operand = base; mutable_view; span }
                             | _ ->
-                            if self_param.mutable_parameter then Mut_argument (base, span)
-                            else if self_param.move_parameter then Move_expression (base, span)
-                            else base
+                                if self_param.mutable_parameter then Mut_argument (base, span)
+                                else if self_param.move_parameter then Move_expression (base, span)
+                                else base
                           in
                           finish type_name (Call (qualified, receiver :: m.method_args, span))
                       | _ ->
                           report ~code:"S0124" ~span
-                            ~notes:[ Printf.sprintf "call it as %s.%s(...)" type_name m.method_name ]
+                            ~notes:
+                              [ Printf.sprintf "call it as %s.%s(...)" type_name m.method_name ]
                             (Printf.sprintf "'%s' is an associated function: it has no 'self'"
                                m.method_name);
                           skip ()))))

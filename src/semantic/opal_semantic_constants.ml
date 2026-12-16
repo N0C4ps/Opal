@@ -180,8 +180,14 @@ let expand_known_constants (ctx : Opal_semantic_context.t) =
       | Unary (op, value, span) -> Unary (op, aux seen value, span)
       | Binary node -> Binary { node with left = aux seen node.left; right = aux seen node.right }
       | Call (name, args, span) -> Call (name, List.map (aux seen) args, span)
-      | Method_call m -> Method_call
-          { m with method_receiver = (aux seen) m.method_receiver; method_args = List.map (aux seen) m.method_args; method_resolved = Option.map (aux seen) m.method_resolved }
+      | Method_call m ->
+          Method_call
+            {
+              m with
+              method_receiver = (aux seen) m.method_receiver;
+              method_args = List.map (aux seen) m.method_args;
+              method_resolved = Option.map (aux seen) m.method_resolved;
+            }
       | Loop_expression loop ->
           Loop_expression
             {
