@@ -1,0 +1,7 @@
+P0096_attribute_on_function.op:1:1: error[P0096]: '@repr_c' goes right before a struct or an enum
+  --> P0096_attribute_on_function.op:1:1
+   |
+1 | @repr_c
+   | ^
+opc: 1 error, 0 warnings
+exit: 1

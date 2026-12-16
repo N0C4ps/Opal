@@ -1,6 +1,13 @@
 let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
+  Hashtbl.reset Opal_ir.opaque_definitions;
   let rec value_type = function
-    | Opal_ast.Named name -> invalid_arg ("nominal type reached lowering: " ^ name)
+    | Opal_ast.Named name ->
+        if not (Hashtbl.mem Opal_ir.opaque_definitions name) then begin
+          Hashtbl.replace Opal_ir.opaque_definitions name (Opal_ir.Opaque name);
+          Hashtbl.replace Opal_ir.opaque_definitions name
+            (value_type (Opal_nominal.expand (Opal_ast.Named name)))
+        end;
+        Opal_ir.Opaque name
     | Opal_ast.Signed width -> Opal_ir.Signed width
     | Opal_ast.Unsigned width -> Opal_ir.Unsigned width
     | Opal_ast.Isize -> Opal_ir.Isize
@@ -20,6 +27,9 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
         (* Mutability is enforced by the semantic pass; the IR sees one slice type. *)
         Opal_ir.Slice (false, value_type element)
     | Opal_ast.View (_, target) -> Opal_ir.View (false, value_type target)
+    | Opal_ast.Overlay (tag, variants) ->
+        Opal_ir.Overlay
+          (value_type tag, List.map (fun (d, fields) -> (d, List.map value_type fields)) variants)
     | Opal_ast.Array_pending _ -> invalid_arg "an unresolved array length reached lowering"
   in
   let permission = function

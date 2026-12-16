@@ -78,6 +78,70 @@ fn! fechar(move r: Recurso): i32 {
     }
 }
 
+// The variants share one block of storage: the enum is as big as its largest variant.
+enum Cena {
+    Vazia,
+    Circulo(i64),
+    Retangulo { w: i32, h: i32 },
+    Rotulo(u8, bool, i16),
+}
+
+fn sobreposto(): u8 {
+    var f = Cena.Retangulo { w: 3, h: 4 }
+    var g = Cena.Retangulo { w: 3, h: 4 }
+    var t: u8 = 0
+    if f == g {
+        t += 1
+    }
+    g = .Circulo(9)
+    if f != g {
+        t += 1
+    }
+    if mut f is .Retangulo { w: mut w, h: _ } {
+        w += 10
+    }
+    if f is .Retangulo { w, h } {
+        t += (w wrap to u8) + (h wrap to u8)
+    }
+    val r = Cena.Rotulo(7, true, -2)
+    if r is .Rotulo(a, b, _) {
+        if b {
+            t += a
+        }
+    }
+    if r == Cena.Rotulo(7, true, -2) {
+        t += 1
+    }
+    return t
+}
+
+// A variant may hold a `view` of the same type: the recursion stops at the view.
+enum Lista {
+    No(i32, view Lista),
+    Fim,
+}
+
+fn somar(l: view Lista): i32 {
+    return match l {
+        .No(v, resto) => v + somar(resto),
+        .Fim => 0,
+    }
+}
+
+fn dobrar_no(l: mut view Lista) {
+    if mut l is .No(mut v, _) {
+        v *= 2
+    }
+}
+
+fn lista(): i32 {
+    val fim = Lista.Fim
+    var b = Lista.No(2, view fim)
+    val a = Lista.No(1, view b)
+    dobrar_no(mut view b)
+    return somar(view a)
+}
+
 fn! main(): u8 {
     val a: Evento = .Pontuou(5)
     val b: Evento = .Par(3, 4)
@@ -121,7 +185,7 @@ fn! main(): u8 {
     if valor(a) == 5 and valor(b) == 7 and valor(c) == 9 and valor(d) == 0 and valor(m) == 15 {
         if soma == 26 and retangulo.area() == 12 and unitario.area() == 3 and circulo.area() == 48 {
             if raio == 3 and numero(.Azul) == 3 and numero(peca.cor) == 2 and Cor.Azul != Cor.Verde {
-                if a == Evento.Pontuou(5) and a != b and c != d and x == 1 and y == 2 {
+                if a == Evento.Pontuou(5) and a != b and c != d and x == 1 and y == 2 and sobreposto() == 27 and lista() == 5 {
                     return 42
                 }
             }

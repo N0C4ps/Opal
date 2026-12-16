@@ -1155,7 +1155,24 @@ let install (ctx : Opal_semantic_context.t) =
           "'is' and 'match' test a variable or one of its fields";
         boolean
     | Some (root_name, _, steps) -> (
-        match Option.map Opal_nominal.unalias (Opal_types.resolve actual) with
+        let through_view, resolved =
+          match Option.map Opal_nominal.unalias (Opal_types.resolve actual) with
+          | Some (View (_, target)) -> (true, Some (Opal_nominal.unalias target))
+          | other -> (false, other)
+        in
+        (* A view is looked through: the test reads the value it refers to. *)
+        let operand =
+          if through_view then begin
+            let dereferenced = Deref (operand, span) in
+            Option.iter
+              (fun target -> Expression_table.replace expression_types dereferenced (Opal_types.Primitive target))
+              resolved;
+            dereferenced
+          end
+          else operand
+        in
+        let steps = if through_view then steps @ [ Step_deref ] else steps in
+        match resolved with
         | Some (Named en) when Opal_nominal.find_enum en <> None -> (
             let _, variants = Option.get (Opal_nominal.find_enum en) in
             let found =
@@ -1173,8 +1190,7 @@ let install (ctx : Opal_semantic_context.t) =
                   (Printf.sprintf "enum '%s' has no variant '%s'" en pattern.pattern_variant);
                 boolean
             | Some (variant_index, variant) ->
-                let _, assignment = Opal_nominal.enum_slots variants in
-                let slots_of_variant = List.nth assignment variant_index in
+                let first_field = Opal_nominal.variant_first_element variants variant_index in
                 let root = Hashtbl.find_opt environment root_name in
                 if mutable_test then begin
                   let writable =
@@ -1189,6 +1205,7 @@ let install (ctx : Opal_semantic_context.t) =
                     report ~code:"S0143" ~span
                       "'mut ... is' needs a var or a 'mut view' to write through"
                   else
+                    if not through_view then
                     Option.iter
                       (fun (root : local_info) ->
                         (* Writing through the names counts as writing the value. *)
@@ -1283,7 +1300,7 @@ let install (ctx : Opal_semantic_context.t) =
                               (Printf.sprintf "'mut %s' needs the test to be on a 'mut' value"
                                  bind_name);
                           let field = List.nth variant.variant_fields index in
-                          let element = List.nth slots_of_variant index + 1 in
+                          let element = first_field + index in
                           let binding =
                             {
                               local_id = fresh_local_id ();
@@ -1325,7 +1342,7 @@ let install (ctx : Opal_semantic_context.t) =
                     bound
                 in
                 Expression_table.replace is_results expr
-                  { is_enum = en; is_variant = variant_index; is_bound = bindings };
+                  { is_enum = en; is_variant = variant_index; is_bound = bindings; is_deref = through_view };
                 boolean)
         | Some typ ->
             report ~code:"S0145" ~span
@@ -1343,7 +1360,12 @@ let install (ctx : Opal_semantic_context.t) =
     let scrutinee = m.match_scrutinee in
     let actual = expression caller environment scrutinee in
     let enum =
-      match Option.map Opal_nominal.unalias (Opal_types.resolve actual) with
+      let resolved =
+        match Option.map Opal_nominal.unalias (Opal_types.resolve actual) with
+        | Some (View (_, target)) -> Some (Opal_nominal.unalias target)
+        | other -> other
+      in
+      match resolved with
       | Some (Named en) -> Option.map (fun (_, v) -> (en, v)) (Opal_nominal.find_enum en)
       | _ -> None
     in

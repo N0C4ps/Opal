@@ -14,6 +14,7 @@ let local_region depth = 2 + depth
 let rec carries_slice = function
   | Slice _ | View _ | Str -> true
   | Tuple elements -> List.exists carries_slice elements
+  | Overlay (tag, variants) -> carries_slice (Tuple (overlay_elements tag variants))
   | Array (_, element) -> carries_slice element
   | _ -> false
 

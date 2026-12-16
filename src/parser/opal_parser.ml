@@ -1876,7 +1876,10 @@ let parse (tokens : Opal_token.t list) =
   in
   let types = ref [] in
   let methods = ref [] in
+  let pending_repr_c = ref false in
   let type_declaration () =
+    let repr_c = !pending_repr_c in
+    pending_repr_c := false;
     let keyword = take () in
     let name_token = current () in
     let name = identifier () in
@@ -2039,7 +2042,7 @@ let parse (tokens : Opal_token.t list) =
       in
       let fields = fields [] in
       let close = expect_symbol "}" in
-      types := Opal_nominal.Struct { name; fields; span = cover keyword.span close.span } :: !types
+      types := Opal_nominal.Struct { name; fields; repr_c; span = cover keyword.span close.span } :: !types
     end
   in
   let rec declarations docs acc constants =
@@ -2075,6 +2078,23 @@ let parse (tokens : Opal_token.t list) =
             fail_at ~code:"P0082" extern_token.span "'extern \"C\"' must be followed by 'fn!'";
           let f = function_decl ~extern_abi:abi [] (List.rev docs) in
           declarations [] (f :: acc) constants
+        with Parse_error d ->
+          diagnostics := d :: !diagnostics;
+          synchronize ();
+          declarations [] acc constants)
+    | Symbol "@" -> (
+        try
+          let at = take () in
+          let name_token = current () in
+          let name = identifier () in
+          if name <> "repr_c" then
+            fail_at ~code:"P0095" name_token.span
+              (Printf.sprintf "unknown attribute '@%s': the only attribute is @repr_c" name);
+          (match kind () with
+          | Word ("struct" | "enum") -> ()
+          | _ -> fail_at ~code:"P0096" at.span "'@repr_c' goes right before a struct or an enum");
+          pending_repr_c := true;
+          declarations docs acc constants
         with Parse_error d ->
           diagnostics := d :: !diagnostics;
           synchronize ();

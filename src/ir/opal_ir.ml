@@ -14,9 +14,15 @@ type value_type =
   | Mmio of value_type
   | Raw_pointer of value_type
   | Tuple of value_type list
+  (* The target of a view of a recursive type, which is only ever read through the view. *)
+  | Opaque of string
   | Array of int * value_type
   | Slice of bool * value_type
   | View of bool * value_type
+  (* A data enum: a tag and one blob that the fields of every variant share. Element 0 is the
+     tag; the others are the fields of every variant, in order. Each variant is its tag value and
+     its field types. *)
+  | Overlay of value_type * (int * value_type list) list
 
 type effect_permission = Pure | General_effects
 type unary_operator = Bitwise_not | Logical_not
@@ -281,6 +287,79 @@ let expression_type = function
   | Character_constant _ -> Char
   | String_constant _ -> Str
 
+(* The type an [Opaque] name stands for, filled in by lowering. *)
+let opaque_definitions : (string, value_type) Hashtbl.t = Hashtbl.create 8
+
+let resolve_opaque = function
+  | Opaque name as typ -> (
+      match Hashtbl.find_opt opaque_definitions name with Some defined -> defined | None -> typ)
+  | typ -> typ
+
+(* The elements of a tuple or of an [Overlay]: the tag, then the fields of every variant. *)
+let tuple_like_elements = function
+  | Tuple elements -> Some elements
+  | Overlay (tag, variants) -> Some (tag :: List.concat_map snd variants)
+  | _ -> None
+
+let rec overlay_blob ~bits variants =
+  let fields_layout fields =
+    let align = List.fold_left (fun a e -> max a (snd (layout ~bits e))) 1 fields in
+    let total =
+      List.fold_left
+        (fun offset e ->
+          let size, alignment = layout ~bits e in
+          ((offset + alignment - 1) / alignment * alignment) + size)
+        0 fields
+    in
+    (total, align)
+  in
+  let align = ref 1 and size = ref 0 in
+  List.iter
+    (fun (_, fields) ->
+      let total, a = fields_layout fields in
+      align := max !align a;
+      size := max !size total)
+    variants;
+  let align = min !align 16 in
+  (align, (!size + align - 1) / align * align)
+
+(* Size and alignment of a value in memory, with the padding of a struct-like layout. *)
+and layout ~bits (typ : value_type) =
+  let pointer = bits / 8 in
+  match typ with
+  | Signed n | Unsigned n ->
+      let bytes = max 1 (n / 8) in
+      (bytes, min bytes 16)
+  | Isize | Usize | Region | View _ | Mmio _ | Raw_pointer _ -> (pointer, pointer)
+  | F32 -> (4, 4)
+  | F64 -> (8, 8)
+  | Bool -> (1, 1)
+  | Char -> (4, 4)
+  | Void | Opaque _ -> (0, 1)
+  | Tuple elements ->
+      let align = List.fold_left (fun a e -> max a (snd (layout ~bits e))) 1 elements in
+      let total =
+        List.fold_left
+          (fun offset e ->
+            let size, alignment = layout ~bits e in
+            ((offset + alignment - 1) / alignment * alignment) + size)
+          0 elements
+      in
+      ((total + align - 1) / align * align, align)
+  | Array (n, element) ->
+      let size, alignment = layout ~bits element in
+      (n * size, alignment)
+  | Slice _ | Str -> (2 * pointer, pointer)
+  | Overlay (tag, variants) ->
+      let tag_size, tag_align = layout ~bits tag in
+      let blob_align, blob_size = overlay_blob ~bits variants in
+      let align = max tag_align blob_align in
+      let offset = (tag_size + blob_align - 1) / blob_align * blob_align in
+      let total = offset + blob_size in
+      ((total + align - 1) / align * align, align)
+
+
+
 let rec value_type_name = function
   | Signed n -> "i" ^ string_of_int n
   | Unsigned n -> "u" ^ string_of_int n
@@ -301,6 +380,8 @@ let rec value_type_name = function
       (if mutable_view then "mut []" else "[]") ^ value_type_name element
   | View (mutable_view, target) ->
       (if mutable_view then "mut view " else "view ") ^ value_type_name target
+  | Overlay _ -> "enum"
+  | Opaque name -> name
 
 let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
   let errors = ref [] in
@@ -316,9 +397,11 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
   let rec valid_type = function
     | Void -> true
     | Tuple elements -> List.length elements >= 1 && List.for_all valid_type elements
+    | Overlay (tag, variants) -> valid_type tag && List.for_all (fun (_, fields) -> List.for_all valid_type fields) variants
     | Array (length, element) -> length >= 0 && valid_type element
     | Slice (_, element) -> valid_type element
     | View (_, target) -> valid_type target
+    | Opaque _ -> true
     | Region | Str -> true
     | Mmio target | Raw_pointer target -> valid_type target
     | typ -> valid_integer typ || valid_float typ || typ = Bool || typ = Char
@@ -326,6 +409,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
   let rec supports_equality = function
     | Str -> true
     | Tuple elements -> List.for_all supports_equality elements
+    | Overlay (tag, variants) -> List.for_all supports_equality (tag :: List.concat_map snd variants)
     | Array (_, element) | Slice (_, element) -> supports_equality element
     | Void -> true
     | typ -> valid_integer typ || valid_float typ || typ = Bool || typ = Char
@@ -333,11 +417,13 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
   let rec element_at typ path =
     match (typ, path) with
     | _, [] -> Some typ
-    | Tuple elements, Path_field index :: rest ->
-        if index >= 0 && index < List.length elements then element_at (List.nth elements index) rest
-        else None
+    | (Tuple _ | Overlay _), Path_field index :: rest -> (
+        match tuple_like_elements typ with
+        | Some elements when index >= 0 && index < List.length elements ->
+            element_at (List.nth elements index) rest
+        | _ -> None)
     | (Array (_, element) | Slice (_, element)), Path_index _ :: rest -> element_at element rest
-    | View (_, target), Path_deref :: rest -> element_at target rest
+    | View (_, target), Path_deref :: rest -> element_at (resolve_opaque target) rest
     | _ -> None
   in
   let rec place_root = function
@@ -598,15 +684,15 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         ignore conditional_span
     | Tuple_construct { elements; typ; _ } -> (
         List.iter (verify_expr fn parameters locals) elements;
-        match typ with
-        | Tuple types when List.length types = List.length elements ->
+        match (match tuple_like_elements typ with Some types -> Some types | None -> None) with
+        | Some types when List.length types = List.length elements ->
             if List.map expression_type elements <> types then
               error "tuple construction has element types that differ from the tuple type"
         | _ -> error "tuple construction has a non-tuple type")
     | Tuple_element { tuple; index; typ; _ } -> (
         verify_expr fn parameters locals tuple;
-        match expression_type tuple with
-        | Tuple types ->
+        match tuple_like_elements (expression_type tuple) with
+        | Some types ->
             if index < 0 || index >= List.length types then
               error "tuple element index is outside the tuple"
             else if List.nth types index <> typ then error "tuple element type mismatch"
@@ -703,12 +789,14 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         verify_expr fn parameters locals place;
         match typ with
         | View (_, target) ->
-            if expression_type place <> target then error "view target type mismatch"
+            if expression_type place <> resolve_opaque target then error "view target type mismatch"
         | _ -> error "view creation must produce a view type")
     | Deref { view; typ; _ } -> (
         verify_expr fn parameters locals view;
         match expression_type view with
-        | View (_, target) -> if target <> typ then error "dereference type mismatch"
+        | View (_, target) ->
+            if resolve_opaque target <> typ then
+              error "dereference type mismatch"
         | _ -> error "dereference of a non-view value")
     | Array_length { array; length; _ } -> (
         verify_expr fn parameters locals array;
@@ -1080,3 +1168,5 @@ let rec string_of_primitive_type = function
       (if mutable_view then "mut []" else "[]") ^ string_of_primitive_type element
   | View (mutable_view, target) ->
       (if mutable_view then "mut view " else "view ") ^ string_of_primitive_type target
+  | Overlay _ -> "enum"
+  | Opaque name -> name

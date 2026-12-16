@@ -44,6 +44,9 @@ type conversion_policy =
   | Bits_conversion
   | Try_conversion
 
+(* The elements of an [Overlay]: the tag, then the fields of every variant. *)
+let overlay_elements tag variants = tag :: List.concat_map snd variants
+
 (* An array length written as a constant expression, such as [N] or [N * 2 + 1]. *)
 type length_expression =
   | Length_integer of integer_literal
@@ -64,6 +67,10 @@ type value_type =
   | Str (* UTF-8 text: a read-only view of valid bytes, laid out like []u8 *)
   | Named of string (* a [struct] or [type] alias, resolved through [Opal_nominal] *)
   | Tuple of value_type list
+  (* A data enum: its tag type and, per variant, its tag value and its field types. The elements
+     of the value are the tag, then the fields of every variant in order; the fields of different
+     variants share storage. *)
+  | Overlay of value_type * (int * value_type list) list
   | Array of int * value_type
   (* [[]T] when false, [mut []T] when true: a view of contiguous elements. *)
   | Slice of bool * value_type

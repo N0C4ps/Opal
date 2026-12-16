@@ -16,6 +16,7 @@ let rec category = function
   | Region -> Linear
   | View (true, _) | Slice (true, _) -> Affine
   | Tuple elements -> List.fold_left (fun worst t -> max_category worst (category t)) Copy elements
+  | Overlay (tag, variants) -> category (Tuple (overlay_elements tag variants))
   | Array (_, element) -> category element
   | _ -> Copy
 
@@ -26,6 +27,7 @@ and max_category a b =
 let rec plain = function
   | View _ | Slice _ | Str | Region -> false
   | Tuple elements -> List.for_all plain elements
+  | Overlay (tag, variants) -> plain (Tuple (overlay_elements tag variants))
   | Array (_, element) -> plain element
   | _ -> true
 

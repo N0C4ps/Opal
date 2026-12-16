@@ -13,33 +13,7 @@ let free_headroom = 4096
    may call. *)
 let frame_slack = 512
 
-(* Size and alignment of a value in memory, with the padding of a struct-like layout. *)
-let rec layout ~bits (typ : Opal_ir.value_type) =
-  let pointer = bits / 8 in
-  match typ with
-  | Opal_ir.Signed n | Opal_ir.Unsigned n ->
-      let bytes = max 1 (n / 8) in
-      (bytes, min bytes 16)
-  | Isize | Usize | Region | View _ | Mmio _ | Raw_pointer _ -> (pointer, pointer)
-  | F32 -> (4, 4)
-  | F64 -> (8, 8)
-  | Bool -> (1, 1)
-  | Char -> (4, 4)
-  | Void -> (0, 1)
-  | Tuple elements ->
-      let align = List.fold_left (fun a e -> max a (snd (layout ~bits e))) 1 elements in
-      let total =
-        List.fold_left
-          (fun offset e ->
-            let size, alignment = layout ~bits e in
-            ((offset + alignment - 1) / alignment * alignment) + size)
-          0 elements
-      in
-      ((total + align - 1) / align * align, align)
-  | Array (n, element) ->
-      let size, alignment = layout ~bits element in
-      (n * size, alignment)
-  | Slice _ | Str -> (2 * pointer, pointer)
+let layout = Opal_ir.layout
 
 let size ~bits typ = fst (layout ~bits typ)
 

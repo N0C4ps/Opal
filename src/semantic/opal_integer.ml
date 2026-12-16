@@ -294,3 +294,4 @@ let rec type_to_string = function
   | Opal_ast.Raw_pointer (mutable_pointer, target) ->
       (if mutable_pointer then "mut raw_ptr " else "raw_ptr ") ^ type_to_string target
   | Opal_ast.Array_pending (_, element) -> "[?]" ^ type_to_string element
+  | Opal_ast.Overlay _ -> "enum"

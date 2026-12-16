@@ -1,0 +1,7 @@
+P0095_unknown_attribute.op:1:2: error[P0095]: unknown attribute '@packed': the only attribute is @repr_c
+  --> P0095_unknown_attribute.op:1:2
+   |
+1 | @packed
+   |  ^^^^^^
+opc: 1 error, 0 warnings
+exit: 1

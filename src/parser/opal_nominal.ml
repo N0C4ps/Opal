@@ -21,7 +21,7 @@ type variant = {
 
 type declaration =
   | Alias of { name : string; target : value_type; span : Opal_span.t }
-  | Struct of { name : string; fields : field list; span : Opal_span.t }
+  | Struct of { name : string; fields : field list; repr_c : bool; span : Opal_span.t }
   | Enum of {
       name : string;
       underlying : value_type option;
@@ -87,33 +87,84 @@ let enum_tag_type underlying variants =
       else if List.length variants > 256 then Unsigned 16
       else Unsigned 8
 
-(* The slot types and, per variant, the slot of each of its fields. *)
-let enum_slots variants =
-  let slots = ref [] in
-  let assignment =
-    List.map
-      (fun v ->
-        let used = ref [] in
-        List.map
-          (fun f ->
-            let rec find i = function
-              | [] -> None
-              | t :: rest ->
-                  if t = f.field_type && not (List.mem i !used) then Some i else find (i + 1) rest
-            in
-            let index =
-              match find 0 !slots with
-              | Some i -> i
-              | None ->
-                  slots := !slots @ [ f.field_type ];
-                  List.length !slots - 1
-            in
-            used := index :: !used;
-            index)
-          v.variant_fields)
-      variants
+(* The element of an enum value that holds the first field of variant [index]: element 0 is the
+   tag, then come the fields of every variant, in order. *)
+let variant_first_element variants index =
+  let before = List.filteri (fun i _ -> i < index) variants in
+  1 + List.fold_left (fun total v -> total + List.length v.variant_fields) 0 before
+
+(* The alignment the automatic field order sorts by: the natural alignment of a type, with a
+   pointer taken as 8 bytes so that the order does not depend on the target. *)
+let rec field_alignment ?(seen = []) typ =
+  let again = field_alignment ~seen in
+  match typ with
+  | Signed n | Unsigned n -> min 16 (max 1 (n / 8))
+  | Isize | Usize | Region | Str | View _ | Slice _ | Mmio _ | Raw_pointer _ -> 8
+  | F32 | Char -> 4
+  | F64 -> 8
+  | Bool | Void -> 1
+  | Tuple elements -> List.fold_left (fun a e -> max a (again e)) 1 elements
+  | Overlay (tag, variants) ->
+      List.fold_left (fun a e -> max a (again e)) 1 (overlay_elements tag variants)
+  | Array (_, element) | Array_pending (_, element) -> again element
+  | Named name when List.mem name seen -> 1
+  | Named name -> (
+      let seen = name :: seen in
+      match find name with
+      | Some (Alias { target; _ }) -> field_alignment ~seen target
+      | Some (Struct { fields; _ }) ->
+          List.fold_left (fun a f -> max a (field_alignment ~seen f.field_type)) 1 fields
+      | Some (Enum { underlying; variants; _ }) ->
+          List.fold_left
+            (fun a v ->
+              List.fold_left (fun a f -> max a (field_alignment ~seen f.field_type)) a v.variant_fields)
+            (field_alignment ~seen (enum_tag_type underlying variants))
+            variants
+      | Some (Private_method _) | None -> 1)
+
+(* The declared index of each field, listed in the order the fields are stored: widest alignment
+   first, so that the padding between them is smallest; ties keep the declared order. A
+   [@repr_c] struct is stored in the declared order. *)
+let physical_order name =
+  match find name with
+  | Some (Struct { fields; repr_c; _ }) ->
+      let indexed = List.mapi (fun i f -> (i, field_alignment f.field_type)) fields in
+      if repr_c then List.map fst indexed
+      else List.map fst (List.stable_sort (fun (_, a) (_, b) -> compare b a) indexed)
+  | _ -> []
+
+(* Where the field declared at [index] is stored. *)
+let physical_index name index =
+  let rec go position = function
+    | [] -> index
+    | declared :: rest -> if declared = index then position else go (position + 1) rest
   in
-  (!slots, assignment)
+  go 0 (physical_order name)
+
+(* Whether the type [name] holds a view that leads back to itself (a list node that holds a view
+   of the next node). Its views are not expanded, so that the type stays finite. *)
+let recursive_through_view name =
+  let visited = ref [] in
+  let rec go in_view typ =
+    match typ with
+    | Named n -> (
+        if n = name && in_view then true
+        else if List.mem n !visited then false
+        else begin
+          visited := n :: !visited;
+          match find n with
+          | Some (Alias { target; _ }) -> go in_view target
+          | Some (Struct { fields; _ }) -> List.exists (fun f -> go in_view f.field_type) fields
+          | Some (Enum { variants; _ }) ->
+              List.exists (fun v -> List.exists (fun f -> go in_view f.field_type) v.variant_fields) variants
+          | Some (Private_method _) | None -> false
+        end)
+    | Tuple elements -> List.exists (go in_view) elements
+    | Array (_, element) | Slice (_, element) -> go in_view element
+    | View (_, target) -> go true target
+    | _ -> false
+  in
+  go false (Named name)
 
 (* The structural type: aliases followed, every struct replaced by the tuple of its fields. *)
 let rec expand ?(seen = []) typ =
@@ -123,17 +174,30 @@ let rec expand ?(seen = []) typ =
       match find name with
       | Some (Alias { target; _ }) -> expand ~seen:(name :: seen) target
       | Some (Struct { fields; _ }) ->
-          Tuple (List.map (fun f -> expand ~seen:(name :: seen) f.field_type) fields)
+          Tuple
+            (List.map
+               (fun declared ->
+                 expand ~seen:(name :: seen) (List.nth fields declared).field_type)
+               (physical_order name))
       | Some (Enum { underlying; variants; _ }) ->
           let tag = enum_tag_type underlying variants in
           if enum_is_simple variants then tag
           else
-            let slots, _ = enum_slots variants in
-            Tuple (tag :: List.map (expand ~seen:(name :: seen)) slots)
+            let discriminants = enum_discriminants variants in
+            Overlay
+              ( tag,
+                List.map2
+                  (fun d v ->
+                    (d, List.map (fun f -> expand ~seen:(name :: seen) f.field_type) v.variant_fields))
+                  discriminants variants )
       | Some (Private_method _) | None -> typ)
   | Tuple elements -> Tuple (List.map (expand ~seen) elements)
   | Array (n, element) -> Array (n, expand ~seen element)
   | Slice (m, element) -> Slice (m, expand ~seen element)
+  | View (m, (Named target_name as target)) ->
+      let target_name = match unalias (Named target_name) with Named n -> n | _ -> target_name in
+      if recursive_through_view target_name then View (m, Named target_name)
+      else View (m, expand ~seen target)
   | View (m, target) -> View (m, expand ~seen target)
   | Mmio (m, target) -> Mmio (m, expand ~seen target)
   | Raw_pointer (m, target) -> Raw_pointer (m, expand ~seen target)
@@ -145,6 +209,7 @@ let is_linear typ =
   let rec go = function
     | Region -> true
     | Tuple elements -> List.exists go elements
+    | Overlay (tag, variants) -> List.exists go (overlay_elements tag variants)
     | Array (_, element) -> go element
     | _ -> false
   in

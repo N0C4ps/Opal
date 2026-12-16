@@ -80,7 +80,7 @@ let check (ctx : Opal_semantic_context.t) (declarations : Opal_nominal.declarati
           if contains [ name ] target <> None && Hashtbl.mem declared name then
             report ~code:"S0116" ~span
               (Printf.sprintf "type '%s' is defined in terms of itself" (name_of declaration))
-      | Opal_nominal.Struct { name; fields; span } ->
+      | Opal_nominal.Struct { name; fields; span; _ } ->
           if fields = [] then
             report ~code:"S0117" ~span (Printf.sprintf "struct '%s' needs at least one field" name);
           let seen = Hashtbl.create 8 in

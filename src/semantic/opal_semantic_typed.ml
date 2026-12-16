@@ -69,14 +69,16 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
           match nominal with Some (View (_, target)) -> Some target | other -> other
         in
         match Option.map Opal_nominal.unalias nominal with
-        | Some (Named name) -> Opal_nominal.find_struct name
+        | Some (Named name) -> Option.map (fun fields -> (name, fields)) (Opal_nominal.find_struct name)
         | _ -> None)
     | None -> None
   in
   let is_view_expression expression =
     match Expression_table.find_opt expression_types expression with
     | Some term -> (
-        match Opal_types.resolve term with Some (View (_, target)) -> Some target | _ -> None)
+        match Opal_types.resolve term with
+        | Some (View (_, target)) -> Some (Opal_nominal.expand target)
+        | _ -> None)
     | None -> None
   in
   (* True while the condition of a branch is translated: the names an [is] binds still read the
@@ -134,9 +136,15 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
               | None -> (None, [])
             in
             let tag_type = Opal_nominal.expand (Opal_nominal.enum_tag_type underlying variants) in
+            let operand_value =
+              if result.is_deref then
+                Typed_deref
+                  (typed_expression operand, Opal_nominal.expand (Named result.is_enum), i.is_span)
+              else typed_expression operand
+            in
             let tag =
-              if Opal_nominal.enum_is_simple variants then typed_expression operand
-              else Typed_tuple_element (typed_expression operand, 0, tag_type, i.is_span)
+              if Opal_nominal.enum_is_simple variants then operand_value
+              else Typed_tuple_element (operand_value, 0, tag_type, i.is_span)
             in
             let discriminant =
               List.nth (Opal_nominal.enum_discriminants variants) result.is_variant
@@ -191,38 +199,35 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
             in
             if Opal_nominal.enum_is_simple variants then tag
             else
-              let slots, assignment = Opal_nominal.enum_slots variants in
-              let slot_of_field = List.nth assignment index in
-              let values = Array.make (List.length slots) None in
-              let place field_index value =
-                values.(List.nth slot_of_field field_index) <- Some value
-              in
+              let values = Array.make (List.length variant.variant_fields) None in
               (match e.enum_payload with
               | Payload_none -> ()
               | Payload_positional list ->
-                  List.iteri (fun i value -> place i (typed_expression value)) list
+                  List.iteri (fun i value -> values.(i) <- Some (typed_expression value)) list
               | Payload_named list ->
                   List.iter
                     (fun (field, value, _) ->
                       match Opal_nominal.field_index variant.variant_fields field with
-                      | Some (i, _) -> place i (typed_expression value)
+                      | Some (i, _) -> values.(i) <- Some (typed_expression value)
                       | None -> ())
                     list);
+              let field_value (v_index, (v : Opal_nominal.variant)) =
+                List.mapi
+                  (fun i (f : Opal_nominal.field) ->
+                    match if v_index = index then values.(i) else None with
+                    | Some value -> value
+                    | None -> Typed_zero (Opal_nominal.expand f.field_type, e.enum_span))
+                  v.variant_fields
+              in
               Typed_tuple
-                ( tag
-                  :: List.mapi
-                       (fun i slot ->
-                         match values.(i) with
-                         | Some value -> value
-                         | None -> Typed_zero (Opal_nominal.expand slot, e.enum_span))
-                       slots,
-                  typ,
-                  e.enum_span ))
+                (tag :: List.concat_map field_value (List.mapi (fun i v -> (i, v)) variants), typ, e.enum_span))
     | Field_access (inner, field, span) ->
         let index =
           match struct_fields_of inner with
-          | Some fields -> (
-              match Opal_nominal.field_index fields field with Some (i, _) -> i | None -> 0)
+          | Some (name, fields) -> (
+              match Opal_nominal.field_index fields field with
+              | Some (i, _) -> Opal_nominal.physical_index name i
+              | None -> 0)
           | None -> 0
         in
         let base = typed_expression inner in
@@ -259,6 +264,10 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                       | Some default -> typed_expression default
                       | None -> invalid_arg "struct literal without a value for a field"))
                 fields
+            in
+            (* The values go in the order the fields are stored. *)
+            let values =
+              List.map (fun declared -> List.nth values declared) (Opal_nominal.physical_order name)
             in
             Typed_tuple (values, typ, literal.literal_span)
         | None -> invalid_arg "an inferred struct literal reached the typed AST")
@@ -297,7 +306,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     | View_expression v ->
         Typed_view
           { view_operand = typed_expression v.operand; view_type = typ; view_span = v.span }
-    | Deref (inner, span) -> Typed_deref (typed_expression inner, typ, span)
+    | Deref (inner, span) -> Typed_deref (typed_expression inner, Opal_nominal.expand typ, span)
     | Move_expression (inner, span) -> Typed_move (typed_expression inner, span)
     | Array_length (inner, span)
       when match Expression_table.find_opt expression_types inner with
@@ -548,7 +557,9 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
               match !current with
               | Some (Named name) ->
                   Option.bind (Opal_nominal.find_struct name) (fun fields ->
-                      Opal_nominal.field_index fields field)
+                      Option.map
+                        (fun (index, typ) -> (Opal_nominal.physical_index name index, typ))
+                        (Opal_nominal.field_index fields field))
               | _ -> None
             in
             match found with
@@ -665,6 +676,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                        (fun index part -> bindings part (path @ [ index ]) (element_nominal index))
                        parts)
               | Pattern_struct (fields, _, _) ->
+                  let struct_name = match nominal with Some (Named name) -> name | _ -> "" in
                   let decls =
                     match nominal with
                     | Some (Named name) -> Option.value ~default:[] (Opal_nominal.find_struct name)
@@ -674,7 +686,9 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                     (fun (field, part, _) ->
                       match Opal_nominal.field_index decls field with
                       | Some (index, typ) ->
-                          bindings part (path @ [ index ]) (Some (Opal_nominal.unalias typ))
+                          bindings part
+                            (path @ [ Opal_nominal.physical_index struct_name index ])
+                            (Some (Opal_nominal.unalias typ))
                       | None -> [])
                     fields
             in

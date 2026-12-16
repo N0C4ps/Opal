@@ -31,6 +31,32 @@ fn dobra(p: Ponto): Ponto {
     return .{ x: p.x * 2, y: p.y * 2 }
 }
 
+// The compiler stores the fields widest first, to leave the least padding between them.
+// `@repr_c` keeps the declared order and the alignment of the target, for C code.
+struct Solto {
+    a: u8,
+    b: u64,
+    c: u8,
+    d: u32,
+}
+
+@repr_c
+struct Fixo {
+    a: u8,
+    b: u64,
+    c: u8,
+    d: u32,
+}
+
+fn layout(): u8 {
+    var s = Solto { a: 1, b: 2, c: 3, d: 4 }
+    var f = Fixo { a: 1, b: 2, c: 3, d: 4 }
+    s.c = 10
+    f.d = 20
+    val { a, c, d, _ } = s
+    return a + c + (f.d wrap to u8) + (f.b wrap to u8) + (d wrap to u8) + (s.b wrap to u8)
+}
+
 fn! main(): u8 {
     val x: i32 = 10
     var p = Ponto { x, y: 20 }
@@ -44,7 +70,7 @@ fn! main(): u8 {
     val c = Config { altura: 10 }
     val padrao: Config = .{}
     val tudo = Config { largura: 2, altura: 3, ativo: false }
-    if j.pos == esperado and j.id == 7 and soma(d) == 22 and j.vivo and area(c) == 800 and padrao.ativo and area(padrao) == 1920 and area(tudo) == 6 and not tudo.ativo {
+    if j.pos == esperado and j.id == 7 and soma(d) == 22 and j.vivo and area(c) == 800 and padrao.ativo and area(padrao) == 1920 and area(tudo) == 6 and not tudo.ativo and layout() == 39 {
         return 42
     }
     return 1

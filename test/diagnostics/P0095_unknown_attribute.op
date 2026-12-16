@@ -1,0 +1,9 @@
+@packed
+struct Ponto {
+    x: i32,
+    y: i32,
+}
+
+fn! main(): u8 {
+    return 0
+}

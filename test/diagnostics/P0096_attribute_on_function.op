@@ -1,0 +1,4 @@
+@repr_c
+fn! main(): u8 {
+    return 0
+}

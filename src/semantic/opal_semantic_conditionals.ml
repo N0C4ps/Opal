@@ -53,7 +53,7 @@ let install (ctx : Opal_semantic_context.t) =
       | Some Char -> Some `Char
       | Some Void -> Some `Void
       | Some (Region | Str | Named _) -> None
-      | Some (Tuple _ | Array _ | Slice _ | View _ | Mmio _ | Raw_pointer _ | Array_pending _) ->
+      | Some (Tuple _ | Overlay _ | Array _ | Slice _ | View _ | Mmio _ | Raw_pointer _ | Array_pending _) ->
           None
       | None -> None
     in
