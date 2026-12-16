@@ -1,0 +1,7 @@
+enum Evento { Pontuou(i32), Par(i32, i32) }
+
+fn! main(): u8 {
+    val e = Evento.Par(1)
+    val f = Evento.Pontuou(1, 2)
+    return 0
+}

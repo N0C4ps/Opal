@@ -13,6 +13,7 @@ let install (ctx : Opal_semantic_context.t) =
     operator_constraints;
     compound_zero_checks;
     reachable_conditional_branches;
+    branch_bindings;
     checking_unreachable_branch;
     all_locals;
     assignment_targets;
@@ -30,6 +31,7 @@ let install (ctx : Opal_semantic_context.t) =
     conditional_type_hook;
     loop_type_hook;
     statements_hook;
+    match_hook;
     _;
   } =
     ctx
@@ -272,6 +274,10 @@ let install (ctx : Opal_semantic_context.t) =
                 void_returns := (actual, span) :: !void_returns);
             current_flow_events := Flow_terminate :: !current_flow_events;
             terminated := true
+        | Expression (Match_expression ({ match_is_statement = true; _ } as m), _) ->
+            let stmts = !match_hook info environment m in
+            m.match_statements <- stmts;
+            if statements info environment (unreachable || !terminated) stmts then terminated := true
         | Expression (value, span) ->
             let actual = expression info environment value in
             discarded_results := (actual, span) :: !discarded_results
@@ -294,9 +300,13 @@ let install (ctx : Opal_semantic_context.t) =
                   current_flow_events := [];
                   let prior_unreachable = !checking_unreachable_branch in
                   checking_unreachable_branch := not (branch_live branch);
+                  let scoped = Hashtbl.copy environment in
+                  List.iter
+                    (fun (name, binding) -> Hashtbl.replace scoped name binding)
+                    (Option.value ~default:[]
+                       (Hashtbl.find_opt branch_bindings branch.branch_span));
                   let exits =
-                    statements info (Hashtbl.copy environment) (unreachable || !terminated)
-                      branch.branch_body
+                    statements info scoped (unreachable || !terminated) branch.branch_body
                   in
                   let branch_events = List.rev !current_flow_events in
                   checking_unreachable_branch := prior_unreachable;
@@ -314,7 +324,8 @@ let install (ctx : Opal_semantic_context.t) =
                 (List.combine conditional.conditional_branches branch_results)
             in
             let has_else =
-              match List.rev live with { branch_condition = None; _ } :: _ -> true | _ -> false
+              conditional.conditional_total
+              || match List.rev live with { branch_condition = None; _ } :: _ -> true | _ -> false
             in
             current_flow_events :=
               Flow_branches (if has_else then branch_events else branch_events @ [ [] ])

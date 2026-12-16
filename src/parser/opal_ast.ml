@@ -111,6 +111,9 @@ type expression =
   | Field_access of expression * string * Opal_span.t
   | Struct_literal of struct_literal
   | Method_call of method_call
+  | Enum_literal of enum_literal
+  | Is_expression of is_expression
+  | Match_expression of match_expression
   | Array_expression of expression list * Opal_span.t
   | Array_repeat of expression * expression * Opal_span.t
   | Index of expression * expression * Opal_span.t
@@ -126,6 +129,64 @@ type expression =
       mutable_view : bool;
       span : Opal_span.t;
     }
+
+(* [Type.Variant(a, b)], [Type.Variant { f: x }], [Type.Variant] or, with the type left to the
+   context, [.Variant(...)]. *)
+and enum_literal = {
+  enum_type : string option;
+  enum_variant : string;
+  enum_payload : variant_payload;
+  enum_span : Opal_span.t;
+}
+
+and variant_payload =
+  | Payload_none
+  | Payload_positional of expression list
+  | Payload_named of (string * expression * Opal_span.t) list
+
+(* A name a variant pattern binds, or [_]. [mut] makes the name a write-through alias of the data. *)
+and binder = Bind of { bind_name : string; bind_mutable : bool; bind_span : Opal_span.t } | Ignore of Opal_span.t
+
+and variant_pattern_payload =
+  | Pattern_unit
+  | Pattern_positional of binder list
+  | Pattern_fields of (string * binder * Opal_span.t) list * bool (* [true]: a bare [_] ends it *)
+
+(* [.Variant], [.Variant(a, b)] or [.Variant { f, g: h, _ }]. *)
+and variant_pattern = {
+  pattern_variant : string;
+  pattern_payload : variant_pattern_payload;
+  pattern_variant_span : Opal_span.t;
+}
+
+(* [value is .Variant(x)]: true when [value] holds that variant; [x] names its data in the block
+   that follows and to the right of an [and]. *)
+and is_expression = {
+  is_operand : expression;
+  is_pattern : variant_pattern;
+  is_span : Opal_span.t;
+}
+
+and match_mode = Match_read | Match_mutable | Match_move
+
+and match_arm = {
+  arm_pattern : variant_pattern option; (* [None]: the wildcard [_] *)
+  arm_body : statement list;
+  arm_result : expression option;
+  arm_span : Opal_span.t;
+}
+
+(* [match e { .A(x) => ..., _ => ... }]; the semantic phase rewrites it to a chain of [is] tests
+   and keeps the result in [match_resolved]. *)
+and match_expression = {
+  match_scrutinee : expression;
+  match_mode : match_mode;
+  match_arms : match_arm list;
+  match_span : Opal_span.t;
+  match_is_statement : bool; (* written as a statement: its arms do not [give] *)
+  mutable match_resolved : expression option;
+  mutable match_statements : statement list;
+}
 
 (* [receiver.name(args)] or [Type.name(args)]: the semantic phase resolves it, once the type of the
    receiver is known, to an ordinary [Call] of the function [Type.name] and stores it in
@@ -161,7 +222,12 @@ and conditional_branch = {
   branch_span : Opal_span.t;
 }
 
-and conditional = { conditional_branches : conditional_branch list; conditional_span : Opal_span.t }
+(* [conditional_total]: the branches cover every case (a [match]), so the last one needs no test. *)
+and conditional = {
+  conditional_branches : conditional_branch list;
+  conditional_span : Opal_span.t;
+  conditional_total : bool;
+}
 
 and loop_kind =
   | Infinite_loop
@@ -262,6 +328,17 @@ let method_expression (m : method_call) =
   | Some call -> call
   | None -> Tuple_expression (m.method_receiver :: m.method_args, m.method_span)
 
+(* What a [match] stands for once resolved; before that (or after an error) just its scrutinee. *)
+let match_form (m : match_expression) =
+  match m.match_resolved with Some e -> e | None -> Grouped (m.match_scrutinee, m.match_span)
+
+(* The expressions a variant literal carries. *)
+let enum_arguments (e : enum_literal) =
+  match e.enum_payload with
+  | Payload_none -> []
+  | Payload_positional list -> list
+  | Payload_named fields -> List.map (fun (_, value, _) -> value) fields
+
 type program = function_decl list
 
 type typed_expression =
@@ -280,6 +357,7 @@ type typed_expression =
   | Typed_debug_read_i32 of Opal_span.t
   | Typed_convert of conversion_policy * typed_expression * value_type * Opal_span.t
   | Typed_float_constant of value_type * string * Opal_span.t
+  | Typed_zero of value_type * Opal_span.t (* the all-zero value of a type *)
   | Typed_if_expression of typed_conditional
   | Typed_loop_expression of typed_loop
   | Typed_tuple of typed_expression list * value_type * Opal_span.t

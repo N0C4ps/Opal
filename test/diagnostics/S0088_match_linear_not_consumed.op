@@ -1,0 +1,12 @@
+enum Recurso { Aberto(Region), Fechado }
+
+fn! fechar(move r: Recurso): i32 {
+    return match move r {
+        .Aberto(reg) => 1,
+        .Fechado => 2,
+    }
+}
+
+fn! main(): u8 {
+    return 0
+}

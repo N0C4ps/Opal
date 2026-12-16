@@ -25,6 +25,8 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     assignment_targets;
     loop_metadata;
     jump_target_ids;
+    is_results;
+    is_aliases;
     _;
   } =
     ctx
@@ -77,6 +79,9 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
         match Opal_types.resolve term with Some (View (_, target)) -> Some target | _ -> None)
     | None -> None
   in
+  (* True while the condition of a branch is translated: the names an [is] binds still read the
+     tested value there, because their definitions come with the branch body. *)
+  let in_condition = ref false in
   let rec typed_expression expr =
     let typ =
       match Expression_table.find_opt expression_types expr with
@@ -117,6 +122,98 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     | Tuple_expression (elements, span) ->
         Typed_tuple (List.map typed_expression elements, typ, span)
     | Method_call m -> typed_expression (method_expression m)
+    | Match_expression m -> typed_expression (match_form m)
+    | Is_expression i -> (
+        match Expression_table.find_opt is_results expr with
+        | None -> invalid_arg "an 'is' test reached the typed AST unresolved"
+        | Some result ->
+            let operand = match i.is_operand with Mut_argument (x, _) -> x | x -> x in
+            let underlying, variants =
+              match Opal_nominal.find_enum result.is_enum with
+              | Some found -> found
+              | None -> (None, [])
+            in
+            let tag_type = Opal_nominal.expand (Opal_nominal.enum_tag_type underlying variants) in
+            let tag =
+              if Opal_nominal.enum_is_simple variants then typed_expression operand
+              else Typed_tuple_element (typed_expression operand, 0, tag_type, i.is_span)
+            in
+            let discriminant = List.nth (Opal_nominal.enum_discriminants variants) result.is_variant in
+            Typed_binary
+              ( tag,
+                Equal,
+                Typed_integer
+                  ( {
+                      negative = discriminant < 0;
+                      digits = string_of_int (abs discriminant);
+                      span = i.is_span;
+                    },
+                    tag_type ),
+                Bool,
+                i.is_span ))
+    | Enum_literal e -> (
+        let named =
+          match e.enum_type with
+          | Some name -> (
+              match Opal_nominal.unalias (Named name) with Named n -> Some n | _ -> None)
+          | None -> (
+              match Expression_table.find_opt expression_types expr with
+              | Some term -> (
+                  match Option.map Opal_nominal.unalias (Opal_types.resolve_nominal term) with
+                  | Some (Named name) -> Some name
+                  | _ -> None)
+              | None -> None)
+        in
+        match Option.bind named Opal_nominal.find_enum with
+        | None -> invalid_arg "an enum literal reached the typed AST without an enum type"
+        | Some (underlying, variants) ->
+            let index =
+              let rec go i = function
+                | [] -> 0
+                | (v : Opal_nominal.variant) :: rest ->
+                    if v.variant_name = e.enum_variant then i else go (i + 1) rest
+              in
+              go 0 variants
+            in
+            let variant = List.nth variants index in
+            let discriminant = List.nth (Opal_nominal.enum_discriminants variants) index in
+            let tag_type = Opal_nominal.enum_tag_type underlying variants in
+            let tag =
+              Typed_integer
+                ( {
+                    negative = discriminant < 0;
+                    digits = string_of_int (abs discriminant);
+                    span = e.enum_span;
+                  },
+                  Opal_nominal.expand tag_type )
+            in
+            if Opal_nominal.enum_is_simple variants then tag
+            else
+              let slots, assignment = Opal_nominal.enum_slots variants in
+              let slot_of_field = List.nth assignment index in
+              let values = Array.make (List.length slots) None in
+              let place field_index value = values.(List.nth slot_of_field field_index) <- Some value in
+              (match e.enum_payload with
+              | Payload_none -> ()
+              | Payload_positional list ->
+                  List.iteri (fun i value -> place i (typed_expression value)) list
+              | Payload_named list ->
+                  List.iter
+                    (fun (field, value, _) ->
+                      match Opal_nominal.field_index variant.variant_fields field with
+                      | Some (i, _) -> place i (typed_expression value)
+                      | None -> ())
+                    list);
+              Typed_tuple
+                ( tag
+                  :: List.mapi
+                       (fun i slot ->
+                         match values.(i) with
+                         | Some value -> value
+                         | None -> Typed_zero (Opal_nominal.expand slot, e.enum_span))
+                       slots,
+                  typ,
+                  e.enum_span ))
     | Field_access (inner, field, span) ->
         let index =
           match struct_fields_of inner with
@@ -216,6 +313,11 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
         | Some value -> fold_constant (typed_expression value)
         | None -> (
             match Expression_table.find_opt local_references expr with
+            | Some local
+              when match Hashtbl.find_opt is_aliases local.local_id with
+                   | Some _ -> !in_condition || local.local_kind = Mutable
+                   | None -> false ->
+                typed_expression (Hashtbl.find is_aliases local.local_id).alias_expr
             | Some local when local.is_parameter && local.local_kind <> Mutable ->
                 Typed_parameter (name, typ, span)
             | Some local when local.is_parameter -> Typed_local (local.local_id, name, typ, span)
@@ -258,13 +360,57 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
       Option.value ~default:conditional.conditional_branches
         (Conditional_table.find_opt reachable_conditional_branches conditional)
     in
+    let rec is_tests e =
+      match e with
+      | Is_expression _ -> [ e ]
+      | Binary { left; operator = Logical_and; right; _ } -> is_tests left @ is_tests right
+      | Grouped (inner, _) -> is_tests inner
+      | _ -> []
+    in
+    let last = List.length branches - 1 in
     {
       typed_conditional_branches =
-        List.map
-          (fun branch ->
+        List.mapi
+          (fun index branch ->
+            let total_last = conditional.conditional_total && index = last in
+            let condition =
+              if total_last then None
+              else
+                Option.map
+                  (fun c ->
+                    in_condition := true;
+                    let typed = Fun.protect ~finally:(fun () -> in_condition := false) (fun () -> typed_expression c) in
+                    typed)
+                  branch.branch_condition
+            in
+            (* The names the tests of this branch bind, defined where its body starts. *)
+            let definitions =
+              List.concat_map
+                (fun test ->
+                  match Expression_table.find_opt is_results test with
+                  | None -> []
+                  | Some result ->
+                      List.filter_map
+                        (fun ((binding : local_info), _) ->
+                          match Hashtbl.find_opt is_aliases binding.local_id with
+                          | Some alias when binding.local_kind <> Mutable ->
+                              Some
+                                (Typed_define
+                                   {
+                                     local_id = binding.local_id;
+                                     local_name = binding.local_name;
+                                     local_kind = Immutable;
+                                     local_type = resolved_type binding.local_type;
+                                     local_initializer = Some (typed_expression alias.alias_expr);
+                                     local_span = binding.local_span;
+                                   })
+                          | _ -> None)
+                        result.is_bound)
+                (match branch.branch_condition with Some c -> is_tests c | None -> [])
+            in
             {
-              typed_branch_condition = Option.map typed_expression branch.branch_condition;
-              typed_branch_body = typed_statements branch.branch_body;
+              typed_branch_condition = condition;
+              typed_branch_body = definitions @ typed_statements branch.branch_body;
               typed_branch_result = Option.map typed_expression branch.branch_result;
               typed_branch_span = branch.branch_span;
             })
@@ -426,6 +572,8 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
             Opal_semantic_defer.seen := true;
             [ Typed_defer (typed_statements body, span) ]
         | Return (value, span) -> [ Typed_return (Option.map typed_expression value, span) ]
+        | Expression (Match_expression ({ match_is_statement = true; _ } as m), _) ->
+            typed_statements m.match_statements
         | Expression (value, span) -> [ Typed_expression (typed_expression value, span) ]
         | Block (body, span) -> [ Typed_block (typed_statements body, span) ]
         | Define d ->
@@ -635,17 +783,27 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
               | Shift_left_assign -> Shift_left_assign
               | Shift_right_assign -> Shift_right_assign
             in
+            let target_id, target_name, target_path =
+              match Hashtbl.find_opt is_aliases binding.local_id with
+              | Some alias ->
+                  ( alias.alias_root.local_id,
+                    alias.alias_root.local_name,
+                    typed_steps
+                      ?root:(Opal_types.resolve_nominal alias.alias_root.local_type)
+                      alias.alias_steps )
+              | None -> (binding.local_id, binding.local_name, [])
+            in
             [
               Typed_assign
                 {
-                  target_id = binding.local_id;
-                  target_name = binding.local_name;
+                  target_id;
+                  target_name;
                   target_operator = op;
                   target_value = typed_expression a.assignment_value;
                   target_type =
                     Option.value ~default:(Signed 32) (Opal_types.resolve binding.local_type);
                   target_span = a.assignment_span;
-                  target_path = [];
+                  target_path;
                 };
             ])
       statements

@@ -1,0 +1,13 @@
+S0142_is_mut_binding_needs_mut.op:4:9: warning[W0002]: var 'e' is never reassigned; consider val
+  --> S0142_is_mut_binding_needs_mut.op:4:9
+   |
+4 |     var e: Evento = .Pontuou(1)
+   |         ^
+S0142_is_mut_binding_needs_mut.op:5:26: error[S0142]: 'mut q' needs the test to be on a 'mut' value
+  --> S0142_is_mut_binding_needs_mut.op:5:26
+   |
+5 |     if e is .Pontuou(mut q) {
+   |                          ^
+  = note: write 'mut value is .Variant(mut x)'
+opc: 1 error, 1 warning
+exit: 1

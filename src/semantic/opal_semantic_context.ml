@@ -75,6 +75,22 @@ exception Compile_time_break of string option * Opal_ast.expression option
 exception Compile_time_continue of string option
 exception Compile_time_fuel_exhausted
 
+(* What an [is] test found: the enum, the variant (by position) and the names it binds, each with
+   the tuple element of the enum value that holds its data. *)
+type is_result = {
+  is_enum : string;
+  is_variant : int;
+  is_bound : (local_info * int) list;
+}
+
+(* A name bound by [is]: it reads, and (when [mut]) writes, [alias_expr], a place inside the
+   tested value. [alias_root]/[alias_steps] describe that place for writes. *)
+type is_alias = {
+  alias_expr : Opal_ast.expression;
+  alias_root : local_info;
+  alias_steps : Opal_ast.step list;
+}
+
 (* Shared state of one semantic analysis. Each checking phase receives this record. *)
 type t = {
   target : Opal_target.t;
@@ -113,6 +129,12 @@ type t = {
   debug_print_calls : (string * expression list * Opal_debug_format.piece list) Expression_table.t;
   (* [.{ ... }] literals whose struct comes from the context, with the type they were given. *)
   inferred_literals : (Opal_types.term * Opal_ast.struct_literal * function_info) list ref;
+  inferred_variants : (Opal_types.term * Opal_ast.enum_literal * function_info) list ref;
+  (* The names the [is] tests of the condition being checked bind; per branch, once checked. *)
+  is_bindings : (string * local_info) list ref;
+  branch_bindings : (Opal_span.t, (string * local_info) list) Hashtbl.t;
+  is_results : is_result Expression_table.t;
+  is_aliases : (int, is_alias) Hashtbl.t;
   conversions :
     (conversion_policy * Opal_types.term * expression * value_type * Opal_span.t) list ref;
   all_locals : local_info list ref;
@@ -136,6 +158,9 @@ type t = {
   constant_fuel : int ref;
   with_constant : 'a. (unit -> 'a) -> 'a;
   (* Forward references that tie the mutually recursive checkers together. *)
+  match_hook :
+    (function_info -> (string, local_info) Hashtbl.t -> Opal_ast.match_expression -> Opal_ast.statement list)
+    ref;
   expression_hook :
     (function_info -> (string, local_info) Hashtbl.t -> expression -> Opal_types.term) ref;
   conditional_type_hook :
@@ -219,6 +244,11 @@ let create ~pointer_bits ~target ~constants (program : Opal_ast.program) =
   let conversion_constant_references = Expression_table.create 32 in
   let debug_print_calls = Expression_table.create 16 in
   let inferred_literals = ref [] in
+  let inferred_variants = ref [] in
+  let is_bindings = ref [] in
+  let branch_bindings = Hashtbl.create 16 in
+  let is_results = Expression_table.create 16 in
+  let is_aliases = Hashtbl.create 16 in
   let conversions = ref [] in
   let all_locals = ref [] in
   let assignment_targets = Hashtbl.create 32 in
@@ -256,6 +286,7 @@ let create ~pointer_bits ~target ~constants (program : Opal_ast.program) =
     incr constant_depth;
     Fun.protect ~finally:(fun () -> decr constant_depth) f
   in
+  let match_hook = ref (fun _ _ _ -> failwith "match checker was not installed") in
   let expression_hook = ref (fun _ _ _ -> failwith "expression checker was not installed") in
   let conditional_type_hook =
     ref (fun _ _ _ _ -> failwith "conditional checker was not installed")
@@ -294,6 +325,11 @@ let create ~pointer_bits ~target ~constants (program : Opal_ast.program) =
     conversion_constant_references;
     debug_print_calls;
     inferred_literals;
+    inferred_variants;
+    is_bindings;
+    branch_bindings;
+    is_results;
+    is_aliases;
     conversions;
     all_locals;
     assignment_targets;
@@ -315,6 +351,7 @@ let create ~pointer_bits ~target ~constants (program : Opal_ast.program) =
     constant_fuel;
     with_constant;
     expression_hook;
+    match_hook;
     conditional_type_hook;
     loop_type_hook;
     statements_hook;

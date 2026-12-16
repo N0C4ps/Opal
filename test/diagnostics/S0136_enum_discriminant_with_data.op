@@ -1,0 +1,5 @@
+enum Evento { Pontuou(i32) = 3, Fim }
+
+fn! main(): u8 {
+    return 0
+}

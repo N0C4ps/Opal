@@ -1,0 +1,9 @@
+enum Evento { Pontuou(i32), Fim }
+
+fn! main(): u8 {
+    var e: Evento = .Pontuou(1)
+    if e is .Pontuou(mut q) {
+        q += 1
+    }
+    return 0
+}

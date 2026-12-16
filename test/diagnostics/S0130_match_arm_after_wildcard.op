@@ -1,0 +1,10 @@
+enum Cor { Vermelho, Verde }
+
+fn! main(): u8 {
+    val c: Cor = .Verde
+    val n = match c {
+        _ => 1,
+        .Verde => 2,
+    }
+    return n wrap to u8
+}

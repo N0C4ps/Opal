@@ -1,0 +1,10 @@
+enum Evento { Pontuou(i32), Par(i32, i32), FimDeJogo }
+
+fn! main(): u8 {
+    val e: Evento = .FimDeJogo
+    val n = match e {
+        .Pontuou(q) => q,
+        .FimDeJogo => 0,
+    }
+    return n wrap to u8
+}

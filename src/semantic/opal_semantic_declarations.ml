@@ -87,6 +87,7 @@ let check (ctx : Opal_semantic_context.t) =
             (Opal_types.Variable info.return_type) (Opal_types.Primitive (Unsigned 8))));
   let rec calls_in_expression = function
     | Call (name, args, _) -> name :: List.concat_map calls_in_expression args
+    | Enum_literal e -> List.concat_map calls_in_expression (enum_arguments e)
     | Method_call m ->
         (* Not resolved yet: any function [Type.name] might be the callee. *)
         let suffix = "." ^ m.method_name in

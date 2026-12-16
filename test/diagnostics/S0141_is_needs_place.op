@@ -1,0 +1,12 @@
+enum Evento { Pontuou(i32), Fim }
+
+fn dar(): Evento {
+    return .Fim
+}
+
+fn! main(): u8 {
+    if dar() is .Pontuou(q) {
+        return 1
+    }
+    return 0
+}

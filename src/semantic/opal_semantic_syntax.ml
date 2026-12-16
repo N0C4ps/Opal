@@ -24,6 +24,9 @@ let expression_span = function
   | View_expression { span; _ }
   | Struct_literal { literal_span = span; _ }
   | Method_call { method_span = span; _ }
+  | Enum_literal { enum_span = span; _ }
+  | Is_expression { is_span = span; _ }
+  | Match_expression { match_span = span; _ }
   | Deref (_, span)
   | Move_expression (_, span) ->
       span
@@ -135,6 +138,9 @@ and expression_writes name expression =
   let again = expression_writes name in
   match expression with
   | Method_call m -> again (method_expression m)
+  | Enum_literal e -> List.exists again (enum_arguments e)
+  | Is_expression i -> again i.is_operand
+  | Match_expression m -> again (match_form m)
   | Call (_, arguments, _) ->
       List.exists
         (function
@@ -202,6 +208,9 @@ and expression_uses_views expression =
   let again = expression_uses_views in
   match expression with
   | Method_call m -> again (method_expression m)
+  | Enum_literal e -> List.exists again (enum_arguments e)
+  | Is_expression i -> again i.is_operand
+  | Match_expression m -> again (match_form m)
   | Mut_argument _ | Slice_expression _ | View_expression _ | Deref _ | Move_expression _ -> true
   | Call (_, arguments, _) -> List.exists again arguments
   | Grouped (inner, _)

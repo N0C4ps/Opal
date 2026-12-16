@@ -60,6 +60,8 @@ type expression =
   | Integer_constant of { negative : bool; digits : string; typ : value_type; span : Opal_span.t }
   | Float_constant of { spelling : string; typ : value_type; span : Opal_span.t }
   | Boolean_constant of { value : bool; span : Opal_span.t }
+  (* The all-zero value of a type: the filler of the unused parts of an enum. *)
+  | Zero_value of { typ : value_type; span : Opal_span.t }
   | Character_constant of { scalar : int; span : Opal_span.t }
   | Unary_negate of { operand : expression; typ : value_type; span : Opal_span.t }
   | Unary of {
@@ -250,6 +252,7 @@ type active_loop = { active_loop : loop; active_has_break : bool ref }
 let expression_type = function
   | Integer_constant { typ; _ }
   | Float_constant { typ; _ }
+  | Zero_value { typ; _ }
   | Parameter { typ; _ }
   | Local_variable { typ; _ }
   | Call { typ; _ }
@@ -415,6 +418,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
             if not finite then error "float constant is not finite"
           with _ -> error "float constant has invalid spelling")
     | Boolean_constant _ | String_constant _ -> ()
+    | Zero_value { typ; _ } -> if not (valid_type typ) then error "zero value has an invalid type"
     | Character_constant { scalar; _ } ->
         if scalar < 0 || scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff) then
           error "character constant is not a Unicode scalar value"

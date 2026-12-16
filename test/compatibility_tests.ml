@@ -249,7 +249,8 @@ let test_strings opc target = test_example opc target "strings"
 let test_structs opc target =
   test_example opc target "structs";
   test_example opc target "methods";
-  test_example opc target "destructuring"
+  test_example opc target "destructuring";
+  test_example opc target "enums"
 
 let test_macos_x86_64_build opc root source output_dir =
   tool "clang";

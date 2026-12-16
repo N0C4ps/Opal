@@ -74,6 +74,8 @@ let compile_time_argument (ctx : Opal_semantic_context.t) =
     | Integer _ | Float _ | Boolean _ | Character _ | Float_constant _ -> true
     | Format_string _ -> false
     | Method_call m -> compile_time_argument environment (method_expression m)
+    | Is_expression _ | Match_expression _ -> false
+    | Enum_literal e -> List.for_all (compile_time_argument environment) (enum_arguments e)
     | Mut_argument _ -> false
     | Tuple_expression (elements, _) -> List.for_all (compile_time_argument environment) elements
     | Tuple_access (inner, _, _) | Field_access (inner, _, _) | Array_length (inner, _) ->
@@ -180,6 +182,11 @@ let expand_known_constants (ctx : Opal_semantic_context.t) =
       | Unary (op, value, span) -> Unary (op, aux seen value, span)
       | Binary node -> Binary { node with left = aux seen node.left; right = aux seen node.right }
       | Call (name, args, span) -> Call (name, List.map (aux seen) args, span)
+      | Enum_literal e -> Enum_literal
+          { e with enum_payload = (match e.enum_payload with
+            | Payload_none -> Payload_none
+            | Payload_positional l -> Payload_positional (List.map (aux seen) l)
+            | Payload_named l -> Payload_named (List.map (fun (n, v, s) -> (n, (aux seen) v, s)) l)) }
       | Method_call m ->
           Method_call
             {

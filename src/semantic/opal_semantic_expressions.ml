@@ -24,6 +24,12 @@ let install (ctx : Opal_semantic_context.t) =
     conversion_constant_references;
     debug_print_calls;
     inferred_literals;
+    inferred_variants;
+    is_bindings;
+    is_results;
+    is_aliases;
+    fresh_local_id;
+    match_hook;
     conversions;
     all_locals;
     captured_parent_ids;
@@ -276,6 +282,31 @@ let install (ctx : Opal_semantic_context.t) =
                     (Printf.sprintf "cannot access '.%d' on a value whose type is not known yet"
                        index)
                     ~notes:[ "add a type annotation to the value" ];
+                  Opal_types.Variable (fresh ())))
+      | Is_expression i -> is_test caller environment expr i
+      | Match_expression m -> match_expression caller environment m
+      | Enum_literal e -> (
+          let span = e.enum_span in
+          let args = enum_arguments e in
+          let analyze () = List.iter (fun arg -> ignore (expression caller environment arg)) args in
+          match e.enum_type with
+          | None ->
+              analyze ();
+              let variable = Opal_types.Variable (fresh ()) in
+              inferred_variants := (variable, e, caller) :: !inferred_variants;
+              variable
+          | Some type_name -> (
+              let resolved = Opal_nominal.unalias (Named type_name) in
+              match resolved with
+              | Named name when Opal_nominal.find_enum name <> None ->
+                  analyze ();
+                  Opal_semantic_types.check_variant ctx ~span name
+                    (snd (Option.get (Opal_nominal.find_enum name)))
+                    e;
+                  Opal_types.Primitive (Named name)
+              | _ ->
+                  analyze ();
+                  report ~code:"S0140" ~span (Printf.sprintf "'%s' is not an enum" type_name);
                   Opal_types.Variable (fresh ())))
       | Method_call m -> (
           let span = m.method_span in
@@ -632,7 +663,10 @@ let install (ctx : Opal_semantic_context.t) =
             "'mut' is only valid on an argument passed to a mutable parameter";
           expression caller environment operand
       | Unary (operator, operand, span) ->
+          let saved_bindings = !is_bindings in
           let actual = expression caller environment operand in
+          (* 'not' hides what an [is] inside it binds. *)
+          is_bindings := saved_bindings;
           let result =
             match operator with
             | Logical_not ->
@@ -645,8 +679,25 @@ let install (ctx : Opal_semantic_context.t) =
           in
           result
       | Binary node -> (
-          let left = expression caller environment node.left
-          and right = expression caller environment node.right in
+          (* What [a is .V(x)] binds is visible to the right of [and]; nowhere else outside the
+             branch it opens. *)
+          let saved_bindings = !is_bindings in
+          is_bindings := [];
+          let left = expression caller environment node.left in
+          let left_found = !is_bindings in
+          is_bindings := [];
+          let right_environment =
+            if node.operator = Logical_and && left_found <> [] then begin
+              let scoped = Hashtbl.copy environment in
+              List.iter (fun (name, binding) -> Hashtbl.replace scoped name binding) left_found;
+              scoped
+            end
+            else environment
+          in
+          let right = expression caller right_environment node.right in
+          let right_found = !is_bindings in
+          is_bindings :=
+            (if node.operator = Logical_and then right_found @ left_found else []) @ saved_bindings;
           operator_constraints :=
             (node.operator, left, right, node.left, node.right, node.operator_span)
             :: !operator_constraints;
@@ -961,6 +1012,9 @@ let install (ctx : Opal_semantic_context.t) =
                   | Binary node -> referenced_locals node.left @ referenced_locals node.right
                   | Call (_, args, _) -> List.concat_map referenced_locals args
                   | Method_call m -> referenced_locals (method_expression m)
+                  | Is_expression i -> referenced_locals i.is_operand
+                  | Match_expression m -> referenced_locals (match_form m)
+                  | Enum_literal e -> List.concat_map referenced_locals (enum_arguments e)
                   | If_expression conditional ->
                       List.concat_map
                         (fun branch ->
@@ -1084,6 +1138,339 @@ let install (ctx : Opal_semantic_context.t) =
     Expression_table.replace expression_types expr inferred;
     inferred
   (* [Name { field: value, ... }]: every field exactly once, each of the declared type. *)
+  (* [value is .Variant(x, mut y)]: a [bool]. What the pattern names is bound to the data of the
+     variant, for the block that follows and the right of an [and]. *)
+  and is_test caller environment expr (i : is_expression) =
+    let span = i.is_span in
+    let mutable_test, operand =
+      match i.is_operand with Mut_argument (x, _) -> (true, x) | x -> (false, x)
+    in
+    let boolean = Opal_types.Primitive Bool in
+    let actual = expression caller environment operand in
+    let pattern = i.is_pattern in
+    match Opal_semantic_syntax.place_path operand with
+    | None ->
+        report ~code:"S0141" ~span
+          ~notes:[ "bind the value to a name first" ]
+          "'is' and 'match' test a variable or one of its fields";
+        boolean
+    | Some (root_name, _, steps) -> (
+        match Option.map Opal_nominal.unalias (Opal_types.resolve actual) with
+        | Some (Named en) when Opal_nominal.find_enum en <> None -> (
+            let _, variants = Option.get (Opal_nominal.find_enum en) in
+            let found =
+              let rec go index = function
+                | [] -> None
+                | (v : Opal_nominal.variant) :: rest ->
+                    if v.variant_name = pattern.pattern_variant then Some (index, v)
+                    else go (index + 1) rest
+              in
+              go 0 variants
+            in
+            match found with
+            | None ->
+                report ~code:"S0132" ~span:pattern.pattern_variant_span
+                  (Printf.sprintf "enum '%s' has no variant '%s'" en pattern.pattern_variant);
+                boolean
+            | Some (variant_index, variant) ->
+                let _, assignment = Opal_nominal.enum_slots variants in
+                let slots_of_variant = List.nth assignment variant_index in
+                let root = Hashtbl.find_opt environment root_name in
+                if mutable_test then begin
+                  let writable =
+                    match root with
+                    | Some root ->
+                        (Opal_types.place_access
+                           ~root_mutable:(root.local_kind = Mutable)
+                           root.local_type steps)
+                          .writable
+                    | None -> false
+                  in
+                  if not writable then
+                    report ~code:"S0143" ~span
+                      "'mut ... is' needs a var or a 'mut view' to write through"
+                  else
+                    Option.iter
+                      (fun (root : local_info) ->
+                        (* Writing through the names counts as writing the value. *)
+                        root.assigned <- true;
+                        emit_flow
+                          (Opal_flow.Write { id = root.local_id; name = root.local_name; span }))
+                      root
+                end;
+                (* The binders of the pattern, each with the index of its field. *)
+                let bound =
+                  let wrong what =
+                    report ~code:"S0131" ~span:pattern.pattern_variant_span
+                      (Printf.sprintf "variant '%s.%s' %s" en variant.variant_name what);
+                    []
+                  in
+                  match pattern.pattern_payload with
+                  | Pattern_unit -> []
+                  | Pattern_positional binders ->
+                      if not variant.variant_positional then
+                        wrong "has named fields: write them as { name, ... }"
+                      else if List.length binders <> List.length variant.variant_fields then
+                        wrong
+                          (Printf.sprintf "carries %d value(s), not %d"
+                             (List.length variant.variant_fields) (List.length binders))
+                      else List.mapi (fun index b -> (index, b)) binders
+                  | Pattern_fields (named, rest) ->
+                      if variant.variant_positional || variant.variant_fields = [] then
+                        wrong "has no named fields"
+                      else begin
+                        let seen = Hashtbl.create 4 in
+                        let listed =
+                          List.filter_map
+                            (fun (field, b, field_span) ->
+                              if Hashtbl.mem seen field then begin
+                                report ~code:"S0109" ~span:field_span
+                                  (Printf.sprintf "field '%s' is given twice" field);
+                                None
+                              end
+                              else begin
+                                Hashtbl.add seen field ();
+                                match Opal_nominal.field_index variant.variant_fields field with
+                                | Some (index, _) -> Some (index, b)
+                                | None ->
+                                    report ~code:"S0108" ~span:field_span
+                                      (Printf.sprintf "variant '%s.%s' has no field '%s'" en
+                                         variant.variant_name field);
+                                    None
+                              end)
+                            named
+                        in
+                        let unnamed =
+                          List.filter
+                            (fun (f : Opal_nominal.field) -> not (Hashtbl.mem seen f.field_name))
+                            variant.variant_fields
+                        in
+                        if unnamed <> [] && not rest then
+                          report ~code:"S0125" ~span:pattern.pattern_variant_span
+                            ~notes:[ "name every field, or end the pattern with '_'" ]
+                            (Printf.sprintf "the pattern leaves out %s of '%s.%s'"
+                               (String.concat ", "
+                                  (List.map
+                                     (fun (f : Opal_nominal.field) -> "'" ^ f.field_name ^ "'")
+                                     unnamed))
+                               en variant.variant_name);
+                        listed
+                      end
+                in
+                List.iteri
+                  (fun index (f : Opal_nominal.field) ->
+                    let bound_here =
+                      List.exists (fun (j, b) -> j = index && match b with Bind _ -> true | Ignore _ -> false) bound
+                    in
+                    if (not bound_here) && Opal_nominal.is_linear f.field_type then
+                      report ~code:"S0126" ~span:pattern.pattern_variant_span
+                        ~notes:[ "bind it to a name so it can be moved or consumed" ]
+                        (Printf.sprintf "field '%s' of '%s.%s' is linear and cannot be dropped"
+                           f.field_name en variant.variant_name))
+                  variant.variant_fields;
+                let bindings =
+                  List.filter_map
+                    (fun (index, b) ->
+                      match b with
+                      | Ignore _ -> None
+                      | Bind { bind_name; bind_mutable; bind_span } ->
+                          if bind_mutable && not mutable_test then
+                            report ~code:"S0142" ~span:bind_span
+                              ~notes:[ "write 'mut value is .Variant(mut x)'" ]
+                              (Printf.sprintf "'mut %s' needs the test to be on a 'mut' value"
+                                 bind_name);
+                          let field = List.nth variant.variant_fields index in
+                          let element = List.nth slots_of_variant index + 1 in
+                          let binding =
+                            {
+                              local_id = fresh_local_id ();
+                              local_name = bind_name;
+                              local_kind = (if bind_mutable then Mutable else Immutable);
+                              local_type =
+                                Opal_types.normalize (Opal_types.Primitive field.field_type);
+                              initialized = true;
+                              assigned = false;
+                              used = false;
+                              local_span = bind_span;
+                              is_parameter = false;
+                              constant_value = None;
+                              constant_state = 0;
+                            }
+                          in
+                          all_locals := binding :: !all_locals;
+                          emit_flow
+                            (Opal_flow.Declare
+                               {
+                                 id = binding.local_id;
+                                 kind = (if bind_mutable then Opal_flow.Var else Opal_flow.Val);
+                                 initialized = true;
+                                 span = bind_span;
+                               });
+                          let alias_expr = Tuple_access (operand, element, span) in
+                          Expression_table.replace expression_types alias_expr binding.local_type;
+                          (match root with
+                          | Some root_binding ->
+                              Hashtbl.replace is_aliases binding.local_id
+                                {
+                                  alias_expr;
+                                  alias_root = root_binding;
+                                  alias_steps = steps @ [ Step_field element ];
+                                }
+                          | None -> ());
+                          is_bindings := (bind_name, binding) :: !is_bindings;
+                          Some (binding, element))
+                    bound
+                in
+                Expression_table.replace is_results expr
+                  { is_enum = en; is_variant = variant_index; is_bound = bindings };
+                boolean)
+        | Some typ ->
+            report ~code:"S0145" ~span
+              (Printf.sprintf "'is' and 'match' need an enum, but the value has type %s"
+                 (Opal_integer.type_to_string typ));
+            boolean
+        | None ->
+            report ~code:"S0055" ~span
+              "cannot test a value whose type is not known yet"
+              ~notes:[ "add a type annotation to the value" ];
+            boolean)
+  (* [match e { ... }] becomes a chain of [is] tests over [e] (a hidden copy when [e] is not a
+     place or is moved). The chain is a conditional that is [total] when every variant has an arm. *)
+  and match_parts caller environment (m : match_expression) =
+    let span = m.match_span in
+    let scrutinee = m.match_scrutinee in
+    let actual = expression caller environment scrutinee in
+    let enum =
+      match Option.map Opal_nominal.unalias (Opal_types.resolve actual) with
+      | Some (Named en) -> Option.map (fun (_, v) -> (en, v)) (Opal_nominal.find_enum en)
+      | _ -> None
+    in
+    match enum with
+    | None ->
+        (match Opal_types.resolve actual with
+        | Some typ ->
+            report ~code:"S0145" ~span
+              (Printf.sprintf "'match' needs an enum, but the value has type %s"
+                 (Opal_integer.type_to_string typ))
+        | None ->
+            report ~code:"S0055" ~span "cannot match a value whose type is not known yet"
+              ~notes:[ "add a type annotation to the value" ]);
+        None
+    | Some (en, variants) ->
+        let is_place = Opal_semantic_syntax.place_path scrutinee <> None in
+        let hidden = m.match_mode = Match_move || not is_place in
+        if m.match_mode = Match_mutable && not is_place then
+          report ~code:"S0141" ~span "'match mut' needs a variable or one of its fields";
+        let temp_name = "_tuple" in
+        let place = if hidden then Name (temp_name, span) else scrutinee in
+        let temp =
+          Define
+            {
+              binding_kind = Immutable;
+              binding_name = temp_name;
+              binding_name_span = span;
+              binding_type = None;
+              binding_initializer =
+                Some (if m.match_mode = Match_move then Move_expression (scrutinee, span) else scrutinee);
+              binding_span = span;
+            }
+        in
+        let covered = Hashtbl.create 8 in
+        let wildcard_seen = ref false in
+        let had_error = ref false in
+        let branches =
+          List.map
+            (fun arm ->
+              if !wildcard_seen then (
+                had_error := true;
+                report ~code:"S0130" ~span:arm.arm_span
+                  "this arm comes after '_', which already takes every remaining variant");
+              match arm.arm_pattern with
+              | None ->
+                  wildcard_seen := true;
+                  {
+                    branch_condition = None;
+                    branch_body = arm.arm_body;
+                    branch_result = arm.arm_result;
+                    branch_span = arm.arm_span;
+                  }
+              | Some pattern ->
+                  if Hashtbl.mem covered pattern.pattern_variant then (
+                    had_error := true;
+                    report ~code:"S0130" ~span:pattern.pattern_variant_span
+                      (Printf.sprintf "variant '%s' already has an arm" pattern.pattern_variant))
+                  else Hashtbl.add covered pattern.pattern_variant ();
+                  let operand =
+                    if m.match_mode = Match_mutable then Mut_argument (place, span) else place
+                  in
+                  {
+                    branch_condition =
+                      Some
+                        (Is_expression
+                           {
+                             is_operand = operand;
+                             is_pattern = pattern;
+                             is_span = pattern.pattern_variant_span;
+                           });
+                    branch_body = arm.arm_body;
+                    branch_result = arm.arm_result;
+                    branch_span = arm.arm_span;
+                  })
+            m.match_arms
+        in
+        let missing =
+          List.filter
+            (fun (v : Opal_nominal.variant) -> not (Hashtbl.mem covered v.variant_name))
+            variants
+        in
+        if (not !wildcard_seen) && missing <> [] then (
+          had_error := true;
+          report ~code:"S0129" ~span
+            ~notes:[ "add the missing arms or a '_' arm" ]
+            (Printf.sprintf "this match does not cover %s of '%s'"
+               (String.concat ", "
+                  (List.map (fun (v : Opal_nominal.variant) -> "." ^ v.variant_name) missing))
+               en));
+        let conditional =
+          {
+            conditional_branches = branches;
+            conditional_span = span;
+            (* After an error the chain counts as complete, so only the real mistake is reported. *)
+            conditional_total = !had_error || ((not !wildcard_seen) && missing = []);
+          }
+        in
+        Some ((if hidden then [ temp ] else []), conditional)
+  and match_expression caller environment (m : match_expression) =
+    if m.match_is_statement then begin
+      (* A statement match is analyzed by the statement checker, through [match_statements]. *)
+      m.match_statements <- !match_hook caller environment m;
+      Opal_types.Primitive Void
+    end
+    else
+      match match_parts caller environment m with
+      | None -> Opal_types.Variable (fresh ())
+      | Some (defines, conditional) ->
+          let chain = If_expression conditional in
+          let resolved =
+            if defines = [] then chain
+            else
+              If_expression
+                {
+                  conditional_branches =
+                    [
+                      {
+                        branch_condition = None;
+                        branch_body = defines;
+                        branch_result = Some chain;
+                        branch_span = m.match_span;
+                      };
+                    ];
+                  conditional_span = m.match_span;
+                  conditional_total = false;
+                }
+          in
+          m.match_resolved <- Some resolved;
+          expression caller environment resolved
   and struct_literal caller environment (literal : Opal_ast.struct_literal) =
     let span = literal.literal_span in
     match literal.literal_type with
@@ -1135,4 +1522,11 @@ let install (ctx : Opal_semantic_context.t) =
             Opal_semantic_types.literal_extras ctx caller ~span name fields seen;
             Opal_types.Primitive (Named name))
   in
+  match_hook :=
+    (fun caller environment m ->
+      match match_parts caller environment m with
+      | None -> []
+      | Some ([], conditional) -> [ If_statement conditional ]
+      | Some (defines, conditional) ->
+          [ Block (defines @ [ If_statement conditional ], m.match_span) ]);
   ctx.expression_hook := expression

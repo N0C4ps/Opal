@@ -1,6 +1,6 @@
 # Tipos compostos nominais da Opal (v1): `struct`, `enum` e `type`
 
-**Status:** etapas A, B, C e D implementadas (ver "Estado da implementação" no fim). Esta é a versão 1 de três:
+**Status:** etapas A, B, C, D e E implementadas (ver "Estado da implementação" no fim). Esta é a versão 1 de três:
 
 1. **Structs e enums** (este documento): dados e métodos iniciais.
 2. Métodos, polimorfismo e formalização: não anula que os métodos já existem na versão 1.
@@ -191,5 +191,15 @@ val pontos: i32 = match evento {
 - Fora dos métodos da struct, um campo `priv` só pode ser ignorado com `_` (S0128).
 - Struct linear: o inicializador é `move a`, e todo campo linear tem de ser ligado a um nome (S0126). Isso fecha o `move self` da etapa C: `val { r, n } = move self`.
 - A desestruturação de tupla com elementos lineares passou a funcionar também (o temporário oculto não conta como linear).
+
+**Etapa E (feita):** `enum`, `match` e `is`.
+
+- **Declaração:** `enum Nome { ... }` com variantes sem dados, `V(T, U)` ou `V { campo: T }`, métodos no corpo, discriminantes explícitos (`V = 5`) e tipo subjacente (`enum Cor : u8`) só em enum sem dados. Construção `Nome.V(...)` ou `.V(...)` (tipo pelo contexto); `Nome.V` sem dados.
+- **Layout (diferente da spec):** enum sem dados é só o inteiro do discriminante. Enum com dados é a tupla `(tag, slots...)`: o tag é o índice da variante e cada variante reaproveita os slots de mesmo tipo de variantes anteriores (`Ok(i32)` e `Erro(i32)` dividem um slot); os slots que a variante ativa não usa ficam zerados. Ou seja, **não há união sobreposta nem nicho** por enquanto: o tamanho é a soma dos slots distintos, não a maior variante. O IR e o backend ganharam só o valor `Zero_value`.
+- **Igualdade:** `==`/`!=` derivadas (tag e depois dados), porque os slots inativos são sempre zero. A comparação de `str` dentro de tuplas/enums foi consertada no backend.
+- **`match`:** exaustivo (S0129), comando ou expressão com `give`, braço `=> expr` ou `=> { ... give v }`, `_` cobre o resto (e tem de ser o último, S0130). Modos `match e`, `match mut e`, `match move e`. A semântica o reescreve numa cadeia de `is` sobre `e` (uma cópia oculta quando `e` não é um lugar, ou com `move`); a cadeia é um condicional `total`, cujo último braço não precisa de teste.
+- **`is`:** `e is .V(x)`, `e is .V { campo, _ }`, `mut e is .V(mut x)`. `e` tem de ser um lugar (S0141). Os nomes valem no bloco e à direita de `and` (não sob `or`/`not`). Fora de `mut`, o nome é uma cópia (`val`) definida no começo do bloco; com `mut`, é um apelido que lê e escreve o dado dentro de `e`.
+- **Linear:** `match move` num enum com `Region` entrega a região ao braço; um valor linear declarado dentro de um braço tem de ser consumido nele (o verificador de posse agora trata cada braço como escopo).
+- **Diagnósticos:** S0129 (match não exaustivo), S0130 (braço depois de `_` ou repetido), S0131 (dados da variante), S0132 (variante inexistente), S0134 (variante repetida), S0136/S0137 (discriminantes), S0138 (tipo subjacente), S0139 (enum sem variantes), S0140 (não é enum), S0141 (`is`/`match` sem lugar), S0142/S0143 (`mut` no padrão), S0145 (não é enum).
 
 - Fica para depois: reordenação de campos por padrão (hoje a ordem é a declarada, sem padding extra além do que o LLVM já faz), desestruturação (D), `enum`, `match` e `is` (E), `@repr_c` e recursão por `view`/índices (F).

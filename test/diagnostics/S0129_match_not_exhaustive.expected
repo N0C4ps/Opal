@@ -1,0 +1,8 @@
+S0129_match_not_exhaustive.op:5:13: error[S0129]: this match does not cover .Par of 'Evento'
+  --> S0129_match_not_exhaustive.op:5:13
+   |
+5 |     val n = match e {
+   |             ^^^^^^^^^
+  = note: add the missing arms or a '_' arm
+opc: 1 error, 0 warnings
+exit: 1

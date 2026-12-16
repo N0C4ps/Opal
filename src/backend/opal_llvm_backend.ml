@@ -71,6 +71,7 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
   | Opal_ir.Float_constant { spelling; typ; _ } ->
       Some (operand (llvm_type target typ) (float_constant typ spelling))
   | Opal_ir.Boolean_constant { value; _ } -> Some (operand "i1" (if value then "true" else "false"))
+  | Opal_ir.Zero_value { typ; _ } -> Some (operand (llvm_type target typ) "zeroinitializer")
   | Opal_ir.Character_constant { scalar; _ } -> Some (operand "i32" (string_of_int scalar))
   | Opal_ir.Unary_negate { operand = inner; typ; _ } ->
       let value = value_of (expression st inner) in
@@ -545,6 +546,9 @@ and value_equality st typ (lhs : operand) (rhs : operand) : operand =
         phi st.out ~dst "i1" [ ("true", last); ("false", differ) ];
         operand "i1" dst
       end
+  | Opal_ir.Str ->
+      (* A str is laid out like a [[]u8]: compare its bytes. *)
+      value_equality st (Opal_ir.Slice (false, Opal_ir.Unsigned 8)) lhs rhs
   | Opal_ir.Slice (_, element) ->
       let length_of (value : operand) =
         let dst = State.fresh st in

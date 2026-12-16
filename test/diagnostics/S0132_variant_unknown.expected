@@ -1,0 +1,12 @@
+S0132_variant_unknown.op:4:9: warning[W0001]: 'c' is never used
+  --> S0132_variant_unknown.op:4:9
+   |
+4 |     val c = Cor.Azul
+   |         ^
+S0132_variant_unknown.op:4:13: error[S0132]: enum 'Cor' has no variant 'Azul'
+  --> S0132_variant_unknown.op:4:13
+   |
+4 |     val c = Cor.Azul
+   |             ^^^^^^^^
+opc: 1 error, 1 warning
+exit: 1

@@ -1,0 +1,131 @@
+// Enums: a simple enum is a tag (with optional discriminants); an enum with data is a sum type.
+// `Type.Variant(...)` or `.Variant(...)` builds one, `match` reads it exhaustively, `is` tests one
+// variant (the names it binds live in the block and to the right of `and`), `mut ... is` writes
+// through, and `match move` takes a linear enum apart. `==` compares the tag and then the data.
+enum Cor : u8 {
+    Vermelho,
+    Verde = 5,
+    Azul,
+}
+
+enum Forma {
+    Circulo(i32),
+    Retangulo { l: i32, a: i32 },
+    Nada,
+
+    fn area(self): i32 {
+        return match self {
+            .Circulo(r) => r * r * 3,
+            .Retangulo { l, a } => l * a,
+            .Nada => 0,
+        }
+    }
+
+    fn dobrar(mut self) {
+        if mut self is .Circulo(mut r) {
+            r *= 2
+        }
+    }
+
+    fn unitario(): Forma {
+        return .Circulo(1)
+    }
+}
+
+enum Evento {
+    Pontuou(i32),
+    Par(i32, i32),
+    Erro { codigo: u8, detalhe: str },
+    FimDeJogo,
+}
+
+enum Recurso {
+    Aberto(Region),
+    Fechado,
+}
+
+struct Peca {
+    forma: Forma,
+    cor: Cor,
+}
+
+fn numero(c: Cor): i32 {
+    return match c {
+        .Vermelho => 1,
+        .Verde => 2,
+        .Azul => {
+            give 3
+        }
+    }
+}
+
+fn valor(e: Evento): i32 {
+    return match e {
+        .Pontuou(q) => q,
+        .Par(a, b) => a + b,
+        .Erro { codigo, _ } => codigo to i32,
+        .FimDeJogo => 0,
+    }
+}
+
+fn! fechar(move r: Recurso): i32 {
+    return match move r {
+        .Aberto(reg) => {
+            free_region(move reg)
+            give 1
+        }
+        .Fechado => 2,
+    }
+}
+
+fn! main(): u8 {
+    val a: Evento = .Pontuou(5)
+    val b: Evento = .Par(3, 4)
+    val c = Evento.Erro { codigo: 9, detalhe: "x" }
+    val d: Evento = .FimDeJogo
+    var soma = 0
+    if a is .Pontuou(q) and q > 3 {
+        soma += q
+    }
+    if b is .Pontuou(_) {
+        soma += 1000
+    } else if b is .Par(x, y) {
+        soma += x * y
+    }
+    var m: Evento = .Pontuou(10)
+    if mut m is .Pontuou(mut q) {
+        q += 5
+    }
+    match c {
+        .Erro { codigo, _ } => soma += codigo to i32
+        _ => soma += 5000
+    }
+
+    val retangulo = Forma.Retangulo { l: 3, a: 4 }
+    val unitario = Forma.unitario()
+    var circulo: Forma = .Circulo(2)
+    circulo.dobrar()
+    val peca = Peca { forma: .Circulo(3), cor: .Verde }
+    var raio = 0
+    if peca.forma is .Circulo(r) {
+        raio = r
+    }
+
+    var memoria: [64]u8 = [0 repeat 64]
+    val regiao = new_region_from_buffer(mut memoria[..])
+    val aberto: Recurso = .Aberto(move regiao)
+    val fechado: Recurso = .Fechado
+    val x = fechar(move aberto)
+    val y = fechar(move fechado)
+
+    if valor(a) == 5 and valor(b) == 7 and valor(c) == 9 and valor(d) == 0 and valor(m) == 15 {
+        if soma == 26 and retangulo.area() == 12 and unitario.area() == 3 and circulo.area() == 48 {
+            if raio == 3 and numero(.Azul) == 3 and numero(peca.cor) == 2 and Cor.Azul != Cor.Verde {
+                if a == Evento.Pontuou(5) and a != b and c != d and x == 1 and y == 2 {
+                    return 42
+                }
+            }
+        }
+    }
+    return 1
+}

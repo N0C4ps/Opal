@@ -225,6 +225,7 @@ let lex ~file source =
           and two_char =
             [
               "==";
+              "=>";
               "!=";
               "<=";
               ">=";

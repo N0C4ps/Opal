@@ -1,0 +1,22 @@
+S0131_variant_wrong_payload.op:4:9: warning[W0001]: 'e' is never used
+  --> S0131_variant_wrong_payload.op:4:9
+   |
+4 |     val e = Evento.Par(1)
+   |         ^
+S0131_variant_wrong_payload.op:4:13: error[S0131]: variant 'Evento.Par' carries 2 value(s), not 1
+  --> S0131_variant_wrong_payload.op:4:13
+   |
+4 |     val e = Evento.Par(1)
+   |             ^^^^^^^^^^^^^
+S0131_variant_wrong_payload.op:5:9: warning[W0001]: 'f' is never used
+  --> S0131_variant_wrong_payload.op:5:9
+   |
+5 |     val f = Evento.Pontuou(1, 2)
+   |         ^
+S0131_variant_wrong_payload.op:5:13: error[S0131]: variant 'Evento.Pontuou' carries 1 value(s), not 2
+  --> S0131_variant_wrong_payload.op:5:13
+   |
+5 |     val f = Evento.Pontuou(1, 2)
+   |             ^^^^^^^^^^^^^^^^^^^^
+opc: 2 errors, 2 warnings
+exit: 1

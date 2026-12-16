@@ -30,7 +30,8 @@ let map_expression h e =
   let x = h.expr in
   match e with
   | Typed_integer _ | Typed_float _ | Typed_boolean _ | Typed_character _ | Typed_string _
-  | Typed_parameter _ | Typed_local _ | Typed_debug_read_i32 _ | Typed_float_constant _ ->
+  | Typed_parameter _ | Typed_local _ | Typed_debug_read_i32 _ | Typed_float_constant _
+  | Typed_zero _ ->
       e
   | Typed_unary_negate (a, t, s) -> Typed_unary_negate (x a, t, s)
   | Typed_unary (o, a, t, s) -> Typed_unary (o, x a, t, s)

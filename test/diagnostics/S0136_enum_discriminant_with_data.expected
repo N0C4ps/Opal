@@ -1,0 +1,8 @@
+S0136_enum_discriminant_with_data.op:1:15: error[S0136]: variant 'Pontuou' has a discriminant, but enum 'Evento' carries data
+  --> S0136_enum_discriminant_with_data.op:1:15
+   |
+1 | enum Evento { Pontuou(i32) = 3, Fim }
+   |               ^^^^^^^
+  = note: explicit discriminants are only for an enum whose variants carry no data
+opc: 1 error, 0 warnings
+exit: 1

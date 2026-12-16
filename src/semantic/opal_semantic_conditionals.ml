@@ -15,6 +15,8 @@ let install (ctx : Opal_semantic_context.t) =
     constant_references;
     current_flow_events;
     check_conditional_body;
+    is_bindings;
+    branch_bindings;
     with_constant;
     expression_hook;
     _;
@@ -29,6 +31,7 @@ let install (ctx : Opal_semantic_context.t) =
     let branches = conditional.conditional_branches in
     if
       is_expression
+      && (not conditional.conditional_total)
       && match List.rev branches with { branch_condition = None; _ } :: _ -> false | _ -> true
     then
       report ~code:"S0050" ~span:conditional.conditional_span
@@ -208,11 +211,16 @@ let install (ctx : Opal_semantic_context.t) =
           | Some condition ->
               let previous_unreachable = !checking_unreachable_branch in
               checking_unreachable_branch := previous_unreachable || !earlier_true;
+              let saved_bindings = !is_bindings in
+              is_bindings := [];
               let typ =
                 Fun.protect
                   ~finally:(fun () -> checking_unreachable_branch := previous_unreachable)
                   (fun () -> expression caller environment condition)
               in
+              (* What an [is] in this condition binds belongs to this branch only. *)
+              Hashtbl.replace branch_bindings branch.branch_span !is_bindings;
+              is_bindings := saved_bindings;
               let rec abstract_numeric_literal = function
                 | Integer _ | Float _ -> true
                 | Grouped (inner, _) -> abstract_numeric_literal inner
@@ -282,13 +290,19 @@ let install (ctx : Opal_semantic_context.t) =
           Fun.protect
             ~finally:(fun () -> checking_unreachable_branch := prior_unreachable)
             (fun () ->
+              let scoped_environment =
+                let scoped = Hashtbl.copy environment in
+                List.iter
+                  (fun (name, binding) -> Hashtbl.replace scoped name binding)
+                  (Option.value ~default:[] (Hashtbl.find_opt branch_bindings branch.branch_span));
+                scoped
+              in
               if is_expression then
-                ignore
-                  (!check_conditional_body caller (Hashtbl.copy environment) branch.branch_body);
+                ignore (!check_conditional_body caller scoped_environment branch.branch_body);
               if is_expression then
                 match branch.branch_result with
                 | Some value -> (
-                    let typ = expression caller environment value in
+                    let typ = expression caller scoped_environment value in
                     match !result with
                     | None ->
                         result := Some typ;
@@ -338,7 +352,8 @@ let install (ctx : Opal_semantic_context.t) =
           branch_events
       in
       let has_reachable_else =
-        match !live_branches with { branch_condition = None; _ } :: _ -> true | _ -> false
+        conditional.conditional_total
+        || match !live_branches with { branch_condition = None; _ } :: _ -> true | _ -> false
       in
       current_flow_events :=
         Flow_branches (if has_reachable_else then branch_events else branch_events @ [ [] ])
@@ -359,6 +374,10 @@ let install (ctx : Opal_semantic_context.t) =
           | Tuple_expression (es, _) -> "tuple(" ^ String.concat "," (List.map expr_key es) ^ ")"
           | Tuple_access (e, i, _) -> "element:" ^ string_of_int i ^ "(" ^ expr_key e ^ ")"
           | Method_call m -> expr_key (method_expression m)
+          | Is_expression i -> "is:" ^ i.is_pattern.pattern_variant ^ "(" ^ expr_key i.is_operand ^ ")"
+          | Match_expression m -> expr_key (match_form m)
+          | Enum_literal e ->
+              "variant:" ^ e.enum_variant ^ "(" ^ String.concat "," (List.map expr_key (enum_arguments e)) ^ ")"
           | Field_access (e, f, _) -> "field:" ^ f ^ "(" ^ expr_key e ^ ")"
           | Struct_literal l ->
               "struct:"

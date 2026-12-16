@@ -232,6 +232,9 @@ let inspect_constants (ctx : Opal_semantic_context.t) =
     | Convert (_, inner, _, _) -> inspect_constants inner
     | Call (_, args, _) -> List.iter inspect_constants args
     | Method_call m -> inspect_constants (method_expression m)
+    | Is_expression i -> inspect_constants i.is_operand
+    | Match_expression m -> inspect_constants (match_form m)
+    | Enum_literal e -> List.iter inspect_constants (enum_arguments e)
     | _ -> ()
   in
   let rec inspect_statement = function

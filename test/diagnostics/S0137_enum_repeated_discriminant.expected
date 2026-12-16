@@ -1,0 +1,7 @@
+S0137_enum_repeated_discriminant.op:1:31: error[S0137]: variant 'Verde' repeats the discriminant 1
+  --> S0137_enum_repeated_discriminant.op:1:31
+   |
+1 | enum Cor : u8 { Vermelho = 1, Verde = 1 }
+   |                               ^^^^^
+opc: 1 error, 0 warnings
+exit: 1

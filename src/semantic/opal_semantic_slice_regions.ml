@@ -28,6 +28,7 @@ let rec type_of = function
   | Typed_call (_, _, t, _)
   | Typed_convert (_, _, t, _)
   | Typed_float_constant (t, _, _)
+  | Typed_zero (t, _)
   | Typed_tuple (_, t, _)
   | Typed_tuple_element (_, _, t, _)
   | Typed_array (_, t, _)

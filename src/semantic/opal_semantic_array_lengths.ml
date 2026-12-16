@@ -156,6 +156,11 @@ let resolve ~(constants : binding_decl list) (program : program) =
     | Loop_expression loop -> Loop_expression (map_loop environment loop)
     | Grouped (inner, span) -> Grouped (again inner, span)
     | Call (name, arguments, span) -> Call (name, List.map again arguments, span)
+    | Enum_literal e -> Enum_literal
+          { e with enum_payload = (match e.enum_payload with
+            | Payload_none -> Payload_none
+            | Payload_positional l -> Payload_positional (List.map again l)
+            | Payload_named l -> Payload_named (List.map (fun (n, v, s) -> (n, again v, s)) l)) }
     | Method_call m ->
         Method_call
           {

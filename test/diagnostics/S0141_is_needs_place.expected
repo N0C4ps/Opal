@@ -1,0 +1,8 @@
+S0141_is_needs_place.op:8:8: error[S0141]: 'is' and 'match' test a variable or one of its fields
+  --> S0141_is_needs_place.op:8:8
+   |
+8 |     if dar() is .Pontuou(q) {
+   |        ^^^^^^^^^^^^^^^^^^^^
+  = note: bind the value to a name first
+opc: 1 error, 0 warnings
+exit: 1

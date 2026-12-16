@@ -196,6 +196,7 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
         in
         Opal_ir.Convert
           { policy; operand = expression operand; target_type = value_type target; span }
+    | Opal_ast.Typed_zero (typ, span) -> Opal_ir.Zero_value { typ = value_type typ; span }
     | Opal_ast.Typed_float_constant (typ, name, span) ->
         Opal_ir.Float_constant { spelling = name; typ = value_type typ; span }
     | Opal_ast.Typed_if_expression conditional -> Opal_ir.Conditional (conditional_node conditional)

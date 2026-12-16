@@ -1,0 +1,6 @@
+enum Cor { Vermelho, Verde }
+
+fn! main(): u8 {
+    val c = Cor.Azul
+    return 0
+}

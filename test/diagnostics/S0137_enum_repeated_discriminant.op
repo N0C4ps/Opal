@@ -1,0 +1,5 @@
+enum Cor : u8 { Vermelho = 1, Verde = 1 }
+
+fn! main(): u8 {
+    return 0
+}

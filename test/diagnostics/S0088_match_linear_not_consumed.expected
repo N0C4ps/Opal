@@ -1,0 +1,13 @@
+S0088_match_linear_not_consumed.op:5:17: warning[W0001]: 'reg' is never used
+  --> S0088_match_linear_not_consumed.op:5:17
+   |
+5 |         .Aberto(reg) => 1,
+   |                 ^^^
+S0088_match_linear_not_consumed.op:5:17: error[S0088]: 'reg' is never consumed
+  --> S0088_match_linear_not_consumed.op:5:17
+   |
+5 |         .Aberto(reg) => 1,
+   |                 ^^^
+  = note: a linear value must be moved or consumed exactly once
+opc: 1 error, 1 warning
+exit: 1

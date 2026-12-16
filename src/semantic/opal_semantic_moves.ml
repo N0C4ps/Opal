@@ -40,6 +40,7 @@ let rec type_of = function
   | Typed_call (_, _, t, _)
   | Typed_convert (_, _, t, _)
   | Typed_float_constant (t, _, _)
+  | Typed_zero (t, _)
   | Typed_tuple (_, t, _)
   | Typed_tuple_element (_, _, t, _)
   | Typed_array (_, t, _)
@@ -273,7 +274,7 @@ let analyze_function ~(target : Opal_target.t) ~(category : value_type -> catego
     | Typed_if_expression c -> walk_conditional ~consume c
     | Typed_loop_expression l -> walk_loop l
     | Typed_integer _ | Typed_float _ | Typed_boolean _ | Typed_character _ | Typed_string _
-    | Typed_float_constant _ | Typed_debug_read_i32 _ ->
+    | Typed_float_constant _ | Typed_zero _ | Typed_debug_read_i32 _ ->
         ()
   and walk_conditional ~consume (c : typed_conditional) =
     let outcome = ref None in
@@ -282,8 +283,21 @@ let analyze_function ~(target : Opal_target.t) ~(category : value_type -> catego
       (fun (b : typed_conditional_branch) ->
         Option.iter (walk ~consume:false) b.typed_branch_condition;
         let after_condition = !state in
+        let linear_outside = !linear in
         walk_statements b.typed_branch_body;
         Option.iter (walk ~consume) b.typed_branch_result;
+        (* A linear value declared inside the branch lives and dies there. *)
+        List.iter
+          (fun ((id, name, span) as entry) ->
+            if not (List.memq entry linear_outside) then
+              match !state with
+              | Some moved when not (Ids.mem id moved) ->
+                  report ~code:"S0088" ~span
+                    ~notes:[ "a linear value must be moved or consumed exactly once" ]
+                    (Printf.sprintf "'%s' is never consumed" name)
+              | _ -> ())
+          !linear;
+        linear := linear_outside;
         outcome := join !outcome !state;
         ends := !state :: !ends;
         state := after_condition)

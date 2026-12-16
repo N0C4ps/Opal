@@ -53,6 +53,7 @@ let parse (tokens : Opal_token.t list) =
   in
   let accept_symbol s = if kind () = Symbol s then Some (take ()) else None in
   let parse_conditional_ref : (unit -> Opal_ast.conditional) ref = ref (fun () -> assert false) in
+  let parse_match_ref : (bool -> Opal_ast.expression) ref = ref (fun _ -> assert false) in
   let parse_loop_ref : ((string * Opal_span.t) option -> Opal_ast.loop) ref =
     ref (fun _ -> assert false)
   in
@@ -84,6 +85,8 @@ let parse (tokens : Opal_token.t list) =
       "var";
       "if";
       "else";
+      "match";
+      "is";
       "give";
       "and";
       "or";
@@ -431,6 +434,79 @@ let parse (tokens : Opal_token.t list) =
     | Word "or" -> Some (Logical_or, 20)
     | _ -> None
   in
+  (* [.Variant], [.Variant(a, _)], [.Variant { f, g: h, _ }] (also written [Type.Variant ...]). *)
+  let parse_variant_pattern () =
+    let start = current () in
+    (match kind () with
+    | Word w when w <> "" && w.[0] >= 'A' && w.[0] <= 'Z' && not (List.mem w reserved) ->
+        ignore (take ())
+    | _ -> ());
+    ignore (expect_symbol ".");
+    let variant_token = current () in
+    let pattern_variant = identifier () in
+    let binder () =
+      match kind () with
+      | Word "_" ->
+          let token = take () in
+          Ignore token.span
+      | _ ->
+          let bind_mutable = accept_word "mut" in
+          let token = current () in
+          let bind_name = identifier () in
+          Bind { bind_name; bind_mutable; bind_span = token.span }
+    in
+    let pattern_payload, last_span =
+      match kind () with
+      | Symbol "(" ->
+          ignore (take ());
+          let rec binders acc =
+            let b = binder () in
+            match kind () with
+            | Symbol "," ->
+                ignore (take ());
+                if kind () = Symbol ")" then List.rev (b :: acc) else binders (b :: acc)
+            | Symbol ")" -> List.rev (b :: acc)
+            | _ -> fail ~code:"P0074" "expected ',' or ')' in a variant pattern"
+          in
+          let list = binders [] in
+          let close = expect_symbol ")" in
+          (Pattern_positional list, close.span)
+      | Symbol "{" ->
+          ignore (take ());
+          let rec fields acc rest =
+            match kind () with
+            | Symbol "}" -> (List.rev acc, rest)
+            | Eof -> fail ~code:"P0005" "expected '}' before end of file"
+            | Word "_" ->
+                ignore (take ());
+                separator acc true
+            | _ ->
+                let token = current () in
+                let name = identifier () in
+                let b =
+                  if accept_symbol ":" <> None then binder ()
+                  else Bind { bind_name = name; bind_mutable = false; bind_span = token.span }
+                in
+                separator ((name, b, token.span) :: acc) rest
+          and separator acc rest =
+            match kind () with
+            | Symbol "," ->
+                ignore (take ());
+                fields acc rest
+            | Symbol "}" -> (List.rev acc, rest)
+            | _ -> fail ~code:"P0074" "expected ',' or '}' in a variant pattern"
+          in
+          let listed, rest = fields [] false in
+          let close = expect_symbol "}" in
+          (Pattern_fields (listed, rest), close.span)
+      | _ -> (Pattern_unit, variant_token.span)
+    in
+    {
+      pattern_variant;
+      pattern_payload;
+      pattern_variant_span = cover start.span last_span;
+    }
+  in
   (* True inside the condition of [if]/[while]/[for]: [Name {] there opens the body, so a struct
      literal needs parentheses. *)
   let no_struct_literal = ref false in
@@ -475,6 +551,17 @@ let parse (tokens : Opal_token.t list) =
         ignore (take ());
         let property = take () in
         parse_postfix (Array_length (expression, cover (expression_span expression) property.span))
+    | Symbol ".", Word variant
+      when (match expression with
+           | Name (n, _) -> n <> "" && n.[0] >= 'A' && n.[0] <= 'Z'
+           | _ -> false)
+           && variant <> "" && variant.[0] >= 'A' && variant.[0] <= 'Z'
+           && not (List.mem variant reserved) ->
+        (* [Type.Variant...]: a variant of an enum. *)
+        ignore (take ());
+        let token = take () in
+        let type_name = match expression with Name (n, _) -> Some n | _ -> None in
+        parse_postfix (enum_literal type_name (expression_span expression) token)
     | Symbol ".", Word name
       when (not (List.mem name reserved))
            && !index + 2 < Array.length a
@@ -575,6 +662,46 @@ let parse (tokens : Opal_token.t list) =
     no_struct_literal := saved;
     Struct_literal
       { literal_type = type_name; literal_fields; literal_span = cover start close.span }
+  (* After [Type.Variant] or [.Variant]: the optional [(args)] or [{ fields }]. *)
+  and enum_literal type_name start variant_token =
+    let variant = match variant_token.kind with Word w -> w | _ -> "" in
+    let finish payload close_span =
+      Enum_literal
+        {
+          enum_type = type_name;
+          enum_variant = variant;
+          enum_payload = payload;
+          enum_span = cover start close_span;
+        }
+    in
+    match kind () with
+    | Symbol "(" ->
+        ignore (take ());
+        let rec arguments acc =
+          match kind () with
+          | Symbol ")" -> List.rev acc
+          | Eof -> fail ~code:"P0012" "expected ')' after the variant data"
+          | _ -> (
+              let arg = parse_expression 0 in
+              match kind () with
+              | Symbol "," ->
+                  ignore (take ());
+                  arguments (arg :: acc)
+              | Symbol ")" -> List.rev (arg :: acc)
+              | _ -> fail ~code:"P0013" "expected ',' or ')' after the variant data")
+        in
+        let saved = !no_struct_literal in
+        no_struct_literal := false;
+        let args = arguments [] in
+        no_struct_literal := saved;
+        let close = expect_symbol ")" in
+        finish (Payload_positional args) close.span
+    | Symbol "{" when not !no_struct_literal -> (
+        match struct_literal None start with
+        | Struct_literal { literal_fields; literal_span; _ } ->
+            finish (Payload_named literal_fields) literal_span
+        | _ -> assert false)
+    | _ -> finish Payload_none variant_token.span
   and parse_primary () =
     match take () with
     | { kind = Symbol "-"; span } ->
@@ -623,6 +750,12 @@ let parse (tokens : Opal_token.t list) =
             no_struct_literal := saved_literals;
             Grouped (first, cover span close.span))
     | { kind = Symbol "."; span } when kind () = Symbol "{" -> struct_literal None span
+    | { kind = Symbol "."; span }
+      when match kind () with
+           | Word w -> w <> "" && w.[0] >= 'A' && w.[0] <= 'Z' && not (List.mem w reserved)
+           | _ -> false ->
+        let variant = take () in
+        enum_literal None span variant
     | { kind = Symbol "["; span } -> (
         if kind () = Symbol "]" then
           let close = take () in
@@ -663,6 +796,9 @@ let parse (tokens : Opal_token.t list) =
     | { kind = Word "if"; _ } ->
         decr index;
         If_expression (!parse_conditional_ref ())
+    | { kind = Word "match"; _ } ->
+        decr index;
+        !parse_match_ref false
     | { kind = Word "loop"; _ } ->
         decr index;
         Loop_expression (!parse_loop_ref None)
@@ -701,7 +837,8 @@ let parse (tokens : Opal_token.t list) =
         let operand = parse_prefix () in
         Move_expression (operand, cover span (expression_span operand))
     | { kind = Word "mut"; span } -> (
-        let value = parse_expression 0 in
+        (* Above the comparison level, so that [mut v is .A(x)] tests [mut v]. *)
+        let value = parse_expression 41 in
         match value with
         | View_expression view ->
             View_expression { view with mutable_view = true; span = cover span view.span }
@@ -790,6 +927,20 @@ let parse (tokens : Opal_token.t list) =
               }
           in
           parse_tail combined minimum
+    | None when kind () = Word "is" && 40 >= minimum ->
+        let is_token = take () in
+        let pattern = parse_variant_pattern () in
+        parse_tail
+          (Is_expression
+             {
+               is_operand = left;
+               is_pattern = pattern;
+               is_span = cover (expression_span left) pattern.pattern_variant_span;
+             })
+          minimum
+        |> fun e ->
+        ignore is_token;
+        e
     | None
       when (match kind () with
              | Word ("to" | "wrap" | "saturate" | "bits" | "try") -> true
@@ -857,6 +1008,9 @@ let parse (tokens : Opal_token.t list) =
     | View_expression { span; _ } -> span
     | Struct_literal { literal_span; _ } -> literal_span
     | Method_call { method_span; _ } -> method_span
+    | Is_expression { is_span; _ } -> is_span
+    | Match_expression { match_span; _ } -> match_span
+    | Enum_literal { enum_span; _ } -> enum_span
     | Deref (_, s) | Move_expression (_, s) -> s
     | If_expression conditional -> conditional.conditional_span
     | Loop_expression loop -> loop.loop_span
@@ -1066,8 +1220,8 @@ let parse (tokens : Opal_token.t list) =
   let starts_statement () =
     match kind () with
     | Word
-        ( "fn" | "return" | "const" | "val" | "var" | "if" | "loop" | "while" | "for" | "break"
-        | "continue" )
+        ( "fn" | "return" | "const" | "val" | "var" | "if" | "match" | "loop" | "while" | "for"
+        | "break" | "continue" )
     | Symbol "{"
     | Symbol "@" ->
         true
@@ -1157,6 +1311,9 @@ let parse (tokens : Opal_token.t list) =
           | _ -> false
         then parse_pattern_binding binding_kind
         else Define (parse_binding binding_kind)
+    | Word "match" ->
+        let m = !parse_match_ref true in
+        Expression (m, expression_span m)
     | Word "if" -> If_statement (!parse_conditional_ref ())
     | Word ("loop" | "while" | "for") ->
         let loop = !parse_loop_ref None in
@@ -1381,9 +1538,93 @@ let parse (tokens : Opal_token.t list) =
       | _ -> (List.rev branches, last_span)
     in
     let branches, last_span = remaining [ first_branch ] first_close in
-    { conditional_branches = branches; conditional_span = cover first.span last_span }
+    {
+      conditional_branches = branches;
+      conditional_span = cover first.span last_span;
+      conditional_total = false;
+    }
   in
   parse_conditional_ref := parse_conditional;
+  let parse_match is_statement =
+    let keyword = take () in
+    let mode =
+      match kind () with
+      | Word "mut" ->
+          ignore (take ());
+          Match_mutable
+      | Word "move" ->
+          ignore (take ());
+          Match_move
+      | _ -> Match_read
+    in
+    let scrutinee = condition_expression () in
+    ignore (expect_symbol "{");
+    let parse_arm () =
+      let start = current () in
+      let pattern =
+        match kind () with
+        | Word "_" ->
+            ignore (take ());
+            None
+        | _ -> Some (parse_variant_pattern ())
+      in
+      ignore (expect_symbol "=>");
+      let body, result =
+        match kind () with
+        | Symbol "{" ->
+            ignore (take ());
+            let rec body acc =
+              match kind () with
+              | Symbol "}" ->
+                  ignore (take ());
+                  (List.rev acc, None)
+              | Word "give" ->
+                  ignore (take ());
+                  let value = expression () in
+                  if kind () <> Symbol "}" then
+                    fail_at ~code:"P0051" (current ()).span
+                      "'give' must be the final item in its match arm";
+                  ignore (take ());
+                  (List.rev acc, Some value)
+              | Eof -> fail ~code:"P0005" "expected '}' before end of file"
+              | Doc_comment _ ->
+                  ignore (take ());
+                  body acc
+              | _ -> body (statement () :: acc)
+            in
+            body []
+        | _ ->
+            if is_statement then ([ statement () ], None) else ([], Some (expression ()))
+      in
+      (match kind () with Symbol "," -> ignore (take ()) | _ -> ());
+      {
+        arm_pattern = pattern;
+        arm_body = body;
+        arm_result = result;
+        arm_span = cover start.span a.(!index - 1).span;
+      }
+    in
+    let rec arms acc =
+      match kind () with
+      | Symbol "}" -> List.rev acc
+      | Eof -> fail ~code:"P0005" "expected '}' before end of file"
+      | _ -> arms (parse_arm () :: acc)
+    in
+    let match_arms = arms [] in
+    let close = expect_symbol "}" in
+    if match_arms = [] then fail_at ~code:"P0096" keyword.span "a match needs at least one arm";
+    Match_expression
+      {
+        match_scrutinee = scrutinee;
+        match_mode = mode;
+        match_arms;
+        match_span = cover keyword.span close.span;
+        match_is_statement = is_statement;
+        match_resolved = None;
+        match_statements = [];
+      }
+  in
+  parse_match_ref := parse_match;
   let parse_loop label =
     let keyword = take () in
     let element_definition = ref None in
@@ -1631,6 +1872,7 @@ let parse (tokens : Opal_token.t list) =
       && kind () <> Word "const"
       && kind () <> Word "type"
       && kind () <> Word "struct"
+      && kind () <> Word "enum"
     do
       ignore (take ())
     done
@@ -1646,6 +1888,118 @@ let parse (tokens : Opal_token.t list) =
       let target = value_type () in
       types :=
         Opal_nominal.Alias { name; target; span = cover keyword.span name_token.span } :: !types
+    end
+    else if keyword.kind = Word "enum" then begin
+      let underlying = if accept_symbol ":" <> None then Some (value_type ()) else None in
+      ignore (expect_symbol "{");
+      let rec variants acc =
+        match kind () with
+        | Symbol "}" -> List.rev acc
+        | Eof -> fail ~code:"P0005" "expected '}' before end of file"
+        | Word "fn" -> enum_method false acc
+        | Word "priv" when a.(min (!index + 1) (Array.length a - 1)).kind = Word "fn" ->
+            ignore (take ());
+            enum_method true acc
+        | _ ->
+            let variant_token = current () in
+            let variant_name = identifier () in
+            let fields_of_types types =
+              List.mapi
+                (fun i t ->
+                  {
+                    Opal_nominal.field_name = string_of_int i;
+                    field_type = t;
+                    field_default = None;
+                    field_private = false;
+                    field_span = variant_token.span;
+                  })
+                types
+            in
+            let variant_fields, variant_positional =
+              match kind () with
+              | Symbol "(" ->
+                  ignore (take ());
+                  let rec types acc =
+                    let t = value_type () in
+                    match kind () with
+                    | Symbol "," ->
+                        ignore (take ());
+                        if kind () = Symbol ")" then List.rev (t :: acc) else types (t :: acc)
+                    | Symbol ")" -> List.rev (t :: acc)
+                    | _ -> fail ~code:"P0093" "expected ',' or ')' in the data of a variant"
+                  in
+                  let list = types [] in
+                  ignore (expect_symbol ")");
+                  (fields_of_types list, true)
+              | Symbol "{" ->
+                  ignore (take ());
+                  let rec named acc =
+                    match kind () with
+                    | Symbol "}" -> List.rev acc
+                    | Eof -> fail ~code:"P0005" "expected '}' before end of file"
+                    | _ -> (
+                        let field_token = current () in
+                        let field_name = identifier () in
+                        ignore (expect_symbol ":");
+                        let field_type = value_type () in
+                        let field =
+                          {
+                            Opal_nominal.field_name;
+                            field_type;
+                            field_default = None;
+                            field_private = false;
+                            field_span = field_token.span;
+                          }
+                        in
+                        match kind () with
+                        | Symbol "," ->
+                            ignore (take ());
+                            named (field :: acc)
+                        | Symbol "}" -> List.rev (field :: acc)
+                        | _ -> fail ~code:"P0093" "expected ',' or '}' in the data of a variant")
+                  in
+                  let list = named [] in
+                  ignore (expect_symbol "}");
+                  (list, false)
+              | _ -> ([], false)
+            in
+            let variant_discriminant =
+              if accept_symbol "=" <> None then begin
+                let negative = accept_symbol "-" <> None in
+                match take () with
+                | { kind = Number spelling; span } -> (
+                    match int_of_string_opt spelling with
+                    | Some n -> Some (if negative then -n else n)
+                    | None -> fail_at ~code:"P0094" span "a discriminant must be a plain integer")
+                | { span; _ } -> fail_at ~code:"P0094" span "a discriminant must be a plain integer"
+              end
+              else None
+            in
+            let variant =
+              {
+                Opal_nominal.variant_name;
+                variant_fields;
+                variant_positional;
+                variant_discriminant;
+                variant_span = variant_token.span;
+              }
+            in
+            (match kind () with
+            | Symbol "," -> ignore (take ())
+            | Symbol "}" | Word ("fn" | "priv") -> ()
+            | _ -> fail ~code:"P0095" "expected ',' or '}' after an enum variant");
+            variants (variant :: acc)
+      and enum_method private_method acc =
+        let f = function_decl ~owner:name [] [] in
+        methods := f :: !methods;
+        if private_method then types := Opal_nominal.Private_method f.name :: !types;
+        variants acc
+      in
+      let variants = variants [] in
+      let close = expect_symbol "}" in
+      types :=
+        Opal_nominal.Enum { name; underlying; variants; span = cover keyword.span close.span }
+        :: !types
     end
     else begin
       ignore (expect_symbol "{");
@@ -1728,7 +2082,7 @@ let parse (tokens : Opal_token.t list) =
           diagnostics := d :: !diagnostics;
           synchronize ();
           declarations [] acc constants)
-    | Word ("type" | "struct") -> (
+    | Word ("type" | "struct" | "enum") -> (
         try
           type_declaration ();
           declarations [] acc constants
