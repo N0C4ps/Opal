@@ -220,7 +220,8 @@ let private_step root path =
                     | Some (_, typ) ->
                         if
                           List.exists
-                            (fun (f : Opal_nominal.field) -> f.field_name = field && f.field_private)
+                            (fun (f : Opal_nominal.field) ->
+                              f.field_name = field && f.field_private)
                             fields
                         then Some (name, field)
                         else walk (normalize (Primitive typ)) rest

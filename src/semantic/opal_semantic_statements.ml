@@ -59,8 +59,8 @@ let install (ctx : Opal_semantic_context.t) =
           ~notes:[ "take a 'mut []T' slice to write through it" ]
   in
   (* Shared by [x = v], [t.0 = v], [t.0 += v] and the writes of a tuple assignment. *)
-  let assign_to ~caller ~check_type ~binding ~path ~place_type ~place ~operator ~rhs ~value ~root_span ~span
-      =
+  let assign_to ~caller ~check_type ~binding ~path ~place_type ~place ~operator ~rhs ~value
+      ~root_span ~span =
     Hashtbl.replace assignment_targets root_span.Opal_span.start_pos.offset binding;
     (match Opal_types.private_step binding.local_type path with
     | Some (name, field) when not (Opal_semantic_types.inside caller name) ->
@@ -408,7 +408,8 @@ let install (ctx : Opal_semantic_context.t) =
                 report ~code:"V0005" ~span:assignment.assignment_name_span
                   (Printf.sprintf "cannot assign to unknown name '%s'" assignment.assignment_name)
             | Some binding ->
-                assign_to ~caller:info ~check_type:true ~binding ~path:[] ~place_type:binding.local_type
+                assign_to ~caller:info ~check_type:true ~binding ~path:[]
+                  ~place_type:binding.local_type
                   ~place:(Name (binding.local_name, assignment.assignment_name_span))
                   ~operator:assignment.assignment_operator ~rhs ~value:assignment.assignment_value
                   ~root_span:assignment.assignment_name_span ~span:assignment.assignment_span)
@@ -428,9 +429,10 @@ let install (ctx : Opal_semantic_context.t) =
                        must already hold a value. *)
                     let place_type = expression info environment assignment.place in
                     let rhs = expression info environment assignment.place_value in
-                    assign_to ~caller:info ~check_type:true ~binding ~path ~place_type ~place:assignment.place
-                      ~operator:assignment.place_operator ~rhs ~value:assignment.place_value
-                      ~root_span:name_span ~span:assignment.place_span))
+                    assign_to ~caller:info ~check_type:true ~binding ~path ~place_type
+                      ~place:assignment.place ~operator:assignment.place_operator ~rhs
+                      ~value:assignment.place_value ~root_span:name_span ~span:assignment.place_span
+                ))
         | Assign_tuple assignment ->
             let rhs = expression info environment assignment.tuple_value in
             let claimed = ref [] in
@@ -465,8 +467,8 @@ let install (ctx : Opal_semantic_context.t) =
                           let place_type = expression info environment place in
                           ( place_type,
                             fun () ->
-                              assign_to ~caller:info ~check_type:false ~binding ~path ~place_type ~place
-                                ~operator:Set ~rhs:place_type ~value:assignment.tuple_value
+                              assign_to ~caller:info ~check_type:false ~binding ~path ~place_type
+                                ~place ~operator:Set ~rhs:place_type ~value:assignment.tuple_value
                                 ~root_span:name_span ~span:assignment.tuple_span )))
             in
             let shape, write = resolve assignment.tuple_targets in

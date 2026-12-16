@@ -105,7 +105,8 @@ let literal_extras (ctx : Opal_semantic_context.t) caller ~span name fields seen
             (Opal_types.normalize (Opal_types.Primitive f.field_type))
       | _ -> ())
     fields;
-  if List.exists (fun (f : Opal_nominal.field) -> f.field_private) fields && not (inside caller name)
+  if
+    List.exists (fun (f : Opal_nominal.field) -> f.field_private) fields && not (inside caller name)
   then
     report ~code:"S0118" ~span
       ~notes:[ "a struct with a 'priv' field can only be built by its own methods" ]
