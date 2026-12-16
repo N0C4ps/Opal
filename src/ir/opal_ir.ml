@@ -101,7 +101,13 @@ type expression =
     }
   | Conditional of conditional
   | Loop_expression of loop
-  | Tuple_construct of { elements : expression list; typ : value_type; span : Opal_span.t }
+  (* [evaluation] lists the positions of [elements] in the order they run; empty means in order. *)
+  | Tuple_construct of {
+      elements : expression list;
+      evaluation : int list;
+      typ : value_type;
+      span : Opal_span.t;
+    }
   | Tuple_element of { tuple : expression; index : int; typ : value_type; span : Opal_span.t }
   | Array_construct of { elements : expression list; typ : value_type; span : Opal_span.t }
   | Array_repeat of { element : expression; count : int; typ : value_type; span : Opal_span.t }
@@ -301,6 +307,16 @@ let tuple_like_elements = function
   | Overlay (tag, variants) -> Some (tag :: List.concat_map snd variants)
   | _ -> None
 
+(* An enum of two variants, one without data and one holding a single [view] or [bool], needs no
+   tag of its own: a view is never null and a bool is never 2, so those values stand for the
+   variant without data. Gives the discriminant of the variant without data, that of the other
+   one and the type of its field. *)
+let niche_of = function
+  | Overlay (_, [ (empty, []); (full, [ ((View _ | Bool) as field) ]) ])
+  | Overlay (_, [ (full, [ ((View _ | Bool) as field) ]); (empty, []) ]) ->
+      Some (empty, full, field)
+  | _ -> None
+
 let rec overlay_blob ~bits variants =
   let fields_layout fields =
     let align = List.fold_left (fun a e -> max a (snd (layout ~bits e))) 1 fields in
@@ -350,6 +366,8 @@ and layout ~bits (typ : value_type) =
       let size, alignment = layout ~bits element in
       (n * size, alignment)
   | Slice _ | Str -> (2 * pointer, pointer)
+  | Overlay _ as overlay when niche_of overlay <> None -> (
+      match niche_of overlay with Some (_, _, Bool) -> (1, 1) | _ -> (pointer, pointer))
   | Overlay (tag, variants) ->
       let tag_size, tag_align = layout ~bits tag in
       let blob_align, blob_size = overlay_blob ~bits variants in

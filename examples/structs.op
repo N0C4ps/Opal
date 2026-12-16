@@ -57,6 +57,24 @@ fn layout(): u8 {
     return a + c + (f.d wrap to u8) + (f.b wrap to u8) + (d wrap to u8) + (s.b wrap to u8)
 }
 
+// The initializers run in the declared order, even though `b` is stored first.
+struct Ordem {
+    a: u8,
+    b: u64,
+    c: u8,
+}
+
+fn! proximo(contador: mut view u8): u8 {
+    contador.* += 1
+    return contador.*
+}
+
+fn! ordem(): bool {
+    var n: u8 = 0
+    val o = Ordem { a: proximo(mut view n), b: (proximo(mut view n) wrap to u64), c: proximo(mut view n) }
+    return o.a == 1 and o.b == 2 and o.c == 3
+}
+
 fn! main(): u8 {
     val x: i32 = 10
     var p = Ponto { x, y: 20 }
@@ -70,7 +88,7 @@ fn! main(): u8 {
     val c = Config { altura: 10 }
     val padrao: Config = .{}
     val tudo = Config { largura: 2, altura: 3, ativo: false }
-    if j.pos == esperado and j.id == 7 and soma(d) == 22 and j.vivo and area(c) == 800 and padrao.ativo and area(padrao) == 1920 and area(tudo) == 6 and not tudo.ativo and layout() == 39 {
+    if j.pos == esperado and j.id == 7 and soma(d) == 22 and j.vivo and area(c) == 800 and padrao.ativo and area(padrao) == 1920 and area(tudo) == 6 and not tudo.ativo and layout() == 39 and ordem() {
         return 42
     }
     return 1

@@ -68,6 +68,9 @@ let field_storage st typ (value : operand) =
    addressed as a struct of its own fields, so LLVM places every field. *)
 let overlay_element_pointer st typ base index =
   match typ with
+  | Opal_ir.Overlay _ when Opal_ir.niche_of typ <> None ->
+      (* The one field is the whole value; the tag is not stored. *)
+      if index = 0 then None else Some base
   | Opal_ir.Overlay (tag, variants) ->
       let ll = llvm_type st.State.target in
       let whole = ll typ in
@@ -97,6 +100,16 @@ let overlay_element_pointer st typ base index =
                 Some dst)
       end
   | _ -> None
+
+(* Runs the elements of a tuple in [evaluation] order (declared order for a reordered struct);
+   the results come back in element order. *)
+let evaluate_in_order st elements evaluation evaluate =
+  if evaluation = [] then List.map (fun element -> evaluate st element) elements
+  else begin
+    let results = Array.make (List.length elements) None in
+    List.iter (fun position -> results.(position) <- evaluate st (List.nth elements position)) evaluation;
+    Array.to_list results
+  end
 
 let is_overlay = function Opal_ir.Overlay _ -> true | _ -> false
 
@@ -169,6 +182,42 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
       if typ = Opal_ir.Void then None else Some (operand (operand_type st typ) (argument_name name))
   | Opal_ir.Local_variable { typ; _ } when typ = Opal_ir.Void -> None
   | Opal_ir.Local_variable { id; typ; _ } -> Some (load_value st typ (State.slot_of st id))
+  | Opal_ir.Tuple_construct { elements; evaluation; typ = Opal_ir.Overlay _ as typ; _ }
+    when Opal_ir.niche_of typ <> None ->
+      let empty, full, field = Option.get (Opal_ir.niche_of typ) in
+      ignore full;
+      let values = evaluate_in_order st elements evaluation expression in
+      let is_empty =
+        match List.hd elements with
+        | Opal_ir.Integer_constant { negative; digits; _ } ->
+            (if negative then -1 else 1) * int_of_string digits = empty
+        | _ -> false
+      in
+      if is_empty then
+        Some (operand (llvm_type target typ) (if field = Opal_ir.Bool then "2" else "null"))
+      else begin
+        let value = value_of (List.nth values 1) in
+        if field = Opal_ir.Bool then begin
+          let dst = State.fresh st in
+          cast st.out ~dst "zext" value "i8";
+          Some (operand "i8" dst)
+        end
+        else Some value
+      end
+  | Opal_ir.Tuple_element { tuple; index = 0; _ }
+    when match Opal_ir.expression_type tuple with
+         | Opal_ir.Overlay _ as o -> Opal_ir.niche_of o <> None
+         | _ -> false ->
+      (* The tag of a niche enum is read from the value: null or 2 mean the variant without data. *)
+      let overlay = Opal_ir.expression_type tuple in
+      let empty, full, field = Option.get (Opal_ir.niche_of overlay) in
+      let value = value_of (expression st tuple) in
+      let test = State.fresh st in
+      if field = Opal_ir.Bool then compare_integers st.out ~dst:test "eq" "i8" value.name "2"
+      else compare_integers st.out ~dst:test "eq" "ptr" value.name "null";
+      let dst = State.fresh st in
+      select st.out ~dst test "i8" (string_of_int empty) (string_of_int full);
+      Some (operand "i8" dst)
   | Opal_ir.Tuple_construct { elements; typ = Opal_ir.Overlay _ as typ; _ } ->
       (* The enum is built in a zeroed temporary: the tag, then the fields of the variant, which
          are the elements that are not the zero value of an inactive variant. *)
@@ -192,15 +241,28 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
   | Opal_ir.Tuple_element { tuple; index; typ; _ } when is_overlay (Opal_ir.expression_type tuple)
     -> (
       let overlay = Opal_ir.expression_type tuple in
-      match aggregate_address st tuple with
+      let address =
+        if Opal_ir.niche_of overlay <> None && not (is_place tuple) then
+          (* A niche enum is a bare pointer or byte, never the address of its storage. *)
+          match expression st tuple with
+          | None -> None
+          | Some value ->
+              let slot =
+                State.entry_alloca st ~llvm_type:value.ty ~alignment:(alignment target overlay)
+              in
+              store st.out value.ty value.name slot;
+              Some slot
+        else aggregate_address st tuple
+      in
+      match address with
       | None -> None
       | Some base -> (
           match overlay_element_pointer st overlay base index with
           | Some pointer when typ <> Opal_ir.Void -> Some (load_value st typ pointer)
           | _ -> None))
-  | Opal_ir.Tuple_construct { elements; typ; _ } ->
+  | Opal_ir.Tuple_construct { elements; evaluation; typ; _ } ->
       (* Elements are evaluated left to right; void elements take no field. *)
-      let values = List.map (fun element -> expression st element) elements in
+      let values = evaluate_in_order st elements evaluation expression in
       let aggregate = ref (operand (llvm_type target typ) "undef") in
       List.iteri
         (fun index value ->
@@ -612,6 +674,10 @@ and value_equality st typ (lhs : operand) (rhs : operand) : operand =
         phi st.out ~dst "i1" [ ("true", last); ("false", differ) ];
         operand "i1" dst
       end
+  | Opal_ir.Overlay _ when Opal_ir.niche_of typ <> None ->
+      let dst = State.fresh st in
+      compare_integers st.out ~dst "eq" lhs.ty lhs.name rhs.name;
+      operand "i1" dst
   | Opal_ir.Overlay (tag, variants) ->
       (* The tags first; then the fields of the variant they select, as a tuple of its own. *)
       let spill (value : operand) =
@@ -792,7 +858,7 @@ and aggregate_address st (e : Opal_ir.expression) : string option =
   else
     match expression st e with
     | None -> None
-    | Some value when value.ty = "ptr" -> Some value.name
+    | Some value when value.ty = "ptr" && is_array (Opal_ir.expression_type e) -> Some value.name
     | Some value ->
         let typ = Opal_ir.expression_type e in
         let slot =
@@ -861,6 +927,7 @@ and constant_global st (e : Opal_ir.expression) : string option =
           Some
             (Printf.sprintf "%s [%s]" (llvm_type st.target typ)
                (String.concat ", " (List.map Option.get items)))
+    | Opal_ir.Tuple_construct { typ = Opal_ir.Overlay _; _ } -> None
     | Opal_ir.Tuple_construct { elements; typ; _ } ->
         let items =
           List.filter_map
@@ -918,6 +985,7 @@ and static_address (st : State.t) (base : Opal_ir.expression) : string option =
           Some
             (Printf.sprintf "%s [%s]" (llvm_type st.target typ)
                (String.concat ", " (List.map Option.get items)))
+    | Opal_ir.Tuple_construct { typ = Opal_ir.Overlay _; _ } -> None
     | Opal_ir.Tuple_construct { elements; typ; _ } ->
         let items =
           List.filter_map

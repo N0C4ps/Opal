@@ -365,6 +365,9 @@ type typed_expression =
   | Typed_if_expression of typed_conditional
   | Typed_loop_expression of typed_loop
   | Typed_tuple of typed_expression list * value_type * Opal_span.t
+  (* A struct whose fields are stored in another order than declared: the values are in storage
+     order and the integers give the order they are evaluated in (the declared order). *)
+  | Typed_struct of typed_expression list * int list * value_type * Opal_span.t
   | Typed_tuple_element of typed_expression * int * value_type * Opal_span.t
   | Typed_array of typed_expression list * value_type * Opal_span.t
   | Typed_array_repeat of typed_expression * int * value_type * Opal_span.t

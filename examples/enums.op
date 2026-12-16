@@ -142,6 +142,52 @@ fn lista(): i32 {
     return somar(view a)
 }
 
+// An enum with a `view` or a `bool` in one variant and nothing in the other needs no tag: a view
+// is never null and a bool is never 2, so those values stand for the empty variant.
+enum Talvez {
+    Algo(view i32),
+    Nada,
+}
+
+enum Marca {
+    Sim(bool),
+    Nao,
+}
+
+fn ler(t: Talvez): i32 {
+    return match t {
+        .Algo(v) => v.*,
+        .Nada => 0,
+    }
+}
+
+fn nicho(): u8 {
+    val n = 40
+    val a: Talvez = .Algo(view n)
+    val b: Talvez = .Nada
+    val f: Marca = .Sim(true)
+    val g: Marca = .Nao
+    var t: u8 = 0
+    if f == Marca.Sim(true) {
+        t += 1
+    }
+    if f != g {
+        t += 1
+    }
+    if g == Marca.Nao {
+        t += 1
+    }
+    if f is .Sim(x) {
+        if x {
+            t += 1
+        }
+    }
+    if ler(a) == 40 and ler(b) == 0 {
+        t += 10
+    }
+    return t
+}
+
 fn! main(): u8 {
     val a: Evento = .Pontuou(5)
     val b: Evento = .Par(3, 4)
@@ -185,7 +231,7 @@ fn! main(): u8 {
     if valor(a) == 5 and valor(b) == 7 and valor(c) == 9 and valor(d) == 0 and valor(m) == 15 {
         if soma == 26 and retangulo.area() == 12 and unitario.area() == 3 and circulo.area() == 48 {
             if raio == 3 and numero(.Azul) == 3 and numero(peca.cor) == 2 and Cor.Azul != Cor.Verde {
-                if a == Evento.Pontuou(5) and a != b and c != d and x == 1 and y == 2 and sobreposto() == 27 and lista() == 5 {
+                if a == Evento.Pontuou(5) and a != b and c != d and x == 1 and y == 2 and sobreposto() == 27 and lista() == 5 and nicho() == 14 {
                     return 42
                 }
             }

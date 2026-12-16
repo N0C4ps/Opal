@@ -56,6 +56,8 @@ let map_expression h e =
   | Typed_loop_expression l -> Typed_loop_expression (h.loop l)
   | Typed_tuple (es, t, s) ->
       Typed_tuple (List.rev (List.fold_left (fun acc a -> x a :: acc) [] es), t, s)
+  | Typed_struct (es, order, t, s) ->
+      Typed_struct (List.rev (List.fold_left (fun acc a -> x a :: acc) [] es), order, t, s)
   | Typed_tuple_element (a, i, t, s) -> Typed_tuple_element (x a, i, t, s)
   | Typed_array (es, t, s) ->
       Typed_array (List.rev (List.fold_left (fun acc a -> x a :: acc) [] es), t, s)

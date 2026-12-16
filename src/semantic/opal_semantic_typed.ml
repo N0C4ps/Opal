@@ -268,11 +268,18 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                       | None -> invalid_arg "struct literal without a value for a field"))
                 fields
             in
-            (* The values go in the order the fields are stored. *)
-            let values =
-              List.map (fun declared -> List.nth values declared) (Opal_nominal.physical_order name)
-            in
-            Typed_tuple (values, typ, literal.literal_span)
+            let order = Opal_nominal.physical_order name in
+            if order = List.init (List.length order) Fun.id then
+              Typed_tuple (values, typ, literal.literal_span)
+            else
+              (* Evaluated in the declared order, stored in the physical one. *)
+              let physical = List.map (fun declared -> List.nth values declared) order in
+              Typed_struct
+                ( physical,
+                  List.init (List.length order) (fun declared ->
+                      Opal_nominal.physical_index name declared),
+                  typ,
+                  literal.literal_span )
         | None -> invalid_arg "an inferred struct literal reached the typed AST")
     | Tuple_access (inner, index, span) ->
         Typed_tuple_element (typed_expression inner, index, typ, span)

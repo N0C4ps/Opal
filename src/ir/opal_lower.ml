@@ -213,7 +213,10 @@ let lower (program : Opal_ast.typed_program) : Opal_ir.module_ =
     | Opal_ast.Typed_loop_expression loop -> Opal_ir.Loop_expression (loop_node loop)
     | Opal_ast.Typed_tuple (elements, typ, span) ->
         Opal_ir.Tuple_construct
-          { elements = List.map expression elements; typ = value_type typ; span }
+          { elements = List.map expression elements; evaluation = []; typ = value_type typ; span }
+    | Opal_ast.Typed_struct (elements, evaluation, typ, span) ->
+        Opal_ir.Tuple_construct
+          { elements = List.map expression elements; evaluation; typ = value_type typ; span }
     | Opal_ast.Typed_tuple_element (tuple, index, typ, span) ->
         Opal_ir.Tuple_element { tuple = expression tuple; index; typ = value_type typ; span }
     | Opal_ast.Typed_array (elements, typ, span) ->
