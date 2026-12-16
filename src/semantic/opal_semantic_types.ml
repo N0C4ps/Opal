@@ -2,13 +2,18 @@
 open Opal_ast
 
 let check (ctx : Opal_semantic_context.t) (declarations : Opal_nominal.declaration list) =
+  let declarations =
+    List.filter (function Opal_nominal.Private_method _ -> false | _ -> true) declarations
+  in
   let { Opal_semantic_context.report; warn; _ } = ctx in
   let declared = Hashtbl.create 16 in
   let span_of = function
     | Opal_nominal.Alias { span; _ } | Opal_nominal.Struct { span; _ } -> span
+    | Opal_nominal.Private_method _ -> assert false
   in
   let name_of = function
     | Opal_nominal.Alias { name; _ } | Opal_nominal.Struct { name; _ } -> name
+    | Opal_nominal.Private_method name -> name
   in
   List.iter
     (fun declaration ->
@@ -50,7 +55,7 @@ let check (ctx : Opal_semantic_context.t) (declarations : Opal_nominal.declarati
             List.find_map
               (fun (f : Opal_nominal.field) -> contains (name :: stack) f.field_type)
               fields
-        | None -> None)
+        | Some (Opal_nominal.Private_method _) | None -> None)
     | Tuple elements -> List.find_map (contains stack) elements
     | Array (_, element) | Array_pending (_, element) -> contains stack element
     | _ -> None
@@ -81,12 +86,16 @@ let check (ctx : Opal_semantic_context.t) (declarations : Opal_nominal.declarati
                        slice";
                     ]
                   (Printf.sprintf "struct '%s' contains itself by value" name))
-            fields)
+            fields
+      | Opal_nominal.Private_method _ -> ())
     declarations
 
 (* Code inside the methods of a struct (their path starts at the struct) may see its [priv] parts. *)
 let inside (caller : Opal_semantic_context.function_info) name =
-  List.mem name caller.declaration.parent_path
+  let owner =
+    match caller.declaration.parent_path with first :: _ -> first | [] -> caller.declaration.name
+  in
+  String.starts_with ~prefix:(name ^ ".") owner
 
 (* What a struct literal must also satisfy: a field it leaves out takes its default, which is
    checked (with no locals in sight) against the field type, and a [priv] field closes the literal

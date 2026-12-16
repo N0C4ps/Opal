@@ -1,0 +1,12 @@
+S0120_method_unknown.op:5:9: warning[W0001]: 'q' is never used
+  --> S0120_method_unknown.op:5:9
+   |
+5 |     val q = p.somar()
+   |         ^
+S0120_method_unknown.op:5:13: error[S0120]: 'Ponto' has no method 'somar'
+  --> S0120_method_unknown.op:5:13
+   |
+5 |     val q = p.somar()
+   |             ^^^^^^^^^
+opc: 1 error, 1 warning
+exit: 1

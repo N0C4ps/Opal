@@ -110,6 +110,7 @@ type expression =
   | Tuple_access of expression * int * Opal_span.t
   | Field_access of expression * string * Opal_span.t
   | Struct_literal of struct_literal
+  | Method_call of method_call
   | Array_expression of expression list * Opal_span.t
   | Array_repeat of expression * expression * Opal_span.t
   | Index of expression * expression * Opal_span.t
@@ -125,6 +126,17 @@ type expression =
       mutable_view : bool;
       span : Opal_span.t;
     }
+
+(* [receiver.name(args)] or [Type.name(args)]: the semantic phase resolves it, once the type of the
+   receiver is known, to an ordinary [Call] of the function [Type.name] and stores it in
+   [method_resolved]; every later phase reads that call. *)
+and method_call = {
+  method_receiver : expression;
+  method_name : string;
+  method_args : expression list;
+  method_span : Opal_span.t;
+  mutable method_resolved : expression option;
+}
 
 (* [Name { x: 1, y }] or the inferred [.{ x: 1 }]; a shorthand field carries [Name field]. *)
 and struct_literal = {
@@ -241,6 +253,12 @@ and function_decl = {
   documentation : string list;
   span : Opal_span.t;
 }
+
+(* What a method call stands for: its resolved call, or (after an error) just its parts. *)
+let method_expression (m : method_call) =
+  match m.method_resolved with
+  | Some call -> call
+  | None -> Tuple_expression (m.method_receiver :: m.method_args, m.method_span)
 
 type program = function_decl list
 

@@ -277,8 +277,103 @@ let install (ctx : Opal_semantic_context.t) =
                        index)
                     ~notes:[ "add a type annotation to the value" ];
                   Opal_types.Variable (fresh ())))
+      | Method_call m -> (
+          let span = m.method_span in
+          let skip () =
+            List.iter (fun arg -> ignore (expression caller environment arg)) m.method_args;
+            Opal_types.Variable (fresh ())
+          in
+          let struct_name term =
+            match Opal_types.resolve term with
+            | Some (Named n) -> (
+                match Opal_nominal.unalias (Named n) with Named n -> Some n | _ -> None)
+            | _ -> None
+          in
+          let finish type_name call =
+            let qualified = type_name ^ "." ^ m.method_name in
+            if
+              Opal_nominal.is_private_method qualified
+              && not (Opal_semantic_types.inside caller type_name)
+            then
+              report ~code:"S0123" ~span
+                (Printf.sprintf "method '%s' of '%s' is private" m.method_name type_name);
+            m.method_resolved <- Some call;
+            expression caller environment call
+          in
+          let type_receiver =
+            match m.method_receiver with
+            | Name (n, _) when (not (Hashtbl.mem environment n)) && Opal_nominal.find n <> None ->
+                struct_name (Opal_types.Primitive (Named n))
+            | _ -> None
+          in
+          match type_receiver with
+          | Some type_name -> (
+              (* [Type.function(args)]: the receiver, if any, is written out as the first argument. *)
+              let qualified = type_name ^ "." ^ m.method_name in
+              match resolve_signature caller qualified with
+              | None ->
+                  report ~code:"S0120" ~span
+                    (Printf.sprintf "'%s' has no function '%s'" type_name m.method_name);
+                  skip ()
+              | Some _ -> finish type_name (Call (qualified, m.method_args, span)))
+          | None -> (
+              let actual = expression caller environment m.method_receiver in
+              let through_view, target =
+                match Opal_types.view_parts actual with
+                | Some (_, target) -> (true, target)
+                | None -> (false, actual)
+              in
+              match struct_name target with
+              | None ->
+                  (match Opal_types.resolve actual with
+                  | Some typ ->
+                      report ~code:"S0122" ~span
+                        (Printf.sprintf "'.%s(...)' needs a struct or enum, but the value has type %s"
+                           m.method_name (Opal_integer.type_to_string typ))
+                  | None ->
+                      report ~code:"S0055" ~span
+                        (Printf.sprintf
+                           "cannot call '.%s(...)' on a value whose type is not known yet"
+                           m.method_name)
+                        ~notes:[ "add a type annotation to the value" ]);
+                  skip ()
+              | Some type_name -> (
+                  let qualified = type_name ^ "." ^ m.method_name in
+                  match resolve_signature caller qualified with
+                  | None ->
+                      report ~code:"S0120" ~span
+                        (Printf.sprintf "'%s' has no method '%s'" type_name m.method_name);
+                      skip ()
+                  | Some callee -> (
+                      match callee.declaration.parameters with
+                      | self_param :: _ when self_param.name = "self" ->
+                          let base =
+                            if through_view then Deref (m.method_receiver, span)
+                            else m.method_receiver
+                          in
+                          let receiver =
+                            match self_param.typ with
+                            | Some (View (mutable_view, _)) ->
+                                (* A linear owner: [self] is a view of the receiver. *)
+                                View_expression { operand = base; mutable_view; span }
+                            | _ ->
+                            if self_param.mutable_parameter then Mut_argument (base, span)
+                            else if self_param.move_parameter then Move_expression (base, span)
+                            else base
+                          in
+                          finish type_name (Call (qualified, receiver :: m.method_args, span))
+                      | _ ->
+                          report ~code:"S0124" ~span
+                            ~notes:[ Printf.sprintf "call it as %s.%s(...)" type_name m.method_name ]
+                            (Printf.sprintf "'%s' is an associated function: it has no 'self'"
+                               m.method_name);
+                          skip ()))))
       | Field_access (inner, field, span) -> (
           let actual = expression caller environment inner in
+          (* A view reads its fields without '.*'. *)
+          let actual =
+            match Opal_types.view_parts actual with Some (_, target) -> target | None -> actual
+          in
           match Opal_types.resolve actual with
           | Some (Named name) when Opal_nominal.find_struct name <> None -> (
               let fields = Option.get (Opal_nominal.find_struct name) in
@@ -863,6 +958,7 @@ let install (ctx : Opal_semantic_context.t) =
                   | Tuple_expression (elements, _) -> List.concat_map referenced_locals elements
                   | Binary node -> referenced_locals node.left @ referenced_locals node.right
                   | Call (_, args, _) -> List.concat_map referenced_locals args
+                  | Method_call m -> referenced_locals (method_expression m)
                   | If_expression conditional ->
                       List.concat_map
                         (fun branch ->

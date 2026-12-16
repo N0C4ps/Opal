@@ -15,6 +15,18 @@ let compare_diagnostic a b =
 let analyze ?category ?(pointer_bits = Sys.word_size) ?(target = Opal_target.Hosted)
     ?(constants = []) ?(types = []) (program : Opal_ast.program) =
   Opal_nominal.install types;
+  (* A [self] that reads or mutates a linear value cannot take it by value: it is a view. *)
+  let program =
+    List.map
+      (fun (f : Opal_ast.function_decl) ->
+        match (String.index_opt f.name '.', f.parameters) with
+        | Some _, ({ name = "self"; typ = Some (Named owner as self_type); _ } as self) :: rest
+          when Opal_nominal.is_linear self_type && not self.move_parameter ->
+            let view = Opal_ast.View (self.mutable_parameter, Named owner) in
+            { f with parameters = { self with typ = Some view; mutable_parameter = false } :: rest }
+        | _ -> f)
+      program
+  in
   let program, constants, length_errors = Opal_semantic_array_lengths.resolve ~constants program in
   Opal_semantic_defer.seen := false;
   let ctx = Opal_semantic_context.create ~pointer_bits ~target ~constants program in

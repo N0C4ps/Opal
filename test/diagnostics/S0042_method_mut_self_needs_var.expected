@@ -1,0 +1,7 @@
+S0042_method_mut_self_needs_var.op:11:5: error[S0042]: a 'mut' argument must be a mutable var
+   --> S0042_method_mut_self_needs_var.op:11:5
+    |
+11 |     c.subir()
+    |     ^
+opc: 1 error, 0 warnings
+exit: 1

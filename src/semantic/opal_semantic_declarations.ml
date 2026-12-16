@@ -20,16 +20,22 @@ let check (ctx : Opal_semantic_context.t) =
              f.name)
       else Hashtbl.add signatures f.symbol_name info;
       let lower c = c >= 'a' && c <= 'z' and digit c = c >= '0' && c <= '9' in
+      (* A method is checked by its own name, without the type before the dot. *)
+      let bare =
+        match String.rindex_opt f.name '.' with
+        | Some i -> String.sub f.name (i + 1) (String.length f.name - i - 1)
+        | None -> f.name
+      in
       let rec has_double_underscore i =
-        i + 1 < String.length f.name
-        && ((f.name.[i] = '_' && f.name.[i + 1] = '_') || has_double_underscore (i + 1))
+        i + 1 < String.length bare
+        && ((bare.[i] = '_' && bare.[i + 1] = '_') || has_double_underscore (i + 1))
       in
       let style_ok =
-        String.length f.name > 0
-        && f.name.[0] <> '_'
-        && f.name.[String.length f.name - 1] <> '_'
+        String.length bare > 0
+        && bare.[0] <> '_'
+        && bare.[String.length bare - 1] <> '_'
         && (not (has_double_underscore 0))
-        && String.for_all (fun c -> lower c || digit c || c = '_') f.name
+        && String.for_all (fun c -> lower c || digit c || c = '_') bare
       in
       if not style_ok then
         warn ~span:f.name_span
@@ -81,6 +87,14 @@ let check (ctx : Opal_semantic_context.t) =
             (Opal_types.Variable info.return_type) (Opal_types.Primitive (Unsigned 8))));
   let rec calls_in_expression = function
     | Call (name, args, _) -> name :: List.concat_map calls_in_expression args
+    | Method_call m ->
+        (* Not resolved yet: any function [Type.name] might be the callee. *)
+        let suffix = "." ^ m.method_name in
+        List.filter_map
+          (fun i ->
+            if String.ends_with ~suffix i.declaration.name then Some i.declaration.name else None)
+          infos
+        @ List.concat_map calls_in_expression (m.method_receiver :: m.method_args)
     | Mut_argument (value, _)
     | Grouped (value, _)
     | Unary_negate (value, _)

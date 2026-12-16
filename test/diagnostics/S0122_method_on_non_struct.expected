@@ -1,0 +1,12 @@
+S0122_method_on_non_struct.op:3:9: warning[W0001]: 'q' is never used
+  --> S0122_method_on_non_struct.op:3:9
+   |
+3 |     val q = n.dobro()
+   |         ^
+S0122_method_on_non_struct.op:3:13: error[S0122]: '.dobro(...)' needs a struct or enum, but the value has type i32
+  --> S0122_method_on_non_struct.op:3:13
+   |
+3 |     val q = n.dobro()
+   |             ^^^^^^^^^
+opc: 1 error, 1 warning
+exit: 1

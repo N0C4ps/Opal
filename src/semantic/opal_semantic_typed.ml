@@ -61,9 +61,18 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
   let struct_fields_of expression =
     match Expression_table.find_opt expression_types expression with
     | Some term -> (
-        match Option.map Opal_nominal.unalias (Opal_types.resolve_nominal term) with
+        let nominal = Opal_types.resolve_nominal term in
+        (* A view reads the fields of what it views. *)
+        let nominal = match nominal with Some (View (_, target)) -> Some target | other -> other in
+        match Option.map Opal_nominal.unalias nominal with
         | Some (Named name) -> Opal_nominal.find_struct name
         | _ -> None)
+    | None -> None
+  in
+  let is_view_expression expression =
+    match Expression_table.find_opt expression_types expression with
+    | Some term -> (
+        match Opal_types.resolve term with Some (View (_, target)) -> Some target | _ -> None)
     | None -> None
   in
   let rec typed_expression expr =
@@ -105,6 +114,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
     | Mut_argument (operand, _) -> typed_expression operand
     | Tuple_expression (elements, span) ->
         Typed_tuple (List.map typed_expression elements, typ, span)
+    | Method_call m -> typed_expression (method_expression m)
     | Field_access (inner, field, span) ->
         let index =
           match struct_fields_of inner with
@@ -112,7 +122,13 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
               match Opal_nominal.field_index fields field with Some (i, _) -> i | None -> 0)
           | None -> 0
         in
-        Typed_tuple_element (typed_expression inner, index, typ, span)
+        let base = typed_expression inner in
+        let base =
+          match is_view_expression inner with
+          | Some target -> Typed_deref (base, target, span)
+          | None -> base
+        in
+        Typed_tuple_element (base, index, typ, span)
     | Struct_literal literal -> (
         let named =
           match literal.literal_type with
@@ -355,7 +371,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
   and typed_steps ?root steps =
     (* [current] is the nominal type the next step starts from, when it is known. *)
     let current = ref (Option.map Opal_nominal.unalias root) in
-    List.map
+    List.concat_map
       (function
         | Step_field index ->
             (current :=
@@ -363,8 +379,15 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                | Some (Tuple elements) when index < List.length elements ->
                    Some (Opal_nominal.unalias (List.nth elements index))
                | _ -> None);
-            Typed_field index
+            [ Typed_field index ]
         | Step_name field -> (
+            let implicit_deref =
+              match !current with
+              | Some (View (_, target)) ->
+                  current := Some (Opal_nominal.unalias target);
+                  [ Typed_deref_step ]
+              | _ -> []
+            in
             let found =
               match !current with
               | Some (Named name) ->
@@ -375,23 +398,23 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
             match found with
             | Some (index, typ) ->
                 current := Some (Opal_nominal.unalias typ);
-                Typed_field index
+                implicit_deref @ [ Typed_field index ]
             | None ->
                 current := None;
-                Typed_field 0)
+                implicit_deref @ [ Typed_field 0 ])
         | Step_index position ->
             (current :=
                match !current with
                | Some (Array (_, element) | Slice (_, element)) ->
                    Some (Opal_nominal.unalias element)
                | _ -> None);
-            Typed_element (typed_expression position)
+            [ Typed_element (typed_expression position) ]
         | Step_deref ->
             (current :=
                match !current with
                | Some (View (_, target)) -> Some (Opal_nominal.unalias target)
                | _ -> None);
-            Typed_deref_step)
+            [ Typed_deref_step ])
       steps
   and typed_statements statements =
     List.concat_map

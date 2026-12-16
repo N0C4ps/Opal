@@ -475,6 +475,41 @@ let parse (tokens : Opal_token.t list) =
         ignore (take ());
         let property = take () in
         parse_postfix (Array_length (expression, cover (expression_span expression) property.span))
+    | Symbol ".", Word name
+      when (not (List.mem name reserved))
+           && !index + 2 < Array.length a
+           && a.(!index + 2).kind = Symbol "(" ->
+        (* [obj.method(args)] and [Type.function(args)]. *)
+        ignore (take ());
+        ignore (take ());
+        ignore (take ());
+        let rec arguments acc =
+          match kind () with
+          | Symbol ")" -> List.rev acc
+          | Eof -> fail ~code:"P0012" "expected ')' after call arguments"
+          | _ -> (
+              let arg = parse_expression 0 in
+              match kind () with
+              | Symbol "," ->
+                  ignore (take ());
+                  arguments (arg :: acc)
+              | Symbol ")" -> List.rev (arg :: acc)
+              | _ -> fail ~code:"P0013" "expected ',' or ')' after call argument")
+        in
+        let saved_literals = !no_struct_literal in
+        no_struct_literal := false;
+        let args = arguments [] in
+        no_struct_literal := saved_literals;
+        let close = expect_symbol ")" in
+        parse_postfix
+          (Method_call
+             {
+               method_receiver = expression;
+               method_name = name;
+               method_args = args;
+               method_span = cover (expression_span expression) close.span;
+               method_resolved = None;
+             })
     | Symbol ".", Word name when not (List.mem name reserved) ->
         (* [p.x]: a struct field, resolved by the semantic phase once the type is known. *)
         ignore (take ());
@@ -821,6 +856,7 @@ let parse (tokens : Opal_token.t list) =
     | Slice_expression { span; _ } -> span
     | View_expression { span; _ } -> span
     | Struct_literal { literal_span; _ } -> literal_span
+    | Method_call { method_span; _ } -> method_span
     | Deref (_, s) | Move_expression (_, s) -> s
     | If_expression conditional -> conditional.conditional_span
     | Loop_expression loop -> loop.loop_span
@@ -850,6 +886,9 @@ let parse (tokens : Opal_token.t list) =
       let rec collect = function
         | Grouped (inner, _) -> validate_regions inner
         | Call (_, arguments, _) -> List.iter validate_regions arguments
+        | Method_call { method_receiver; method_args; _ } ->
+            collect method_receiver;
+            List.iter validate_regions method_args
         | Tuple_expression (elements, _) -> List.iter validate_regions elements
         | Tuple_access (inner, _, _)
         | Field_access (inner, _, _)
@@ -1229,7 +1268,7 @@ let parse (tokens : Opal_token.t list) =
             fail_at ~code:"P0078" span
               "a tuple of targets only supports plain '=' assignment; compound operators apply to \
                one element at a time"
-        | Call _ ->
+        | Call _ | Method_call _ ->
             (match kind () with
             | Symbol ";" ->
                 let token = take () in
@@ -1444,7 +1483,7 @@ let parse (tokens : Opal_token.t list) =
     }
   in
   parse_loop_ref := parse_loop;
-  let function_decl ?extern_abi parent_path docs =
+  let function_decl ?extern_abi ?owner parent_path docs =
     let fn_token = take () in
     let permission = if accept_symbol "!" <> None then General_effects else Pure in
     if extern_abi <> None && permission = Pure then
@@ -1452,6 +1491,8 @@ let parse (tokens : Opal_token.t list) =
         "an extern function must be declared 'fn!': it has effects the compiler cannot see";
     let name_span = (current ()).span in
     let name = identifier () in
+    (* A method is the function [Type.name]; its [self] has the type of its owner. *)
+    let name = match owner with Some o -> o ^ "." ^ name | None -> name in
     ignore (expect_symbol "(");
     let rec parameters acc =
       match kind () with
@@ -1471,6 +1512,9 @@ let parse (tokens : Opal_token.t list) =
           let name_token = current () in
           let pname = identifier () in
           let typ = if accept_symbol ":" <> None then Some (value_type ()) else None in
+          let typ =
+            match (typ, owner) with None, Some o when pname = "self" -> Some (Named o) | _ -> typ
+          in
           (match typ with
           | None ->
               fail_at ~code:"P0015" name_token.span
@@ -1562,6 +1606,7 @@ let parse (tokens : Opal_token.t list) =
     done
   in
   let types = ref [] in
+  let methods = ref [] in
   let type_declaration () =
     let keyword = take () in
     let name_token = current () in
@@ -1574,10 +1619,19 @@ let parse (tokens : Opal_token.t list) =
     end
     else begin
       ignore (expect_symbol "{");
-      let rec fields acc =
+      let rec method_item private_method acc =
+        let f = function_decl ~owner:name [] [] in
+        methods := f :: !methods;
+        if private_method then types := Opal_nominal.Private_method f.name :: !types;
+        fields acc
+      and fields acc =
         match kind () with
         | Symbol "}" -> List.rev acc
         | Eof -> fail ~code:"P0005" "expected '}' before end of file"
+        | Word "fn" -> method_item false acc
+        | Word "priv" when a.(min (!index + 1) (Array.length a - 1)).kind = Word "fn" ->
+            ignore (take ());
+            method_item true acc
         | _ ->
             let field_private = accept_word "priv" in
             let field_token = current () in
@@ -1611,7 +1665,7 @@ let parse (tokens : Opal_token.t list) =
     match kind () with
     | Eof ->
         {
-          program = List.rev acc;
+          program = List.rev acc @ List.rev !methods;
           types = List.rev !types;
           constants = List.rev constants;
           diagnostics = List.rev !diagnostics;

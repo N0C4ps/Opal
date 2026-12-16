@@ -59,6 +59,8 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                     conditional.conditional_branches;
               }
         | Call (fn, args, sp) -> Call (fn, List.map substitute args, sp)
+        | Method_call m -> Method_call
+          { m with method_receiver = substitute m.method_receiver; method_args = List.map substitute m.method_args; method_resolved = Option.map substitute m.method_resolved }
         | Tuple_expression (elements, sp) -> Tuple_expression (List.map substitute elements, sp)
         | Convert (policy, value, typ, sp) -> Convert (policy, substitute value, typ, sp)
         | Array_expression (elements, sp) -> Array_expression (List.map substitute elements, sp)

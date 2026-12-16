@@ -1,0 +1,14 @@
+struct Ponto {
+    x: i32,
+    y: i32,
+
+    fn origem(): Ponto {
+        return Ponto { x: 0, y: 0 }
+    }
+}
+
+fn! main(): u8 {
+    val p = Ponto.origem()
+    val q = p.origem()
+    return 0
+}

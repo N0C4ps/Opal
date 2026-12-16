@@ -1,0 +1,13 @@
+struct Contador {
+    n: i32,
+
+    fn subir(mut self) {
+        self.n += 1
+    }
+}
+
+fn! main(): u8 {
+    val c = Contador { n: 0 }
+    c.subir()
+    return 0
+}

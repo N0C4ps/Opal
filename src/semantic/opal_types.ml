@@ -180,8 +180,11 @@ let place_access ~root_mutable root path =
                 walk (List.nth elements index) rest access
             | _ -> access)
         | Opal_ast.Step_name field -> (
-            match resolve term with
-            | Some (Opal_ast.Named name) -> (
+            match (view_parts term, resolve term) with
+            | Some (m, target), _ ->
+                (* A view reaches its fields without '.*'. *)
+                walk target path { writable = m; indirect = true; via = `View }
+            | None, Some (Opal_ast.Named name) -> (
                 match Opal_nominal.find_struct name with
                 | Some fields -> (
                     match Opal_nominal.field_index fields field with
@@ -212,8 +215,9 @@ let private_step root path =
             | Some elements when index < List.length elements -> walk (List.nth elements index) rest
             | _ -> None)
         | Opal_ast.Step_name field -> (
-            match resolve term with
-            | Some (Opal_ast.Named name) -> (
+            match (view_parts term, resolve term) with
+            | Some (_, target), _ -> walk target path
+            | None, Some (Opal_ast.Named name) -> (
                 match Opal_nominal.find_struct name with
                 | Some fields -> (
                     match Opal_nominal.field_index fields field with

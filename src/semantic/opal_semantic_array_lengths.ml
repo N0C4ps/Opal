@@ -156,6 +156,8 @@ let resolve ~(constants : binding_decl list) (program : program) =
     | Loop_expression loop -> Loop_expression (map_loop environment loop)
     | Grouped (inner, span) -> Grouped (again inner, span)
     | Call (name, arguments, span) -> Call (name, List.map again arguments, span)
+    | Method_call m -> Method_call
+          { m with method_receiver = again m.method_receiver; method_args = List.map again m.method_args; method_resolved = Option.map again m.method_resolved }
     | Mut_argument (inner, span) -> Mut_argument (again inner, span)
     | Binary node -> Binary { node with left = again node.left; right = again node.right }
     | Unary_negate (inner, span) -> Unary_negate (again inner, span)

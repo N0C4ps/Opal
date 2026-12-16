@@ -1,6 +1,6 @@
 # Tipos compostos nominais da Opal (v1): `struct`, `enum` e `type`
 
-**Status:** etapas A e B implementadas (ver "Estado da implementação" no fim). Esta é a versão 1 de três:
+**Status:** etapas A, B e C implementadas (ver "Estado da implementação" no fim). Esta é a versão 1 de três:
 
 1. **Structs e enums** (este documento): dados e métodos iniciais.
 2. Métodos, polimorfismo e formalização: não anula que os métodos já existem na versão 1.
@@ -173,6 +173,15 @@ val pontos: i32 = match evento {
 **Etapa B (feita):** valores padrão e `priv`.
 
 - O padrão é checado contra o tipo do campo em cada literal que o omite (S0112) e é avaliado ali, sem enxergar variáveis locais; o chamador define o contexto de efeitos. Vale para `Nome { ... }` e para `.{ ... }` (`.{}` usa só padrões).
-- `priv`: S0118 (literal de struct com campo `priv` fora dos métodos) e S0119 (ler, escrever ou passar um campo `priv` fora dos métodos). "Dentro dos métodos" é o caminho do chamador começar pela struct, então os métodos da etapa C já funcionam sem mudança; até lá, structs com `priv` só podem ser declaradas.
+- `priv`: S0118 (literal de struct com campo `priv` fora dos métodos) e S0119 (ler, escrever ou passar um campo `priv` fora dos métodos). "Dentro dos métodos" é o caminho do chamador começar pela struct, então os métodos da etapa C já funcionam sem mudança; os métodos da etapa C a usam.
 
-- Fica para depois: reordenação de campos por padrão (hoje a ordem é a declarada, sem padding extra além do que o LLVM já faz), métodos (C), desestruturação (D), `enum`, `match` e `is` (E), `@repr_c` e recursão por `view`/índices (F).
+**Etapa C (feita):** métodos e funções associadas.
+
+- `fn`/`fn!` (e `priv fn`) no corpo da struct. Internamente o método `m` de `Nome` é a função `Nome.m`; `self` ganha o tipo `Nome`. Receptores: `self`, `mut self`, `move self`; sem `self` é função associada (`Nome.origem()`).
+- `obj.m(a)` é resolvido na semântica para a chamada comum `Nome.m(obj, a)` (com `mut obj` ou `move obj` conforme o receptor); `Nome.m(mut obj, a)` também é aceito. Tudo depois da semântica só vê a chamada.
+- Um `view`/`mut view` chama o método sem `.*`, e lê/escreve campos sem `.*` (`v.x`, `v.x += 1`).
+- Se a struct é linear (guarda uma `Region`), `self` e `mut self` viram `view`/`mut view` do receptor, porque um valor linear não pode ser lido por valor.
+- Diagnósticos: S0120 (sem método), S0122 (receptor que não é struct/enum), S0123 (método `priv` fora da struct), S0124 (função associada chamada com receptor). O aviso de nomes GEM olha só o nome do método.
+- `move self` numa struct linear só é útil junto da desestruturação (etapa D), pois um campo linear não pode ser movido sozinho.
+
+- Fica para depois: reordenação de campos por padrão (hoje a ordem é a declarada, sem padding extra além do que o LLVM já faz), desestruturação (D), `enum`, `match` e `is` (E), `@repr_c` e recursão por `view`/índices (F).

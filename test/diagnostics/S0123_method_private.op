@@ -1,0 +1,18 @@
+struct Conta {
+    id: u32,
+
+    priv fn auditar(self): u32 {
+        return self.id
+    }
+
+    fn id_publico(self): u32 {
+        return self.auditar()
+    }
+}
+
+fn! main(): u8 {
+    val c = Conta { id: 7 }
+    val a = c.id_publico()
+    val b = c.auditar()
+    return 0
+}

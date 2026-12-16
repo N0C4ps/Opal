@@ -13,17 +13,22 @@ type field = {
 type declaration =
   | Alias of { name : string; target : value_type; span : Opal_span.t }
   | Struct of { name : string; fields : field list; span : Opal_span.t }
+  | Private_method of string (* the qualified name, [Type.method], of a [priv fn] *)
 
 let table : (string, declaration) Hashtbl.t = Hashtbl.create 16
+let private_methods : (string, unit) Hashtbl.t = Hashtbl.create 16
 
 let install declarations =
   Hashtbl.reset table;
+  Hashtbl.reset private_methods;
   List.iter
     (function
+      | Private_method name -> Hashtbl.replace private_methods name ()
       | (Alias { name; _ } | Struct { name; _ }) as declaration ->
           if not (Hashtbl.mem table name) then Hashtbl.add table name declaration)
     declarations
 
+let is_private_method name = Hashtbl.mem private_methods name
 let find name = Hashtbl.find_opt table name
 let find_struct name = match find name with Some (Struct s) -> Some s.fields | _ -> None
 
@@ -45,7 +50,7 @@ let rec expand ?(seen = []) typ =
       | Some (Alias { target; _ }) -> expand ~seen:(name :: seen) target
       | Some (Struct { fields; _ }) ->
           Tuple (List.map (fun f -> expand ~seen:(name :: seen) f.field_type) fields)
-      | None -> typ)
+      | Some (Private_method _) | None -> typ)
   | Tuple elements -> Tuple (List.map (expand ~seen) elements)
   | Array (n, element) -> Array (n, expand ~seen element)
   | Slice (m, element) -> Slice (m, expand ~seen element)
@@ -54,6 +59,16 @@ let rec expand ?(seen = []) typ =
   | Raw_pointer (m, target) -> Raw_pointer (m, expand ~seen target)
   | Array_pending (length, element) -> Array_pending (length, expand ~seen element)
   | other -> other
+
+(* A linear type holds a resource that has to be consumed: today, a [Region]. *)
+let is_linear typ =
+  let rec go = function
+    | Region -> true
+    | Tuple elements -> List.exists go elements
+    | Array (_, element) -> go element
+    | _ -> false
+  in
+  go (expand typ)
 
 (* The index and type of a field of a struct. *)
 let field_index fields name =

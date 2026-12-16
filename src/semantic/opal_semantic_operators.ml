@@ -231,6 +231,7 @@ let inspect_constants (ctx : Opal_semantic_context.t) =
     | Unary (_, inner, _) | Unary_negate (inner, _) -> inspect_constants inner
     | Convert (_, inner, _, _) -> inspect_constants inner
     | Call (_, args, _) -> List.iter inspect_constants args
+    | Method_call m -> inspect_constants (method_expression m)
     | _ -> ()
   in
   let rec inspect_statement = function

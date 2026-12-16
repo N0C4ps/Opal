@@ -1,0 +1,13 @@
+S0124_method_associated.op:12:9: warning[W0001]: 'q' is never used
+   --> S0124_method_associated.op:12:9
+    |
+12 |     val q = p.origem()
+    |         ^
+S0124_method_associated.op:12:13: error[S0124]: 'origem' is an associated function: it has no 'self'
+   --> S0124_method_associated.op:12:13
+    |
+12 |     val q = p.origem()
+    |             ^^^^^^^^^^
+  = note: call it as Ponto.origem(...)
+opc: 1 error, 1 warning
+exit: 1

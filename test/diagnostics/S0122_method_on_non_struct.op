@@ -1,0 +1,5 @@
+fn! main(): u8 {
+    val n: i32 = 4
+    val q = n.dobro()
+    return 0
+}

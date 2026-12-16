@@ -73,6 +73,7 @@ let compile_time_argument (ctx : Opal_semantic_context.t) =
   let rec compile_time_argument environment = function
     | Integer _ | Float _ | Boolean _ | Character _ | Float_constant _ -> true
     | Format_string _ -> false
+    | Method_call m -> compile_time_argument environment (method_expression m)
     | Mut_argument _ -> false
     | Tuple_expression (elements, _) -> List.for_all (compile_time_argument environment) elements
     | Tuple_access (inner, _, _) | Field_access (inner, _, _) | Array_length (inner, _) ->
@@ -179,6 +180,8 @@ let expand_known_constants (ctx : Opal_semantic_context.t) =
       | Unary (op, value, span) -> Unary (op, aux seen value, span)
       | Binary node -> Binary { node with left = aux seen node.left; right = aux seen node.right }
       | Call (name, args, span) -> Call (name, List.map (aux seen) args, span)
+      | Method_call m -> Method_call
+          { m with method_receiver = (aux seen) m.method_receiver; method_args = List.map (aux seen) m.method_args; method_resolved = Option.map (aux seen) m.method_resolved }
       | Loop_expression loop ->
           Loop_expression
             {

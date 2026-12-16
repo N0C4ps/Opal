@@ -358,6 +358,7 @@ let install (ctx : Opal_semantic_context.t) =
           | Mut_argument (e, _) -> "mut(" ^ expr_key e ^ ")"
           | Tuple_expression (es, _) -> "tuple(" ^ String.concat "," (List.map expr_key es) ^ ")"
           | Tuple_access (e, i, _) -> "element:" ^ string_of_int i ^ "(" ^ expr_key e ^ ")"
+          | Method_call m -> expr_key (method_expression m)
           | Field_access (e, f, _) -> "field:" ^ f ^ "(" ^ expr_key e ^ ")"
           | Struct_literal l ->
               "struct:"

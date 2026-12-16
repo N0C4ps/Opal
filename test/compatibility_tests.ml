@@ -245,7 +245,9 @@ let test_example opc target name =
   require (code = 42) (Printf.sprintf "%s %s: expected 42, got %d: %s" target name code detail)
 
 let test_strings opc target = test_example opc target "strings"
-let test_structs opc target = test_example opc target "structs"
+let test_structs opc target =
+  test_example opc target "structs";
+  test_example opc target "methods"
 
 let test_macos_x86_64_build opc root source output_dir =
   tool "clang";

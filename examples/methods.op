@@ -1,0 +1,69 @@
+// Methods: functions inside a struct. `self` reads, `mut self` changes the receiver in place,
+// a function without `self` is associated and is called on the type. `obj.m(a)` is `Type.m(obj, a)`
+// and a view receiver needs no '.*'. A `priv` field or method belongs to the struct's own methods.
+struct Ponto {
+    x: i32,
+    y: i32,
+
+    fn origem(): Ponto {
+        return Ponto { x: 0, y: 0 }
+    }
+
+    fn soma(self): i32 {
+        return self.x + self.y
+    }
+
+    fn mover(mut self, dx: i32) {
+        self.x += dx
+    }
+
+    fn com_x(self, x: i32): Ponto {
+        return .{ x, y: self.y }
+    }
+}
+
+struct Conta {
+    id: u32,
+    priv saldo: i32 = 0,
+
+    fn nova(id: u32): Conta {
+        return Conta { id }
+    }
+
+    fn depositar(mut self, valor: i32) {
+        self.validar(valor)
+        self.saldo += valor
+    }
+
+    priv fn validar(self, valor: i32) {
+        if valor < 0 and self.id == 0 {
+            return
+        }
+    }
+
+    fn saldo(self): i32 {
+        return self.saldo
+    }
+}
+
+fn dobrar(c: mut view Conta) {
+    val atual = c.saldo()
+    c.depositar(atual)
+}
+
+fn! main(): u8 {
+    var p = Ponto.origem()
+    p.mover(5)
+    Ponto.mover(mut p, 1)
+    val q = p.com_x(7)
+    val v = view p
+
+    var c = Conta.nova(1)
+    c.depositar(10)
+    dobrar(mut view c)
+
+    if p.soma() == 6 and q.x == 7 and v.soma() == 6 and c.saldo() == 20 and c.id == 1 {
+        return 42
+    }
+    return 1
+}
