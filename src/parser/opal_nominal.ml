@@ -117,7 +117,9 @@ let rec field_alignment ?(seen = []) typ =
       | Some (Enum { underlying; variants; _ }) ->
           List.fold_left
             (fun a v ->
-              List.fold_left (fun a f -> max a (field_alignment ~seen f.field_type)) a v.variant_fields)
+              List.fold_left
+                (fun a f -> max a (field_alignment ~seen f.field_type))
+                a v.variant_fields)
             (field_alignment ~seen (enum_tag_type underlying variants))
             variants
       | Some (Private_method _) | None -> 1)
@@ -147,7 +149,7 @@ let recursive_through_view name =
   let visited = ref [] in
   let rec go in_view typ =
     match typ with
-    | Named n -> (
+    | Named n ->
         if n = name && in_view then true
         else if List.mem n !visited then false
         else begin
@@ -156,9 +158,11 @@ let recursive_through_view name =
           | Some (Alias { target; _ }) -> go in_view target
           | Some (Struct { fields; _ }) -> List.exists (fun f -> go in_view f.field_type) fields
           | Some (Enum { variants; _ }) ->
-              List.exists (fun v -> List.exists (fun f -> go in_view f.field_type) v.variant_fields) variants
+              List.exists
+                (fun v -> List.exists (fun f -> go in_view f.field_type) v.variant_fields)
+                variants
           | Some (Private_method _) | None -> false
-        end)
+        end
     | Tuple elements -> List.exists (go in_view) elements
     | Array (_, element) | Slice (_, element) -> go in_view element
     | View (_, target) -> go true target
@@ -176,8 +180,7 @@ let rec expand ?(seen = []) typ =
       | Some (Struct { fields; _ }) ->
           Tuple
             (List.map
-               (fun declared ->
-                 expand ~seen:(name :: seen) (List.nth fields declared).field_type)
+               (fun declared -> expand ~seen:(name :: seen) (List.nth fields declared).field_type)
                (physical_order name))
       | Some (Enum { underlying; variants; _ }) ->
           let tag = enum_tag_type underlying variants in
@@ -188,7 +191,9 @@ let rec expand ?(seen = []) typ =
               ( tag,
                 List.map2
                   (fun d v ->
-                    (d, List.map (fun f -> expand ~seen:(name :: seen) f.field_type) v.variant_fields))
+                    ( d,
+                      List.map (fun f -> expand ~seen:(name :: seen) f.field_type) v.variant_fields
+                    ))
                   discriminants variants )
       | Some (Private_method _) | None -> typ)
   | Tuple elements -> Tuple (List.map (expand ~seen) elements)

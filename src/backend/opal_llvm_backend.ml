@@ -189,8 +189,8 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
           | _ -> ())
         values;
       Some (load_value st typ slot)
-  | Opal_ir.Tuple_element { tuple; index; typ; _ }
-    when is_overlay (Opal_ir.expression_type tuple) -> (
+  | Opal_ir.Tuple_element { tuple; index; typ; _ } when is_overlay (Opal_ir.expression_type tuple)
+    -> (
       let overlay = Opal_ir.expression_type tuple in
       match aggregate_address st tuple with
       | None -> None
@@ -615,9 +615,7 @@ and value_equality st typ (lhs : operand) (rhs : operand) : operand =
   | Opal_ir.Overlay (tag, variants) ->
       (* The tags first; then the fields of the variant they select, as a tuple of its own. *)
       let spill (value : operand) =
-        let slot =
-          State.entry_alloca st ~llvm_type:value.ty ~alignment:(alignment st.target typ)
-        in
+        let slot = State.entry_alloca st ~llvm_type:value.ty ~alignment:(alignment st.target typ) in
         store st.out value.ty value.name slot;
         slot
       in
@@ -809,8 +807,7 @@ and place_pointer st (e : Opal_ir.expression) : string option =
   match e with
   | Opal_ir.Local_variable { id; typ; _ } ->
       if typ = Opal_ir.Void then None else Some (State.slot_of st id)
-  | Opal_ir.Tuple_element { tuple; index; _ }
-    when is_overlay (Opal_ir.expression_type tuple) -> (
+  | Opal_ir.Tuple_element { tuple; index; _ } when is_overlay (Opal_ir.expression_type tuple) -> (
       match aggregate_address st tuple with
       | Some base -> overlay_element_pointer st (Opal_ir.expression_type tuple) base index
       | None -> None)

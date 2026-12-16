@@ -1165,7 +1165,8 @@ let install (ctx : Opal_semantic_context.t) =
           if through_view then begin
             let dereferenced = Deref (operand, span) in
             Option.iter
-              (fun target -> Expression_table.replace expression_types dereferenced (Opal_types.Primitive target))
+              (fun target ->
+                Expression_table.replace expression_types dereferenced (Opal_types.Primitive target))
               resolved;
             dereferenced
           end
@@ -1204,8 +1205,7 @@ let install (ctx : Opal_semantic_context.t) =
                   if not writable then
                     report ~code:"S0143" ~span
                       "'mut ... is' needs a var or a 'mut view' to write through"
-                  else
-                    if not through_view then
+                  else if not through_view then
                     Option.iter
                       (fun (root : local_info) ->
                         (* Writing through the names counts as writing the value. *)
@@ -1342,7 +1342,12 @@ let install (ctx : Opal_semantic_context.t) =
                     bound
                 in
                 Expression_table.replace is_results expr
-                  { is_enum = en; is_variant = variant_index; is_bound = bindings; is_deref = through_view };
+                  {
+                    is_enum = en;
+                    is_variant = variant_index;
+                    is_bound = bindings;
+                    is_deref = through_view;
+                  };
                 boolean)
         | Some typ ->
             report ~code:"S0145" ~span

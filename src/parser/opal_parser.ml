@@ -2042,7 +2042,8 @@ let parse (tokens : Opal_token.t list) =
       in
       let fields = fields [] in
       let close = expect_symbol "}" in
-      types := Opal_nominal.Struct { name; fields; repr_c; span = cover keyword.span close.span } :: !types
+      types :=
+        Opal_nominal.Struct { name; fields; repr_c; span = cover keyword.span close.span } :: !types
     end
   in
   let rec declarations docs acc constants =

@@ -77,7 +77,12 @@ exception Compile_time_fuel_exhausted
 
 (* What an [is] test found: the enum, the variant (by position) and the names it binds, each with
    the tuple element of the enum value that holds its data. *)
-type is_result = { is_enum : string; is_variant : int; is_bound : (local_info * int) list; is_deref : bool }
+type is_result = {
+  is_enum : string;
+  is_variant : int;
+  is_bound : (local_info * int) list;
+  is_deref : bool;
+}
 
 (* A name bound by [is]: it reads, and (when [mut]) writes, [alias_expr], a place inside the
    tested value. [alias_root]/[alias_steps] describe that place for writes. *)

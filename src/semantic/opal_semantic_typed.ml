@@ -69,7 +69,8 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
           match nominal with Some (View (_, target)) -> Some target | other -> other
         in
         match Option.map Opal_nominal.unalias nominal with
-        | Some (Named name) -> Option.map (fun fields -> (name, fields)) (Opal_nominal.find_struct name)
+        | Some (Named name) ->
+            Option.map (fun fields -> (name, fields)) (Opal_nominal.find_struct name)
         | _ -> None)
     | None -> None
   in
@@ -220,7 +221,9 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                   v.variant_fields
               in
               Typed_tuple
-                (tag :: List.concat_map field_value (List.mapi (fun i v -> (i, v)) variants), typ, e.enum_span))
+                ( tag :: List.concat_map field_value (List.mapi (fun i v -> (i, v)) variants),
+                  typ,
+                  e.enum_span ))
     | Field_access (inner, field, span) ->
         let index =
           match struct_fields_of inner with

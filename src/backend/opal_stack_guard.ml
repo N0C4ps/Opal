@@ -12,9 +12,7 @@ let free_headroom = 4096
 (* Fixed slack of a frame: saved registers, the return address and the runtime helpers a function
    may call. *)
 let frame_slack = 512
-
 let layout = Opal_ir.layout
-
 let size ~bits typ = fst (layout ~bits typ)
 
 (* An upper bound of a frame, assuming the worst code generator: every value of every

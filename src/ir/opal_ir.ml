@@ -358,8 +358,6 @@ and layout ~bits (typ : value_type) =
       let total = offset + blob_size in
       ((total + align - 1) / align * align, align)
 
-
-
 let rec value_type_name = function
   | Signed n -> "i" ^ string_of_int n
   | Unsigned n -> "u" ^ string_of_int n
@@ -397,7 +395,8 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
   let rec valid_type = function
     | Void -> true
     | Tuple elements -> List.length elements >= 1 && List.for_all valid_type elements
-    | Overlay (tag, variants) -> valid_type tag && List.for_all (fun (_, fields) -> List.for_all valid_type fields) variants
+    | Overlay (tag, variants) ->
+        valid_type tag && List.for_all (fun (_, fields) -> List.for_all valid_type fields) variants
     | Array (length, element) -> length >= 0 && valid_type element
     | Slice (_, element) -> valid_type element
     | View (_, target) -> valid_type target
@@ -684,7 +683,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
         ignore conditional_span
     | Tuple_construct { elements; typ; _ } -> (
         List.iter (verify_expr fn parameters locals) elements;
-        match (match tuple_like_elements typ with Some types -> Some types | None -> None) with
+        match match tuple_like_elements typ with Some types -> Some types | None -> None with
         | Some types when List.length types = List.length elements ->
             if List.map expression_type elements <> types then
               error "tuple construction has element types that differ from the tuple type"
@@ -794,9 +793,7 @@ let verify ?(pointer_bits = Sys.word_size) (module_ : module_) =
     | Deref { view; typ; _ } -> (
         verify_expr fn parameters locals view;
         match expression_type view with
-        | View (_, target) ->
-            if resolve_opaque target <> typ then
-              error "dereference type mismatch"
+        | View (_, target) -> if resolve_opaque target <> typ then error "dereference type mismatch"
         | _ -> error "dereference of a non-view value")
     | Array_length { array; length; _ } -> (
         verify_expr fn parameters locals array;
