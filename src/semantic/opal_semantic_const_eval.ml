@@ -352,6 +352,8 @@ let call (ctx : Opal_semantic_context.t) ~expression ~compile_time_argument ~exp
                 when List.length parts = List.length elements ->
                   List.iter2 (fun part element -> bind part (Some element)) parts elements
               | Pattern_tuple (parts, _), _ -> List.iter (fun part -> bind part None) parts
+              | Pattern_struct (fields, _, _), _ ->
+                  List.iter (fun (_, part, _) -> bind part None) fields
             in
             bind declaration.pattern initial;
             evaluate_statements local_values rest

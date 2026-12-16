@@ -191,6 +191,8 @@ and pattern =
   | Pattern_name of string * Opal_span.t
   | Pattern_discard of Opal_span.t
   | Pattern_tuple of pattern list * Opal_span.t
+  (* [{ x, y: py, centro: { a, b }, _ }]: fields by name; [true] when a bare [_] ignores the rest. *)
+  | Pattern_struct of (string * pattern * Opal_span.t) list * bool * Opal_span.t
 
 (* Targets of a tuple reassignment such as [(a, t.0, _) = ...]. *)
 and assignment_target =

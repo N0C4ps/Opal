@@ -1,0 +1,8 @@
+S0126_pattern_drops_linear.op:8:9: error[S0126]: field 'r' of 'Arena' is linear and cannot be dropped
+  --> S0126_pattern_drops_linear.op:8:9
+   |
+8 |     val { n, _ } = move a
+   |         ^^^^^^^^
+  = note: bind it to a name so it can be moved or consumed
+opc: 1 error, 0 warnings
+exit: 1

@@ -58,6 +58,97 @@ let install (ctx : Opal_semantic_context.t) =
              binding.local_name)
           ~notes:[ "take a 'mut []T' slice to write through it" ]
   in
+  (* [val { x, y: py, _ } = s]: once the type of each struct pattern is known, give every named
+     field the type of the field. A pattern must name every field or end with a bare [_], and a
+     linear field cannot be dropped. *)
+  let struct_patterns info shape pending =
+    let progress = ref true in
+    while !progress && !pending <> [] do
+      progress := false;
+      let work = List.rev !pending in
+      pending := [];
+      List.iter
+        (fun ((term, fields, rest, span) as entry) ->
+          let found =
+            match Option.map Opal_nominal.unalias (Opal_types.resolve term) with
+            | Some (Named name) ->
+                Option.map (fun decls -> (name, decls)) (Opal_nominal.find_struct name)
+            | _ -> None
+          in
+          match found with
+          | None -> pending := entry :: !pending
+          | Some (name, decls) ->
+              progress := true;
+              let given = Hashtbl.create 8 in
+              List.iter
+                (fun (field, sub, field_span) ->
+                  if Hashtbl.mem given field then
+                    report ~code:"S0109" ~span:field_span
+                      (Printf.sprintf "field '%s' is given twice" field)
+                  else Hashtbl.add given field ();
+                  match Opal_nominal.field_index decls field with
+                  | None ->
+                      report ~code:"S0108" ~span:field_span
+                        (Printf.sprintf "struct '%s' has no field '%s'" name field)
+                  | Some (_, typ) ->
+                      let private_field =
+                        List.exists
+                          (fun (f : Opal_nominal.field) -> f.field_name = field && f.field_private)
+                          decls
+                      in
+                      if
+                        private_field
+                        && (not (Opal_semantic_types.inside info name))
+                        && match sub with Pattern_discard _ -> false | _ -> true
+                      then
+                        report ~code:"S0128" ~span:field_span
+                          ~notes:[ "outside its methods a private field can only be ignored with '_'" ]
+                          (Printf.sprintf "field '%s' of '%s' is private" field name);
+                      let sub_term = shape sub in
+                      constrain ~code:"S0112" field_span
+                        (Printf.sprintf "field '%s'" field)
+                        sub_term
+                        (Opal_types.normalize (Opal_types.Primitive typ)))
+                fields;
+              let dropped =
+                List.filter
+                  (fun (f : Opal_nominal.field) ->
+                    match List.find_opt (fun (n, _, _) -> n = f.field_name) fields with
+                    | None -> true
+                    | Some (_, Pattern_discard _, _) -> true
+                    | Some _ -> false)
+                  decls
+              in
+              let unnamed =
+                List.filter
+                  (fun (f : Opal_nominal.field) ->
+                    not (List.exists (fun (n, _, _) -> n = f.field_name) fields))
+                  decls
+              in
+              if unnamed <> [] && not rest then
+                report ~code:"S0125" ~span
+                  ~notes:[ "name every field, or end the pattern with '_' to ignore the rest" ]
+                  (Printf.sprintf "the pattern leaves out %s of '%s'"
+                     (String.concat ", "
+                        (List.map (fun (f : Opal_nominal.field) -> "'" ^ f.field_name ^ "'") unnamed))
+                     name);
+              List.iter
+                (fun (f : Opal_nominal.field) ->
+                  if Opal_nominal.is_linear f.field_type then
+                    report ~code:"S0126" ~span
+                      ~notes:[ "bind it to a name so it can be moved or consumed" ]
+                      (Printf.sprintf "field '%s' of '%s' is linear and cannot be dropped"
+                         f.field_name name))
+                dropped)
+        work
+    done;
+    List.iter
+      (fun (_, _, _, span) ->
+        report ~code:"S0127" ~span
+          ~notes:[ "add a type annotation to the value" ]
+          "cannot destructure a value whose struct type is not known here")
+      !pending
+  in
   (* Shared by [x = v], [t.0 = v], [t.0 += v] and the writes of a tuple assignment. *)
   let assign_to ~caller ~check_type ~binding ~path ~place_type ~place ~operator ~rhs ~value
       ~root_span ~span =
@@ -506,6 +597,7 @@ let install (ctx : Opal_semantic_context.t) =
                   initial (Opal_types.Primitive expected))
               declaration.pattern_type;
             let seen = Hashtbl.create 4 and names = ref [] in
+            let pending_structs = ref [] in
             let rec shape = function
               | Pattern_discard _ -> Opal_types.Variable (fresh ())
               | Pattern_name (name, span) ->
@@ -519,9 +611,15 @@ let install (ctx : Opal_semantic_context.t) =
                   end;
                   term
               | Pattern_tuple (parts, _) -> Opal_types.Tuple_term (List.map shape parts)
+              | Pattern_struct (fields, rest, span) ->
+                  (* The fields are known only once the struct type is: see [struct_patterns]. *)
+                  let term = Opal_types.Variable (fresh ()) in
+                  pending_structs := (term, fields, rest, span) :: !pending_structs;
+                  term
             in
             let pattern_term = shape declaration.pattern in
             constrain ~code:"S0057" declaration.pattern_span "tuple pattern" initial pattern_term;
+            struct_patterns info shape pending_structs;
             let make name span local_type kind =
               let binding =
                 {

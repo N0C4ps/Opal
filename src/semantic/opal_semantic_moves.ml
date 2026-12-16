@@ -351,7 +351,8 @@ let analyze_function ~(target : Opal_target.t) ~(category : value_type -> catego
         Option.iter (walk ~consume:true) d.local_initializer;
         declared := Id_set.add d.local_id !declared;
         revive d.local_id;
-        if category d.local_type = Linear then
+        (* The hidden temporary of a destructuring hands its parts to the new names. *)
+        if category d.local_type = Linear && d.local_name <> "_tuple" then
           linear := (d.local_id, d.local_name, d.local_span) :: !linear
     | Typed_assign a ->
         List.iter (function Typed_element e -> walk ~consume:false e | _ -> ()) a.target_path;

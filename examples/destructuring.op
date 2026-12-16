@@ -1,0 +1,52 @@
+// Destructuring a struct: `val { x, y } = p`, renaming with `x: px`, nesting, and a bare `_` that
+// ignores the rest. A linear struct (one that holds a Region) is taken apart with `move`, and every
+// linear field has to be bound.
+struct Ponto {
+    x: i32,
+    y: i32,
+}
+
+struct Circulo {
+    centro: Ponto,
+    raio: i32,
+}
+
+struct Arena {
+    r: Region,
+    n: i32,
+
+    fn! criar(): Arena {
+        return Arena { r: new_region(), n: 3 }
+    }
+
+    fn contar(self): i32 {
+        return self.n
+    }
+
+    fn! fechar(move self): i32 {
+        val { r, n } = move self
+        free_region(move r)
+        return n
+    }
+}
+
+fn! main(): u8 {
+    val p = Ponto { x: 10, y: 20 }
+    val { x, y } = p
+    val { x: px, y: py } = p
+    val { x: so_x, _ } = p
+    val c = Circulo { centro: .{ x: 1, y: 2 }, raio: 7 }
+    val { centro: { x: cx, y: cy }, raio } = c
+    val { raio: r2, _ } = c
+
+    val a = Arena.criar()
+    val vistos = a.contar()
+    val fechado = a.fechar()
+
+    if x == 10 and y == 20 and px == 10 and py == 20 and so_x == 10 {
+        if cx == 1 and cy == 2 and raio == 7 and r2 == 7 and vistos == 3 and fechado == 3 {
+            return 42
+        }
+    }
+    return 1
+}

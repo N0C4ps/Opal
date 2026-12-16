@@ -27,6 +27,7 @@ let expected =
     ("strings.op", 42);
     ("structs.op", 42);
     ("methods.op", 42);
+    ("destructuring.op", 42);
     ("tuples.op", 5);
     ("uart.op", 0);
     ("variables.op", 42);

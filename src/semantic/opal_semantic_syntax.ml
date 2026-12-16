@@ -83,7 +83,11 @@ let rec steps_overlap first second =
   | _ -> true
 
 let pattern_span = function
-  | Pattern_name (_, span) | Pattern_discard span | Pattern_tuple (_, span) -> span
+  | Pattern_name (_, span)
+  | Pattern_discard span
+  | Pattern_tuple (_, span)
+  | Pattern_struct (_, _, span) ->
+      span
 
 let target_span = function
   | Target_discard span | Target_tuple (_, span) -> span

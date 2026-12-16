@@ -1,0 +1,8 @@
+S0127_pattern_unknown_type.op:2:9: error[S0127]: cannot destructure a value whose struct type is not known here
+  --> S0127_pattern_unknown_type.op:2:9
+   |
+2 |     val { x, y } = 5
+   |         ^^^^^^^^
+  = note: add a type annotation to the value
+opc: 1 error, 0 warnings
+exit: 1

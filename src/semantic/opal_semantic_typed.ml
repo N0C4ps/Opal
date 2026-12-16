@@ -474,7 +474,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
         | Define_pattern d ->
             let temporary = Hashtbl.find local_index ("_tuple", d.pattern_span, false) in
             let temporary_type = resolved_type temporary.local_type in
-            let rec bindings pattern path =
+            let rec bindings pattern path nominal =
               match pattern with
               | Pattern_discard _ -> []
               | Pattern_name (name, span) -> (
@@ -498,7 +498,31 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                           };
                       ])
               | Pattern_tuple (parts, _) ->
-                  List.concat (List.mapi (fun index part -> bindings part (path @ [ index ])) parts)
+                  let element_nominal index =
+                    match nominal with
+                    | Some (Tuple elements) when index < List.length elements ->
+                        Some (Opal_nominal.unalias (List.nth elements index))
+                    | _ -> None
+                  in
+                  List.concat
+                    (List.mapi
+                       (fun index part ->
+                         bindings part (path @ [ index ]) (element_nominal index))
+                       parts)
+              | Pattern_struct (fields, _, _) ->
+                  let decls =
+                    match nominal with
+                    | Some (Named name) ->
+                        Option.value ~default:[] (Opal_nominal.find_struct name)
+                    | _ -> []
+                  in
+                  List.concat_map
+                    (fun (field, part, _) ->
+                      match Opal_nominal.field_index decls field with
+                      | Some (index, typ) ->
+                          bindings part (path @ [ index ]) (Some (Opal_nominal.unalias typ))
+                      | None -> [])
+                    fields
             in
             Typed_define
               {
@@ -510,6 +534,8 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                 local_span = d.pattern_span;
               }
             :: bindings d.pattern []
+                 (Option.map Opal_nominal.unalias
+                    (Opal_types.resolve_nominal temporary.local_type))
         | Assign_place a -> (
             match place_path a.place with
             | None -> []

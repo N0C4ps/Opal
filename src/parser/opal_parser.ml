@@ -988,6 +988,35 @@ let parse (tokens : Opal_token.t list) =
     | { kind = Word "_"; span } ->
         ignore (take ());
         Pattern_discard span
+    | { kind = Symbol "{"; span } ->
+        ignore (take ());
+        let rec fields acc rest =
+          match kind () with
+          | Symbol "}" -> (List.rev acc, rest)
+          | Eof -> fail ~code:"P0005" "expected '}' before end of file"
+          | Word "_" ->
+              ignore (take ());
+              next acc true
+          | _ ->
+              let token = current () in
+              let field = identifier () in
+              let sub =
+                if accept_symbol ":" <> None then parse_pattern () else Pattern_name (field, token.span)
+              in
+              next ((field, sub, token.span) :: acc) rest
+        and next acc rest =
+          match kind () with
+          | Symbol "," ->
+              ignore (take ());
+              fields acc rest
+          | Symbol "}" -> (List.rev acc, rest)
+          | _ -> fail ~code:"P0074" "expected ',' or '}' in a struct pattern"
+        in
+        let listed, rest = fields [] false in
+        let close = expect_symbol "}" in
+        if listed = [] && not rest then
+          fail_at ~code:"P0071" span "a struct pattern needs at least one field";
+        Pattern_struct (listed, rest, cover span close.span)
     | token ->
         let name = identifier () in
         Pattern_name (name, token.span)
@@ -1123,7 +1152,7 @@ let parse (tokens : Opal_token.t list) =
         in
         if
           match a.(min (!index + 1) (Array.length a - 1)).kind with
-          | Symbol "(" -> true
+          | Symbol ("(" | "{") -> true
           | _ -> false
         then parse_pattern_binding binding_kind
         else Define (parse_binding binding_kind)

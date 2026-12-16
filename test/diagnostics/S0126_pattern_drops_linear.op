@@ -1,0 +1,10 @@
+struct Arena {
+    r: Region,
+    n: i32,
+}
+
+fn! main(): u8 {
+    val a = Arena { r: new_region(), n: 3 }
+    val { n, _ } = move a
+    return n wrap to u8
+}

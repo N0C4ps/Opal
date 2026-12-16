@@ -1,6 +1,6 @@
 # Tipos compostos nominais da Opal (v1): `struct`, `enum` e `type`
 
-**Status:** etapas A, B e C implementadas (ver "Estado da implementação" no fim). Esta é a versão 1 de três:
+**Status:** etapas A, B, C e D implementadas (ver "Estado da implementação" no fim). Esta é a versão 1 de três:
 
 1. **Structs e enums** (este documento): dados e métodos iniciais.
 2. Métodos, polimorfismo e formalização: não anula que os métodos já existem na versão 1.
@@ -183,5 +183,13 @@ val pontos: i32 = match evento {
 - Se a struct é linear (guarda uma `Region`), `self` e `mut self` viram `view`/`mut view` do receptor, porque um valor linear não pode ser lido por valor.
 - Diagnósticos: S0120 (sem método), S0122 (receptor que não é struct/enum), S0123 (método `priv` fora da struct), S0124 (função associada chamada com receptor). O aviso de nomes GEM olha só o nome do método.
 - `move self` numa struct linear só é útil junto da desestruturação (etapa D), pois um campo linear não pode ser movido sozinho.
+
+**Etapa D (feita):** desestruturação de struct em `val`/`var`.
+
+- Padrões: `val { x, y } = p`, `val { x: px, y: py } = p`, aninhado `val { centro: { x, y }, raio } = c`, e `_` solto para ignorar o resto (`val { x, _ } = p`). `campo: _` descarta um campo.
+- Sem `_` solto o padrão precisa citar todos os campos (S0125). Os tipos vêm da struct do inicializador; se ele ainda não é conhecido, S0127. Campo repetido ou inexistente reaproveita S0109/S0108.
+- Fora dos métodos da struct, um campo `priv` só pode ser ignorado com `_` (S0128).
+- Struct linear: o inicializador é `move a`, e todo campo linear tem de ser ligado a um nome (S0126). Isso fecha o `move self` da etapa C: `val { r, n } = move self`.
+- A desestruturação de tupla com elementos lineares passou a funcionar também (o temporário oculto não conta como linear).
 
 - Fica para depois: reordenação de campos por padrão (hoje a ordem é a declarada, sem padding extra além do que o LLVM já faz), desestruturação (D), `enum`, `match` e `is` (E), `@repr_c` e recursão por `view`/índices (F).
