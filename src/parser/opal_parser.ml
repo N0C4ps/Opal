@@ -1001,7 +1001,8 @@ let parse (tokens : Opal_token.t list) =
               let token = current () in
               let field = identifier () in
               let sub =
-                if accept_symbol ":" <> None then parse_pattern () else Pattern_name (field, token.span)
+                if accept_symbol ":" <> None then parse_pattern ()
+                else Pattern_name (field, token.span)
               in
               next ((field, sub, token.span) :: acc) rest
         and next acc rest =

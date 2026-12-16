@@ -506,14 +506,12 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                   in
                   List.concat
                     (List.mapi
-                       (fun index part ->
-                         bindings part (path @ [ index ]) (element_nominal index))
+                       (fun index part -> bindings part (path @ [ index ]) (element_nominal index))
                        parts)
               | Pattern_struct (fields, _, _) ->
                   let decls =
                     match nominal with
-                    | Some (Named name) ->
-                        Option.value ~default:[] (Opal_nominal.find_struct name)
+                    | Some (Named name) -> Option.value ~default:[] (Opal_nominal.find_struct name)
                     | _ -> []
                   in
                   List.concat_map
@@ -534,8 +532,7 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                 local_span = d.pattern_span;
               }
             :: bindings d.pattern []
-                 (Option.map Opal_nominal.unalias
-                    (Opal_types.resolve_nominal temporary.local_type))
+                 (Option.map Opal_nominal.unalias (Opal_types.resolve_nominal temporary.local_type))
         | Assign_place a -> (
             match place_path a.place with
             | None -> []

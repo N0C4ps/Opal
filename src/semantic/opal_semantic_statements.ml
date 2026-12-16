@@ -102,7 +102,8 @@ let install (ctx : Opal_semantic_context.t) =
                         && match sub with Pattern_discard _ -> false | _ -> true
                       then
                         report ~code:"S0128" ~span:field_span
-                          ~notes:[ "outside its methods a private field can only be ignored with '_'" ]
+                          ~notes:
+                            [ "outside its methods a private field can only be ignored with '_'" ]
                           (Printf.sprintf "field '%s' of '%s' is private" field name);
                       let sub_term = shape sub in
                       constrain ~code:"S0112" field_span
@@ -130,7 +131,9 @@ let install (ctx : Opal_semantic_context.t) =
                   ~notes:[ "name every field, or end the pattern with '_' to ignore the rest" ]
                   (Printf.sprintf "the pattern leaves out %s of '%s'"
                      (String.concat ", "
-                        (List.map (fun (f : Opal_nominal.field) -> "'" ^ f.field_name ^ "'") unnamed))
+                        (List.map
+                           (fun (f : Opal_nominal.field) -> "'" ^ f.field_name ^ "'")
+                           unnamed))
                      name);
               List.iter
                 (fun (f : Opal_nominal.field) ->
