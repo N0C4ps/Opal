@@ -15,8 +15,8 @@ struct Arena {
     r: Region,
     n: i32,
 
-    fn! criar(): Arena {
-        return Arena { r: new_region(), n: 3 }
+    fn criar(move r: Region): Arena {
+        return Arena { r: move r, n: 3 }
     }
 
     fn contar(self): i32 {
@@ -39,7 +39,9 @@ fn! main(): u8 {
     val { centro: { x: cx, y: cy }, raio } = c
     val { raio: r2, _ } = c
 
-    val a = Arena.criar()
+    var memoria: [64]u8 = [0 repeat 64]
+    val regiao = new_region_from_buffer(mut memoria[..])
+    val a = Arena.criar(move regiao)
     val vistos = a.contar()
     val fechado = a.fechar()
 
