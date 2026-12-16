@@ -107,7 +107,9 @@ let evaluate_in_order st elements evaluation evaluate =
   if evaluation = [] then List.map (fun element -> evaluate st element) elements
   else begin
     let results = Array.make (List.length elements) None in
-    List.iter (fun position -> results.(position) <- evaluate st (List.nth elements position)) evaluation;
+    List.iter
+      (fun position -> results.(position) <- evaluate st (List.nth elements position))
+      evaluation;
     Array.to_list results
   end
 
@@ -242,7 +244,7 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
     -> (
       let overlay = Opal_ir.expression_type tuple in
       let address =
-        if Opal_ir.niche_of overlay <> None && not (is_place tuple) then
+        if Opal_ir.niche_of overlay <> None && not (is_place tuple) then (
           (* A niche enum is a bare pointer or byte, never the address of its storage. *)
           match expression st tuple with
           | None -> None
@@ -251,7 +253,7 @@ let rec expression (st : State.t) (e : Opal_ir.expression) : operand option =
                 State.entry_alloca st ~llvm_type:value.ty ~alignment:(alignment target overlay)
               in
               store st.out value.ty value.name slot;
-              Some slot
+              Some slot)
         else aggregate_address st tuple
       in
       match address with

@@ -254,7 +254,8 @@ let analyze_function ~(target : Opal_target.t) ~(category : value_type -> catego
         List.iter
           (fun (a : typed_call_argument) -> walk ~consume:false a.typed_argument_value)
           arguments
-    | Typed_tuple (elements, _, _) | Typed_struct (elements, _, _, _) | Typed_array (elements, _, _) ->
+    | Typed_tuple (elements, _, _) | Typed_struct (elements, _, _, _) | Typed_array (elements, _, _)
+      ->
         List.iter (walk ~consume:true) elements
     | Typed_debug_print (_, arguments, _) -> List.iter value arguments
     | Typed_unary_negate (e, _, _)

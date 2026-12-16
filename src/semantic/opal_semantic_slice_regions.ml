@@ -236,7 +236,8 @@ let analyze_function ~(bound : string -> int option)
             max rank (if owner = Some i then place_region value else region value))
           static_region
           (List.mapi (fun i a -> (i, a)) arguments)
-    | Typed_tuple (elements, _, _) | Typed_struct (elements, _, _, _) | Typed_array (elements, _, _) ->
+    | Typed_tuple (elements, _, _) | Typed_struct (elements, _, _, _) | Typed_array (elements, _, _)
+      ->
         List.fold_left (fun rank e -> max rank (region e)) static_region elements
     | Typed_array_repeat (value, _, _, _) -> region value
     | Typed_tuple_element (inner, _, t, _) | Typed_index (inner, _, t, _) ->
@@ -301,7 +302,8 @@ let analyze_function ~(bound : string -> int option)
             in
             from_place @ origins_of value)
           (List.mapi (fun i a -> (i, a)) arguments)
-    | Typed_tuple (elements, _, _) | Typed_struct (elements, _, _, _) | Typed_array (elements, _, _) ->
+    | Typed_tuple (elements, _, _) | Typed_struct (elements, _, _, _) | Typed_array (elements, _, _)
+      ->
         List.concat_map origins_of elements
     | Typed_convert (_, inner, _, _) -> origins_of inner
     | _ -> []
