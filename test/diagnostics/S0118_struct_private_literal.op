@@ -1,0 +1,6 @@
+struct Conta { id: u32, priv saldo: i32 = 0 }
+
+fn! main(): u8 {
+    val c = Conta { id: 1 }
+    return c.id wrap to u8
+}

@@ -84,6 +84,33 @@ let check (ctx : Opal_semantic_context.t) (declarations : Opal_nominal.declarati
             fields)
     declarations
 
+(* Code inside the methods of a struct (their path starts at the struct) may see its [priv] parts. *)
+let inside (caller : Opal_semantic_context.function_info) name =
+  List.mem name caller.declaration.parent_path
+
+(* What a struct literal must also satisfy: a field it leaves out takes its default, which is
+   checked (with no locals in sight) against the field type, and a [priv] field closes the literal
+   to everyone but the struct's own methods. *)
+let literal_extras (ctx : Opal_semantic_context.t) caller ~span name fields seen =
+  let { Opal_semantic_context.report; constrain; expression_hook; _ } = ctx in
+  List.iter
+    (fun (f : Opal_nominal.field) ->
+      match f.field_default with
+      | Some default when not (Hashtbl.mem seen f.field_name) ->
+          let actual = !expression_hook caller (Hashtbl.create 1) default in
+          constrain ~code:"S0112"
+            (Opal_semantic_syntax.expression_span default)
+            (Printf.sprintf "the default of field '%s'" f.field_name)
+            actual
+            (Opal_types.normalize (Opal_types.Primitive f.field_type))
+      | _ -> ())
+    fields;
+  if List.exists (fun (f : Opal_nominal.field) -> f.field_private) fields && not (inside caller name)
+  then
+    report ~code:"S0118" ~span
+      ~notes:[ "a struct with a 'priv' field can only be built by its own methods" ]
+      (Printf.sprintf "struct '%s' has private fields and cannot be built here" name)
+
 (* The [.{ ... }] literals: once inference has bound their type from the context, check their
    fields like a named literal. A literal can sit inside another, so repeat until nothing
    changes. *)
@@ -95,7 +122,7 @@ let resolve_inferred (ctx : Opal_semantic_context.t) =
     progress := false;
     pending :=
       List.filter
-        (fun (term, (literal : struct_literal)) ->
+        (fun (term, (literal : struct_literal), caller) ->
           let found =
             match Option.map Opal_nominal.unalias (Opal_types.resolve term) with
             | Some (Named name) ->
@@ -142,11 +169,12 @@ let resolve_inferred (ctx : Opal_semantic_context.t) =
                         (List.map
                            (fun (f : Opal_nominal.field) -> "'" ^ f.field_name ^ "'")
                            missing)));
+              literal_extras ctx caller ~span:literal.literal_span name fields seen;
               false)
         !pending
   done;
   List.iter
-    (fun (_, (literal : struct_literal)) ->
+    (fun (_, (literal : struct_literal), _) ->
       report ~code:"S0111" ~span:literal.literal_span
         "the type of '.{ ... }' is not known here; name the struct or annotate the value")
     !pending

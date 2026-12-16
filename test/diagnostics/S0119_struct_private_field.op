@@ -1,0 +1,9 @@
+struct Conta { id: u32, priv saldo: i32 = 0 }
+
+fn ver(c: Conta): i32 {
+    return c.saldo
+}
+
+fn! main(): u8 {
+    return 0
+}

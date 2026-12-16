@@ -1,0 +1,6 @@
+struct Config { largura: u32 = true }
+
+fn! main(): u8 {
+    val c = Config {}
+    return 0
+}

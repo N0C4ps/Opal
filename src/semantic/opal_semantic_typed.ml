@@ -135,7 +135,10 @@ let build (ctx : Opal_semantic_context.t) : Opal_ast.typed_program =
                     List.find_opt (fun (n, _, _) -> n = f.field_name) literal.literal_fields
                   with
                   | Some (_, value, _) -> typed_expression value
-                  | None -> invalid_arg "struct literal without a value for a field")
+                  | None -> (
+                      match f.field_default with
+                      | Some default -> typed_expression default
+                      | None -> invalid_arg "struct literal without a value for a field"))
                 fields
             in
             Typed_tuple (values, typ, literal.literal_span)

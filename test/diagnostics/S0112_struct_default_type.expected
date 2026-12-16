@@ -1,0 +1,12 @@
+S0112_struct_default_type.op:1:32: error[S0112]: the default of field 'largura': incompatible types bool and u32
+  --> S0112_struct_default_type.op:1:32
+   |
+1 | struct Config { largura: u32 = true }
+   |                                ^^^^
+S0112_struct_default_type.op:4:9: warning[W0001]: 'c' is never used
+  --> S0112_struct_default_type.op:4:9
+   |
+4 |     val c = Config {}
+   |         ^
+opc: 1 error, 1 warning
+exit: 1

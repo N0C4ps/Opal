@@ -1,0 +1,7 @@
+S0119_struct_private_field.op:4:12: error[S0119]: field 'saldo' of 'Conta' is private
+  --> S0119_struct_private_field.op:4:12
+   |
+4 |     return c.saldo
+   |            ^^^^^^^
+opc: 1 error, 0 warnings
+exit: 1

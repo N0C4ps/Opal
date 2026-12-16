@@ -283,7 +283,16 @@ let install (ctx : Opal_semantic_context.t) =
           | Some (Named name) when Opal_nominal.find_struct name <> None -> (
               let fields = Option.get (Opal_nominal.find_struct name) in
               match Opal_nominal.field_index fields field with
-              | Some (_, typ) -> Opal_types.normalize (Opal_types.Primitive typ)
+              | Some (_, typ) ->
+                  if
+                    List.exists
+                      (fun (f : Opal_nominal.field) -> f.field_name = field && f.field_private)
+                      fields
+                    && not (Opal_semantic_types.inside caller name)
+                  then
+                    report ~code:"S0119" ~span
+                      (Printf.sprintf "field '%s' of '%s' is private" field name);
+                  Opal_types.normalize (Opal_types.Primitive typ)
               | None ->
                   report ~code:"S0108" ~span
                     (Printf.sprintf "struct '%s' has no field '%s'" name field);
@@ -985,7 +994,7 @@ let install (ctx : Opal_semantic_context.t) =
           (fun (_, value, _) -> ignore (expression caller environment value))
           literal.literal_fields;
         let variable = Opal_types.Variable (fresh ()) in
-        inferred_literals := (variable, literal) :: !inferred_literals;
+        inferred_literals := (variable, literal, caller) :: !inferred_literals;
         variable
     | Some name -> (
         match Opal_nominal.find_struct name with
@@ -1025,6 +1034,7 @@ let install (ctx : Opal_semantic_context.t) =
                 (Printf.sprintf "struct '%s' needs %s" name
                    (String.concat ", "
                       (List.map (fun (f : Opal_nominal.field) -> "'" ^ f.field_name ^ "'") missing)));
+            Opal_semantic_types.literal_extras ctx caller ~span name fields seen;
             Opal_types.Primitive (Named name))
   in
   ctx.expression_hook := expression

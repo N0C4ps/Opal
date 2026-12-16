@@ -112,7 +112,7 @@ type t = {
   conversion_constant_references : expression Expression_table.t;
   debug_print_calls : (string * expression list * Opal_debug_format.piece list) Expression_table.t;
   (* [.{ ... }] literals whose struct comes from the context, with the type they were given. *)
-  inferred_literals : (Opal_types.term * Opal_ast.struct_literal) list ref;
+  inferred_literals : (Opal_types.term * Opal_ast.struct_literal * function_info) list ref;
   conversions :
     (conversion_policy * Opal_types.term * expression * value_type * Opal_span.t) list ref;
   all_locals : local_info list ref;

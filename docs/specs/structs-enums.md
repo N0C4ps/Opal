@@ -1,6 +1,6 @@
 # Tipos compostos nominais da Opal (v1): `struct`, `enum` e `type`
 
-**Status:** etapa A implementada (ver "Estado da implementação" no fim). Esta é a versão 1 de três:
+**Status:** etapas A e B implementadas (ver "Estado da implementação" no fim). Esta é a versão 1 de três:
 
 1. **Structs e enums** (este documento): dados e métodos iniciais.
 2. Métodos, polimorfismo e formalização: não anula que os métodos já existem na versão 1.
@@ -170,4 +170,9 @@ val pontos: i32 = match evento {
 
 - Internamente a semântica mantém o tipo nominal (`Named`); a AST tipada já o traz expandido para a tupla dos campos, então IR e backend não mudam e funcionam nos 6 alvos.
 - Diagnósticos: S0107 (não é struct), S0108 (campo inexistente), S0109 (campo repetido), S0110 (campo faltando), S0111 (`.{}` sem tipo), S0112 (tipo do campo), S0113 (tipo declarado duas vezes), S0114 (tipo desconhecido), S0115 (campo repetido na declaração), S0116 (tipo contém a si mesmo), S0117 (struct sem campos).
-- Fica para depois: reordenação de campos por padrão (hoje a ordem é a declarada, sem padding extra além do que o LLVM já faz), valores padrão e `priv` (etapa B), métodos (C), desestruturação (D), `enum`, `match` e `is` (E), `@repr_c` e recursão por `view`/índices (F).
+**Etapa B (feita):** valores padrão e `priv`.
+
+- O padrão é checado contra o tipo do campo em cada literal que o omite (S0112) e é avaliado ali, sem enxergar variáveis locais; o chamador define o contexto de efeitos. Vale para `Nome { ... }` e para `.{ ... }` (`.{}` usa só padrões).
+- `priv`: S0118 (literal de struct com campo `priv` fora dos métodos) e S0119 (ler, escrever ou passar um campo `priv` fora dos métodos). "Dentro dos métodos" é o caminho do chamador começar pela struct, então os métodos da etapa C já funcionam sem mudança; até lá, structs com `priv` só podem ser declaradas.
+
+- Fica para depois: reordenação de campos por padrão (hoje a ordem é a declarada, sem padding extra além do que o LLVM já faz), métodos (C), desestruturação (D), `enum`, `match` e `is` (E), `@repr_c` e recursão por `view`/índices (F).

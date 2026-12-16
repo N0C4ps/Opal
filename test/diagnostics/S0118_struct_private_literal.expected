@@ -1,0 +1,8 @@
+S0118_struct_private_literal.op:4:13: error[S0118]: struct 'Conta' has private fields and cannot be built here
+  --> S0118_struct_private_literal.op:4:13
+   |
+4 |     val c = Conta { id: 1 }
+   |             ^^^^^^^^^^^^^^^
+  = note: a struct with a 'priv' field can only be built by its own methods
+opc: 1 error, 0 warnings
+exit: 1

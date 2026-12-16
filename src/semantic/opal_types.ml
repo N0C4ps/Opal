@@ -197,3 +197,40 @@ let place_access ~root_mutable root path =
             | None, None -> access))
   in
   walk root path { writable = root_mutable; indirect = false; via = `Direct }
+
+(* The first [priv] field a place path goes through, as (struct, field). *)
+let private_step root path =
+  let rec walk term path =
+    match path with
+    | [] -> None
+    | step :: rest -> (
+        match step with
+        | Opal_ast.Step_deref -> (
+            match view_parts term with Some (_, target) -> walk target rest | None -> None)
+        | Opal_ast.Step_field index -> (
+            match tuple_elements term with
+            | Some elements when index < List.length elements -> walk (List.nth elements index) rest
+            | _ -> None)
+        | Opal_ast.Step_name field -> (
+            match resolve term with
+            | Some (Opal_ast.Named name) -> (
+                match Opal_nominal.find_struct name with
+                | Some fields -> (
+                    match Opal_nominal.field_index fields field with
+                    | Some (_, typ) ->
+                        if
+                          List.exists
+                            (fun (f : Opal_nominal.field) -> f.field_name = field && f.field_private)
+                            fields
+                        then Some (name, field)
+                        else walk (normalize (Primitive typ)) rest
+                    | None -> None)
+                | None -> None)
+            | _ -> None)
+        | Opal_ast.Step_index _ -> (
+            match (slice_parts term, array_parts term) with
+            | Some (_, element), _ -> walk element rest
+            | None, Some (_, element) -> walk element rest
+            | None, None -> None))
+  in
+  walk root path
